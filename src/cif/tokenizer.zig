@@ -50,6 +50,7 @@ pub const Error = error{
     ReadFailed,
     UnterminatedQuotedValue,
     UnterminatedMultilineValue,
+    InvalidMultilineDelimiter,
 };
 
 pub const Tokenizer = struct {
@@ -186,33 +187,22 @@ pub const Tokenizer = struct {
 
     fn scanSemicolonText(self: *Tokenizer, location: Location) Error!Token {
         _ = try self.takeByte();
-        try self.skipOpeningDelimiterNewline();
 
         while (true) {
             const byte = try self.peekByte() orelse return self.fail(
                 error.UnterminatedMultilineValue,
             );
             if (self.position.column == 1 and byte == ';') {
+                const delimiter_location = self.position;
                 _ = try self.takeByte();
                 const following = try self.peekByte();
-                if (following == null or following.? == '\n' or following.? == '\r') {
+                if (following == null or isCifWhitespace(following.?)) {
                     trimDelimiterNewline(&self.token_buffer);
                     return presentValue(self.token_buffer.items, location, .semicolon_text);
                 }
-                try self.token_buffer.append(self.allocator, ';');
-                continue;
+                return self.failAt(error.InvalidMultilineDelimiter, delimiter_location);
             }
             try self.token_buffer.append(self.allocator, (try self.takeByte()).?);
-        }
-    }
-
-    fn skipOpeningDelimiterNewline(self: *Tokenizer) Error!void {
-        const byte = try self.peekByte() orelse return;
-        if (byte == '\n') {
-            _ = try self.takeByte();
-        } else if (byte == '\r') {
-            _ = try self.takeByte();
-            if ((try self.peekByte()) == '\n') _ = try self.takeByte();
         }
     }
 
@@ -250,7 +240,16 @@ pub const Tokenizer = struct {
         self.last_error_location = self.position;
         return err;
     }
+
+    fn failAt(self: *Tokenizer, err: Error, location: Location) Error {
+        self.last_error_location = location;
+        return err;
+    }
 };
+
+fn isCifWhitespace(byte: u8) bool {
+    return byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r';
+}
 
 fn presentValue(text: []const u8, location: Location, form: ValueForm) Token {
     return .{
@@ -419,8 +418,8 @@ test "keyword prefixes and comment markers inside values remain values" {
     try std.testing.expectEqual(Location{ .byte_offset = 56, .line = 2, .column = 1 }, next.location);
 }
 
-test "semicolon text uses standalone delimiter lines and omits the opening newline" {
-    const input = ";\nfirst\n;trailing\nlast\n;\n;one\r\ntwo\r\n;\r\n";
+test "semicolon text preserves an immediate opening newline and accepts padded closing delimiters" {
+    const input = ";\nfirst\nnot;trailing\nlast\n;  \n;one\r\ntwo\r\n;\t\r\n";
     var reader = std.Io.Reader.fixed(input);
     var tokenizer = Tokenizer.init(std.testing.allocator, &reader);
     defer tokenizer.deinit();
@@ -428,7 +427,7 @@ test "semicolon text uses standalone delimiter lines and omits the opening newli
     _ = try expectToken(
         &tokenizer,
         .value,
-        "first\n;trailing\nlast",
+        "\nfirst\nnot;trailing\nlast",
         .present,
         .semicolon_text,
     );
@@ -440,6 +439,18 @@ test "semicolon text uses standalone delimiter lines and omits the opening newli
         .semicolon_text,
     );
     try std.testing.expectEqual(null, try tokenizer.next());
+}
+
+test "semicolon at the start of a content line is invalid" {
+    var reader = std.Io.Reader.fixed(";first\n;trailing\n;\n");
+    var tokenizer = Tokenizer.init(std.testing.allocator, &reader);
+    defer tokenizer.deinit();
+
+    try std.testing.expectError(error.InvalidMultilineDelimiter, tokenizer.next());
+    try std.testing.expectEqual(
+        Location{ .byte_offset = 7, .line = 2, .column = 1 },
+        tokenizer.errorLocation().?,
+    );
 }
 
 test "CRLF advances one logical line and preserves byte offsets" {

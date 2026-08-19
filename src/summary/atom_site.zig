@@ -120,16 +120,32 @@ pub const Accumulator = struct {
             } else value.text,
         } else null;
 
-        if (parsed_model) |model| try self.model_numbers.put(self.allocator, model, {});
+        const model_is_new = if (parsed_model) |model|
+            !self.model_numbers.contains(model)
+        else
+            false;
+        const altloc_is_new = if (altloc) |id|
+            !self.altloc_ids.contains(id)
+        else
+            false;
 
-        if (altloc) |id| {
-            self.altloc_row_count += 1;
-            if (!self.altloc_ids.contains(id)) {
-                const owned_id = try self.allocator.dupe(u8, id);
-                errdefer self.allocator.free(owned_id);
-                try self.altloc_ids.put(self.allocator, owned_id, {});
-            }
+        // Complete all fallible work before changing semantic state. Capacity
+        // growth after a failed call is harmless; counts and distinct values
+        // remain exactly as they were before the row.
+        var owned_altloc: ?[]u8 = if (altloc_is_new)
+            try self.allocator.dupe(u8, altloc.?)
+        else
+            null;
+        errdefer if (owned_altloc) |id| self.allocator.free(id);
+        if (model_is_new) try self.model_numbers.ensureUnusedCapacity(self.allocator, 1);
+        if (altloc_is_new) try self.altloc_ids.ensureUnusedCapacity(self.allocator, 1);
+
+        if (model_is_new) self.model_numbers.putAssumeCapacityNoClobber(parsed_model.?, {});
+        if (altloc_is_new) {
+            self.altloc_ids.putAssumeCapacityNoClobber(owned_altloc.?, {});
+            owned_altloc = null;
         }
+        if (altloc != null) self.altloc_row_count += 1;
         self.row_count += 1;
     }
 
@@ -325,6 +341,44 @@ test "retained alternate-location identifiers are copied once per distinct value
     try std.testing.expectEqual(3, actual.row_count);
     try std.testing.expectEqual(2, actual.altloc_id_count);
     try std.testing.expectEqual(3, actual.altloc_row_count);
+}
+
+fn addRowsWithAllocationFailures(allocator: std.mem.Allocator) !void {
+    var accumulator = Accumulator.init(allocator);
+    defer accumulator.deinit();
+
+    try accumulator.addRow(.{
+        .model_num = Value.present("1"),
+        .altloc_id = Value.present("A"),
+    });
+    const before = accumulator.result();
+
+    accumulator.addRow(.{
+        .model_num = Value.present("2"),
+        .altloc_id = Value.present("B"),
+    }) catch |err| {
+        const after_failure = accumulator.result();
+        try std.testing.expectEqual(before.row_count, after_failure.row_count);
+        try std.testing.expectEqual(before.model_count, after_failure.model_count);
+        try std.testing.expectEqual(before.has_altloc, after_failure.has_altloc);
+        try std.testing.expectEqual(before.altloc_id_count, after_failure.altloc_id_count);
+        try std.testing.expectEqual(before.altloc_row_count, after_failure.altloc_row_count);
+        return err;
+    };
+
+    const complete = accumulator.result();
+    try std.testing.expectEqual(2, complete.row_count);
+    try expectPresentModelCount(2, complete);
+    try std.testing.expectEqual(2, complete.altloc_id_count);
+    try std.testing.expectEqual(2, complete.altloc_row_count);
+}
+
+test "allocator failure does not partially add an atom row" {
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        addRowsWithAllocationFailures,
+        .{},
+    );
 }
 
 test "token values adapt without retaining tokenizer storage" {

@@ -38,6 +38,8 @@ The M0 diagnostic codes are:
 - `incomplete_loop_row`
 - `unterminated_quoted_value`
 - `unterminated_multiline_value`
+- `invalid_multiline_delimiter`
+- `empty_data_block_name`
 - `unsupported_save_frame`
 - `unsupported_global_block`
 - `unsupported_stop`
@@ -66,6 +68,10 @@ Present values may be unquoted, single quoted, double quoted, or
 semicolon-delimited multiline text. Comments begin with `#` only where an
 unquoted token could begin. The tokenizer removes CIF delimiters but does not
 perform PDBx type conversion.
+
+An immediate newline after an opening multiline semicolon is part of the value.
+A closing semicolon may be followed by horizontal whitespace before the line
+ending. A non-delimiter content line must not begin with a semicolon.
 
 The three CIF value states are never collapsed:
 

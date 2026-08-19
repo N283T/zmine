@@ -17,10 +17,12 @@ pub const DiagnosticCode = enum {
     incomplete_loop_row,
     unterminated_quoted_value,
     unterminated_multiline_value,
+    invalid_multiline_delimiter,
     unsupported_save_frame,
     unsupported_global_block,
     unsupported_stop,
     expected_data_block,
+    empty_data_block_name,
     unexpected_value,
 };
 
@@ -143,8 +145,11 @@ pub const Parser = struct {
         if (selected.len != self.headers.items.len) {
             return error.InvalidProjectionWidth;
         }
+        // Reserve before changing the active selection so allocation failure
+        // leaves the previous projection intact.
+        try self.projection.ensureTotalCapacity(self.allocator, selected.len);
         self.projection.clearRetainingCapacity();
-        try self.projection.appendSlice(self.allocator, selected);
+        self.projection.appendSliceAssumeCapacity(selected);
     }
 
     /// Return the next structural event, or null after `document_end`.
@@ -171,6 +176,11 @@ pub const Parser = struct {
                     };
                     switch (token.kind) {
                         .data_block => {
+                            if (token.text.len == 0) return self.fail(
+                                .empty_data_block_name,
+                                token.location,
+                                "data block name must not be empty",
+                            );
                             self.state = .in_block;
                             return .{ .block_start = .{
                                 .bytes = token.text,
@@ -342,6 +352,11 @@ pub const Parser = struct {
                 .unterminated_multiline_value,
                 self.tokenizer.errorLocation().?,
                 "multiline value is not terminated",
+            ),
+            error.InvalidMultilineDelimiter => return self.fail(
+                .invalid_multiline_delimiter,
+                self.tokenizer.errorLocation().?,
+                "semicolon must not begin a multiline content line",
             ),
             error.OutOfMemory => return error.OutOfMemory,
             error.ReadFailed => return error.ReadFailed,
@@ -553,6 +568,37 @@ test "projection skips values but retains complete row boundaries" {
     try std.testing.expectEqual(2, rows);
 }
 
+test "projection setup remains usable after allocation failure" {
+    const input =
+        \\data_x
+        \\loop_
+        \\_x.a
+        \\_x.b
+        \\1 2
+        \\
+    ;
+    var failing_allocator = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var reader = std.Io.Reader.fixed(input);
+    var parser = Parser.init(failing_allocator.allocator(), &reader, "projection.cif");
+    defer parser.deinit();
+
+    _ = try parser.next();
+    _ = (try parser.next()).?.loop_start;
+
+    failing_allocator.fail_index = failing_allocator.alloc_index;
+    try std.testing.expectError(
+        error.OutOfMemory,
+        parser.setProjection(&.{ false, true }),
+    );
+    try std.testing.expectEqual(0, parser.projection.items.len);
+
+    failing_allocator.fail_index = std.math.maxInt(usize);
+    try parser.setProjection(&.{ false, true });
+    const selected = (try parser.next()).?.loop_value;
+    try std.testing.expectEqual(1, selected.column_index);
+    try std.testing.expectEqualStrings("2", selected.value.text);
+}
+
 test "checked-in valid synthetic fixtures preserve structural semantics" {
     const Expected = struct {
         path: []const u8,
@@ -707,6 +753,18 @@ test "structural malformed inputs report M0 codes and first-knowable locations" 
             .code = .unterminated_multiline_value,
             .location = .{ .byte_offset = 51, .line = 5, .column = 1 },
             .message = "multiline value is not terminated",
+        },
+        .{
+            .input = "data_bad\n_struct.title\n;first\n;trailing\n;\n",
+            .code = .invalid_multiline_delimiter,
+            .location = .{ .byte_offset = 30, .line = 4, .column = 1 },
+            .message = "semicolon must not begin a multiline content line",
+        },
+        .{
+            .input = "data_\n",
+            .code = .empty_data_block_name,
+            .location = .{ .byte_offset = 0, .line = 1, .column = 1 },
+            .message = "data block name must not be empty",
         },
         .{
             .input = "data_bad\nsave_frame\n",

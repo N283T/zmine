@@ -143,6 +143,8 @@ The first malformed-input tests cover:
 - incomplete final loop row,
 - unterminated quoted value,
 - unterminated multiline value, and
+- invalid semicolon-delimited multiline content,
+- an empty `data_` block name, and
 - a typed integer conversion failure for model number.
 
 Machine-readable CLI diagnostics and final exit-code assignments are deferred
