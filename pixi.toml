@@ -1,0 +1,17 @@
+[workspace]
+name = "zmine"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[dependencies]
+zig = "==0.16.0"
+postgresql = ">=18,<19"
+
+[tasks]
+build = "zig build"
+test = "zig build test"
+run = "zig build run --"
+format = "zig fmt build.zig build.zig.zon src"
+format-check = "zig fmt --check build.zig build.zig.zon src"
+compile-check = "zig build check"
+check = { depends-on = ["format-check", "compile-check", "test"] }

@@ -1,8 +1,12 @@
 .zig-cache/
 zig-out/
+zig-pkg/
 *.profraw
 *.profdata
 .DS_Store
+
+# Pixi environments are reproducible from pixi.toml/pixi.lock.
+.pixi/
 
 # Local data and configuration
 data/
@@ -12,4 +16,3 @@ config.local.toml
 .idea/
 .vscode/
 *.swp
-

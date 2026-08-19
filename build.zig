@@ -1,0 +1,47 @@
+const std = @import("std");
+
+const version = "0.1.0";
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const mod = b.addModule("zmine", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", version);
+
+    const exe = b.addExecutable(.{
+        .name = "zmine",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "zmine", .module = mod },
+                .{ .name = "build_options", .module = options.createModule() },
+            },
+        }),
+    });
+    b.installArtifact(exe);
+
+    const run_step = b.step("run", "Run the CLI");
+    const run_cmd = b.addRunArtifact(exe);
+    run_cmd.step.dependOn(b.getInstallStep());
+    if (b.args) |args| run_cmd.addArgs(args);
+    run_step.dependOn(&run_cmd.step);
+
+    const mod_tests = b.addTest(.{ .root_module = mod });
+    const exe_tests = b.addTest(.{ .root_module = exe.root_module });
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&b.addRunArtifact(mod_tests).step);
+    test_step.dependOn(&b.addRunArtifact(exe_tests).step);
+
+    const check_step = b.step("check", "Compile all targets without installing");
+    check_step.dependOn(&mod_tests.step);
+    check_step.dependOn(&exe_tests.step);
+}

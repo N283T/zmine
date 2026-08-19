@@ -1,0 +1,13 @@
+//! Zig-native streaming ingestion library for PDBx/mmCIF data.
+//!
+//! Public parser and pipeline surfaces will be added after their correctness
+//! contracts are defined.
+
+const std = @import("std");
+
+pub const cif = @import("cif.zig");
+
+test "library scaffold builds" {
+    try std.testing.expect(true);
+    _ = cif;
+}
