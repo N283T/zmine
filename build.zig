@@ -28,6 +28,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "zmine", .module = mod },
+                .{ .name = "pg", .module = pg_mod },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),
