@@ -100,9 +100,10 @@ fixtures, and behavior for missing values.
 - **M3:** the provisional schema, binary COPY sink, per-block transaction and
   rollback behavior, Pixi PostgreSQL harness, and real-corpus golden queries
   are implemented.
-- **M4:** single-file CLI operation and a raw ReleaseFast ingestion benchmark
-  exist. Batch scheduling, backpressure, progress, full benchmark statistics,
-  and equivalent Python comparison remain open.
+- **M4:** single-file and bounded manifest CLI operation, serialized database
+  backpressure, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
+  driver exist. Cooperative cancellation, live progress, and an equivalent
+  Python comparison remain open.
 
 ### M0 — Contracts and benchmark corpus
 

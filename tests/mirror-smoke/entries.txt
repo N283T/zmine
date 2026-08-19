@@ -1,0 +1,21 @@
+# Fixed anchors for the optional local PDB mirror smoke test.
+100d
+1aon
+1bna
+1crn
+1d3z
+1ehz
+1gfl
+1ubq
+2hyy
+2mnr
+3nir
+4hhb
+4v6x
+5ire
+5pti
+6lu7
+6vxx
+7k00
+7tll
+8d6p

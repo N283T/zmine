@@ -106,6 +106,13 @@ Define the minimum useful records before implementing broad schemas. Decide:
 
 ## D6. Profile semantics
 
+Initial semantic decision: profiles resolve to a versioned, auditable feature
+record and select records, summaries, retention, indexes, and enrichments
+without redefining scientific behavior. The current implicit selection is
+documented as `core-summary-v0` in
+[`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md). A serialization/config-file
+format remains deliberately undecided.
+
 Decide whether profiles select:
 
 - source categories,

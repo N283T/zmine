@@ -4,6 +4,7 @@ const std = @import("std");
 const pg = @import("pg");
 const zmine = @import("zmine");
 const build_options = @import("build_options");
+const batch = @import("batch.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
 
@@ -14,10 +15,14 @@ const usage =
     \\  zmine [--help | --version]
     \\  zmine inspect PATH
     \\  zmine load PATH
+    \\  zmine inspect --manifest FILE [--jobs N]
+    \\  zmine load --manifest FILE [--jobs N]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
     \\  load PATH        Create the provisional schema and load PATH using PG* variables
+    \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
+    \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -86,12 +91,19 @@ pub fn main(init: std.process.Init) !u8 {
             try writeStdout(init.io, "zmine " ++ build_options.version ++ "\n");
             break :blk Exit.success;
         },
-        .inspect => |path| runInspect(init, path),
-        .load => |path| runLoad(init, path),
+        .inspect => |request| runInspect(init, request),
+        .load => |request| runLoad(init, request),
     };
 }
 
-fn runInspect(init: std.process.Init, path: []const u8) !u8 {
+fn runInspect(init: std.process.Init, request: cli.Request) !u8 {
+    return switch (request.input) {
+        .path => |path| runInspectPath(init, path),
+        .manifest => |manifest| runInspectBatch(init, manifest, request.jobs),
+    };
+}
+
+fn runInspectPath(init: std.process.Init, path: []const u8) !u8 {
     var results = switch (try tryResults(init, path)) {
         .results => |value| value,
         .exit_code => |code| return code,
@@ -108,7 +120,14 @@ fn runInspect(init: std.process.Init, path: []const u8) !u8 {
     return Exit.success;
 }
 
-fn runLoad(init: std.process.Init, path: []const u8) !u8 {
+fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
+    return switch (request.input) {
+        .path => |path| runLoadPath(init, path),
+        .manifest => |manifest| runLoadBatch(init, manifest, request.jobs),
+    };
+}
+
+fn runLoadPath(init: std.process.Init, path: []const u8) !u8 {
     var results = switch (try tryResults(init, path)) {
         .results => |value| value,
         .exit_code => |code| return code,
@@ -147,6 +166,248 @@ fn runLoad(init: std.process.Init, path: []const u8) !u8 {
     defer init.gpa.free(message);
     try writeStdout(init.io, message);
     return Exit.success;
+}
+
+fn runInspectBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8 {
+    var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
+        try writeManifestFailure(init.io, manifest_path, err);
+        var summary = initBatchSummary("inspect", manifest_path, jobs, 0);
+        summary.manifest_failed = true;
+        if (err == error.OutOfMemory) summary.internal_failed = 1;
+        try writeBatchSummary(init, summary);
+        return if (err == error.OutOfMemory) Exit.internal else Exit.input_error;
+    };
+    defer manifest.deinit();
+
+    var summary = initBatchSummary("inspect", manifest_path, jobs, manifest.entries.len);
+    var start: usize = 0;
+    while (start < manifest.entries.len) {
+        const end = @min(start + jobs, manifest.entries.len);
+        var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
+            try writeInternalFailure(init.io, err);
+            summary.internal_failed += manifest.entries.len - start;
+            break;
+        };
+        defer window.deinit();
+
+        for (manifest.entries[start..end], window.results) |entry, *item| {
+            switch (item.*) {
+                .failure => |failure| {
+                    try writeBatchInputFailure(init, manifest_path, entry, failure);
+                    if (failure.stage == .memory)
+                        summary.internal_failed += 1
+                    else
+                        summary.input_failed += 1;
+                },
+                .outcome => |*outcome| switch (outcome.*) {
+                    .results => |*results| {
+                        const json = cli.inspectBatchJson(init.gpa, entry.ordinal, entry.path, results) catch |err| {
+                            try writeBatchInternalFailure(init, manifest_path, entry, err);
+                            summary.internal_failed += 1;
+                            continue;
+                        };
+                        defer init.gpa.free(json);
+                        try writeStdout(init.io, json);
+                        try writeStdout(init.io, "\n");
+                        summary.succeeded += 1;
+                        summary.blocks_processed += results.blocks.len;
+                    },
+                    .parser_diagnostic => |diagnostic| {
+                        try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
+                    .summary_diagnostic => |diagnostic| {
+                        try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
+                },
+            }
+        }
+        start = end;
+    }
+
+    try writeBatchSummary(init, summary);
+    return batchExitCode(summary);
+}
+
+fn runLoadBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8 {
+    var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
+        try writeManifestFailure(init.io, manifest_path, err);
+        var summary = initBatchSummary("load", manifest_path, jobs, 0);
+        summary.manifest_failed = true;
+        if (err == error.OutOfMemory) summary.internal_failed = 1;
+        try writeBatchSummary(init, summary);
+        return if (err == error.OutOfMemory) Exit.internal else Exit.input_error;
+    };
+    defer manifest.deinit();
+    var summary = initBatchSummary("load", manifest_path, jobs, manifest.entries.len);
+
+    const connection = connectionOptions(init, manifest_path) catch |err| {
+        try writeDatabaseFailure(init.io, manifest_path, err);
+        summary.database_failed = manifest.entries.len;
+        try writeBatchSummary(init, summary);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
+        try writeDatabaseFailure(init.io, manifest_path, err);
+        summary.database_failed = manifest.entries.len;
+        try writeBatchSummary(init, summary);
+        return Exit.database_error;
+    };
+    defer conn.deinit();
+    zmine.postgres.createSchema(&conn) catch |err| {
+        try writeDatabaseFailure(init.io, manifest_path, err);
+        summary.database_failed = manifest.entries.len;
+        try writeBatchSummary(init, summary);
+        return Exit.database_error;
+    };
+
+    var block_ordinal: usize = 0;
+    var start: usize = 0;
+    while (start < manifest.entries.len) {
+        const end = @min(start + jobs, manifest.entries.len);
+        var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
+            try writeInternalFailure(init.io, err);
+            summary.internal_failed += manifest.entries.len - start;
+            break;
+        };
+        defer window.deinit();
+
+        for (manifest.entries[start..end], window.results) |entry, *item| {
+            switch (item.*) {
+                .failure => |failure| {
+                    try writeBatchInputFailure(init, manifest_path, entry, failure);
+                    if (failure.stage == .memory)
+                        summary.internal_failed += 1
+                    else
+                        summary.input_failed += 1;
+                },
+                .outcome => |*outcome| switch (outcome.*) {
+                    .results => |*results| {
+                        var loaded: usize = 0;
+                        var failed_blocks: usize = 0;
+                        var failed = false;
+                        for (results.blocks) |*block_result| {
+                            zmine.postgres.importBlock(&conn, block_result, block_ordinal) catch |err| {
+                                try writeBatchDatabaseFailure(init, manifest_path, entry, err);
+                                try writeBatchBlockResult(init, entry, block_result.name, "failed");
+                                failed = true;
+                                failed_blocks += 1;
+                                block_ordinal += 1;
+                                continue;
+                            };
+                            try writeBatchBlockResult(init, entry, block_result.name, "loaded");
+                            loaded += 1;
+                            summary.blocks_processed += 1;
+                            block_ordinal += 1;
+                        }
+                        if (failed) {
+                            summary.database_failed += 1;
+                        } else {
+                            summary.succeeded += 1;
+                        }
+                        try writeBatchLoadResult(init, entry, loaded, failed_blocks);
+                    },
+                    .parser_diagnostic => |diagnostic| {
+                        try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
+                    .summary_diagnostic => |diagnostic| {
+                        try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
+                },
+            }
+        }
+        start = end;
+    }
+
+    try writeBatchSummary(init, summary);
+    return batchExitCode(summary);
+}
+
+fn initBatchSummary(
+    command: []const u8,
+    manifest: []const u8,
+    jobs: usize,
+    total: usize,
+) batch.Summary {
+    return .{
+        .command = command,
+        .manifest = manifest,
+        .jobs = jobs,
+        .total = total,
+        .manifest_failed = false,
+        .succeeded = 0,
+        .input_failed = 0,
+        .data_failed = 0,
+        .database_failed = 0,
+        .internal_failed = 0,
+        .blocks_processed = 0,
+    };
+}
+
+fn batchExitCode(summary: batch.Summary) u8 {
+    if (summary.internal_failed != 0) return Exit.internal;
+    if (summary.database_failed != 0) return Exit.database_error;
+    if (summary.data_failed != 0) return Exit.data_error;
+    if (summary.input_failed != 0) return Exit.input_error;
+    return Exit.success;
+}
+
+fn writeBatchSummary(init: std.process.Init, summary: batch.Summary) !void {
+    const json = try batch.summaryJson(init.gpa, summary);
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
+}
+
+const LoadResult = struct {
+    schema_version: u8 = 1,
+    type: []const u8 = "load_result",
+    ordinal: usize,
+    source: []const u8,
+    blocks_loaded: usize,
+    blocks_failed: usize,
+};
+
+fn writeBatchLoadResult(init: std.process.Init, entry: batch.Entry, loaded: usize, failed: usize) !void {
+    const json = try std.json.Stringify.valueAlloc(init.gpa, LoadResult{
+        .ordinal = entry.ordinal,
+        .source = entry.path,
+        .blocks_loaded = loaded,
+        .blocks_failed = failed,
+    }, .{});
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
+}
+
+const BlockLoadResult = struct {
+    schema_version: u8 = 1,
+    type: []const u8 = "load_block_result",
+    ordinal: usize,
+    source: []const u8,
+    block: []const u8,
+    status: []const u8,
+};
+
+fn writeBatchBlockResult(
+    init: std.process.Init,
+    entry: batch.Entry,
+    block_name: []const u8,
+    status: []const u8,
+) !void {
+    const json = try std.json.Stringify.valueAlloc(init.gpa, BlockLoadResult{
+        .ordinal = entry.ordinal,
+        .source = entry.path,
+        .block = block_name,
+        .status = status,
+    }, .{});
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
 }
 
 const ResultsOrExit = union(enum) {
@@ -262,8 +523,128 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .unknown_command => try std.fmt.bufPrint(&buffer, "error: unknown command '{s}'\n", .{failure.value.?}),
         .missing_path => "error: command requires exactly one PATH\n",
         .extra_argument => try std.fmt.bufPrint(&buffer, "error: unexpected argument '{s}'\n", .{failure.value.?}),
+        .missing_option_value => try std.fmt.bufPrint(&buffer, "error: option '{s}' requires a value\n", .{failure.value.?}),
+        .duplicate_option => try std.fmt.bufPrint(&buffer, "error: option '{s}' was specified more than once\n", .{failure.value.?}),
+        .invalid_jobs => try std.fmt.bufPrint(&buffer, "error: invalid --jobs value '{s}' (expected 1..32)\n", .{failure.value.?}),
+        .jobs_require_manifest => "error: --jobs requires --manifest FILE\n",
     };
     try writeStderr(io, message);
+}
+
+fn writeManifestFailure(io: std.Io, manifest: []const u8, err: anyerror) !void {
+    var buffer: [1024]u8 = undefined;
+    const message = try std.fmt.bufPrint(
+        &buffer,
+        "error: manifest: {s}: operation failed ({s})\n",
+        .{ manifest, @errorName(err) },
+    );
+    try writeStderr(io, message);
+}
+
+fn writeBatchInputFailure(
+    init: std.process.Init,
+    manifest: []const u8,
+    entry: batch.Entry,
+    failure: input.Failure,
+) !void {
+    const stage = switch (failure.stage) {
+        .open => "open",
+        .read => "read",
+        .decompress => "decompress",
+        .memory => "internal",
+    };
+    const message = try std.fmt.allocPrint(
+        init.gpa,
+        "error: batch[{d}]: {s}:{d}: {s}: {s} failed ({s})\n",
+        .{ entry.ordinal, manifest, entry.line, entry.path, stage, @errorName(failure.reason) },
+    );
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
+}
+
+fn writeBatchParserDiagnostic(
+    init: std.process.Init,
+    manifest: []const u8,
+    entry: batch.Entry,
+    diagnostic: zmine.cif.parser.Diagnostic,
+) !void {
+    const message = try std.fmt.allocPrint(
+        init.gpa,
+        "error: batch[{d}]: {s}:{d}: parse: {s}:{d}:{d}: {s}: {s}\n",
+        .{
+            entry.ordinal,
+            manifest,
+            entry.line,
+            diagnostic.source,
+            diagnostic.location.line,
+            diagnostic.location.column,
+            @tagName(diagnostic.code),
+            diagnostic.message,
+        },
+    );
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
+}
+
+fn writeBatchTypedDiagnostic(
+    init: std.process.Init,
+    manifest: []const u8,
+    entry: batch.Entry,
+    diagnostic: zmine.ingest.SummaryDiagnostic,
+) !void {
+    const message = if (diagnostic.location) |location|
+        try std.fmt.allocPrint(
+            init.gpa,
+            "error: batch[{d}]: {s}:{d}: typed: {s}:{d}:{d}: {s}: {s}\n",
+            .{
+                entry.ordinal,
+                manifest,
+                entry.line,
+                diagnostic.source,
+                location.line,
+                location.column,
+                @tagName(diagnostic.code),
+                diagnostic.message,
+            },
+        )
+    else
+        try std.fmt.allocPrint(
+            init.gpa,
+            "error: batch[{d}]: {s}:{d}: typed: {s}: {s}: {s}\n",
+            .{ entry.ordinal, manifest, entry.line, diagnostic.source, @tagName(diagnostic.code), diagnostic.message },
+        );
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
+}
+
+fn writeBatchDatabaseFailure(
+    init: std.process.Init,
+    manifest: []const u8,
+    entry: batch.Entry,
+    err: anyerror,
+) !void {
+    const message = try std.fmt.allocPrint(
+        init.gpa,
+        "error: batch[{d}]: {s}:{d}: database: {s}: operation failed ({s})\n",
+        .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err) },
+    );
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
+}
+
+fn writeBatchInternalFailure(
+    init: std.process.Init,
+    manifest: []const u8,
+    entry: batch.Entry,
+    err: anyerror,
+) !void {
+    const message = try std.fmt.allocPrint(
+        init.gpa,
+        "error: batch[{d}]: {s}:{d}: {s}: internal failure ({s})\n",
+        .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err) },
+    );
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
 }
 
 fn writeDatabaseFailure(io: std.Io, path: []const u8, err: anyerror) !void {
@@ -285,10 +666,12 @@ fn writeInternalFailure(io: std.Io, err: anyerror) !void {
 test "usage identifies commands and exit codes" {
     try std.testing.expect(std.mem.startsWith(u8, usage, "zmine "));
     try std.testing.expect(std.mem.indexOf(u8, usage, "zmine inspect PATH") != null);
+    try std.testing.expect(std.mem.indexOf(u8, usage, "--manifest FILE") != null);
     try std.testing.expect(std.mem.indexOf(u8, usage, "5 database failure") != null);
 }
 
 test {
     _ = cli;
     _ = input;
+    _ = batch;
 }

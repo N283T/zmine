@@ -78,6 +78,8 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - [M0 correctness contract](docs/M0_CONTRACT.md)
 - [Internal parser contract](docs/PARSER_CONTRACT.md)
 - [Provisional CLI contract](docs/CLI_CONTRACT.md)
+- [Provisional profile semantics](docs/PROFILE_CONTRACT.md)
+- [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
 - [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
@@ -101,6 +103,7 @@ pixi run test-memory
 pixi run test-integration
 zig build run -- inspect tests/fixtures/pdb/1crn.cif.gz
 zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
+pixi run bench-ingest-suite -- --generated 100000
 ```
 
 The integration harness creates a temporary PostgreSQL cluster directly on the

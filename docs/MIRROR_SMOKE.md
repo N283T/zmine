@@ -1,0 +1,94 @@
+# Local PDB mirror smoke workflow
+
+Status: **optional developer workflow; not part of the committed fixture corpus**.
+
+The repository's five committed real fixtures remain the reproducible golden
+corpus. This workflow adds a broader read-only smoke check when the local PDB
+mirror is available. It never copies mirror entries into the repository and
+does not make `/Users/nagaet/pdb` a build or test dependency.
+
+## Observed mirror layout
+
+The mirror inspected on 2026-08-19 stores legacy four-character PDB entries at:
+
+```text
+/Users/nagaet/pdb/data/structures/divided/mmCIF/<id[1:3]>/<id>.cif.gz
+```
+
+A traversal restricted to that exact directory and file depth found 1,109
+shard directories, 250,059 `.cif.gz` files, and no other files at the entry
+depth. AlphaFold DB, next-generation PDB, validation-report, and reference-data
+trees are deliberately outside this smoke workflow.
+
+## Fixed selection
+
+`tests/mirror-smoke/entries.txt` contains 20 stable anchor IDs rather than a
+random or mirror-size-dependent sample. The selection spans old and recent
+depositions, proteins and nucleic acids, one NMR ensemble, liganded structures,
+alternate conformations, multi-entity complexes, and large electron-microscopy
+entries. In particular it includes the five golden entries plus large ribosome
+and viral-assembly examples that are unsuitable to commit as fixtures.
+
+Selection is deterministic for the same mirror bytes. The selector emits an
+LC_ALL=C-sorted TSV containing the lowercase entry ID, compressed-file SHA-256,
+compressed byte count, and path relative to the mmCIF root:
+
+| Anchors | Selection purpose |
+| --- | --- |
+| `1crn`, `1d3z`, `1ubq`, `4hhb`, `5pti` | Reuse all committed golden-entry identities |
+| `100d`, `1bna`, `1ehz` | DNA, chimeric nucleic acid, and tRNA records |
+| `1aon`, `1gfl`, `2mnr`, `3nir` | Older complexes and varied X-ray sizes/resolutions |
+| `2hyy`, `6lu7`, `7tll` | Liganded kinase and protease structures |
+| `4v6x`, `5ire`, `6vxx`, `7k00` | Large ribosome and viral cryo-EM structures |
+| `8d6p` | More recent, larger X-ray deposition |
+
+```sh
+scripts/select-mirror-smoke.sh /Users/nagaet/pdb > /tmp/zmine-mirror-smoke.tsv
+```
+
+The manifest intentionally contains no timestamp or absolute path. A changed
+mirror revision is visible as a size or checksum change. Missing fixed entries
+are errors rather than silently changing the sample.
+
+## Run and failure classification
+
+Build the current CLI, create a manifest, and validate every selected entry:
+
+```sh
+zig build
+scripts/select-mirror-smoke.sh /Users/nagaet/pdb > /tmp/zmine-mirror-smoke.tsv
+scripts/run-mirror-smoke.sh /Users/nagaet/pdb /tmp/zmine-mirror-smoke.tsv
+```
+
+With no manifest argument, the runner creates and verifies a temporary one.
+`PDB_MIRROR_ROOT`, `ZMINE_BIN`, and `PYTHON` override the defaults. The runner:
+
+1. verifies the compressed size and SHA-256 before parsing;
+2. rejects a truncated, duplicated, substituted, or unsorted fixed selection;
+3. runs `zmine inspect` in sorted manifest order;
+4. validates JSON schema version, single-block identity, and atom row count;
+5. classifies CLI exits as internal, usage, input, data, or database failures;
+6. emits a deterministic TSV result and exits nonzero if any entry fails.
+
+## Baseline observation
+
+All 20 anchors passed the current CLI on 2026-08-19. The observed atom-row
+counts were:
+
+| ID | Atom rows | ID | Atom rows |
+| --- | ---: | --- | ---: |
+| `100d` | 489 | `1aon` | 58,870 |
+| `1bna` | 566 | `1crn` | 327 |
+| `1d3z` | 12,310 | `1ehz` | 1,821 |
+| `1gfl` | 3,950 | `1ubq` | 660 |
+| `2hyy` | 8,702 | `2mnr` | 2,915 |
+| `3nir` | 1,026 | `4hhb` | 4,779 |
+| `4v6x` | 237,685 | `5ire` | 11,024 |
+| `5pti` | 1,104 | `6lu7` | 2,500 |
+| `6vxx` | 23,694 | `7k00` | 149,338 |
+| `7tll` | 5,078 | `8d6p` | 12,693 |
+
+The fixed selection contains 539,531 atom rows in total. This is smoke evidence
+only. It does not replace golden-value comparison,
+malformed-input tests, database integration tests, or a statistically valid
+benchmark corpus.

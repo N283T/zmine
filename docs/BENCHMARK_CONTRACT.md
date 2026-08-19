@@ -6,20 +6,32 @@ This document defines how zmine performance will be measured after the relevant
 correctness contract passes. It does not set a performance target, claim a
 speedup, or freeze a public CLI.
 
-The repository currently provides two narrow executable checks:
+The repository currently provides three narrow executable layers:
 
 ```sh
 pixi run test-memory
 zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
 zig build bench-ingest -Doptimize=ReleaseFast -- --format json --fixture tests/fixtures/pdb/1crn.cif.gz
+pixi run bench-ingest-suite -- --fixture tests/fixtures/pdb/1crn.cif.gz
 ```
 
 `test-memory` enforces the normative allocator bound from section 8 at 1,000
 through 1,000,000 generated rows. `bench-ingest` emits one raw sample containing
 input sizes, atom rows, elapsed nanoseconds, and rows per second. It deliberately
-does not yet claim repeatability or a comparison result. A future driver must
-add fresh-process repetitions, cache-state control, RSS capture, run metadata,
-and equivalent Python baseline work before results are publishable.
+does not itself claim repeatability or a comparison result.
+`scripts/bench-ingest.sh` adds fresh-process warmup/repetitions, explicit cache
+labels, platform-normalized peak RSS, raw samples, summary statistics, corpus
+verification, and run metadata. An equivalent narrow Python baseline and a
+review of workload equivalence are still required before comparative results
+are publishable. The current driver also does not yet perform full selected-
+record golden comparison or the required fixed-five aggregate measurement, so
+its results remain engineering evidence rather than publishable contract
+results.
+
+The `--generated` mode measures the complete lazy generated-source-to-result
+path, including row rendering. It is a deterministic stress workload, not the
+parser-only mode from section 3.1 and not the pre-generated RSS series from
+section 8.
 
 ## 1. Preconditions
 

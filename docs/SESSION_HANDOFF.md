@@ -64,17 +64,24 @@ Implementation has started on branch `codex/initial-ingestion-core`.
   gzip input with deterministic JSON success output and staged exit codes.
 - A generated 1,000-to-1,000,000-row `atom_site` test enforces a common 64 KiB
   live-allocation cap, and a ReleaseFast raw ingestion benchmark is available.
+- Manifest batch inspect/load provides bounded concurrent parsing, ordered
+  JSONL/diagnostics, and serialized PostgreSQL backpressure.
+- A reproducible benchmark driver captures repeated fresh-process samples,
+  peak RSS, statistics, checksums, and run metadata without making a speedup
+  claim.
+- An optional fixed 20-entry workflow validates the read-only local PDB mirror;
+  all anchors passed with 539,531 total atom rows on 2026-08-19.
 
-The initial internal vertical slice now works through PostgreSQL and has an
-operational single-file CLI. The repository does not yet have batch
-orchestration, a configuration/profile surface, a stable public schema, or a
-publishable performance comparison.
+The initial internal vertical slice now works through PostgreSQL and has
+operational single-file and bounded manifest CLI paths. Profile semantics are
+documented but not executable. The repository does not yet have a stable
+public schema, persisted run provenance, or a publishable Python comparison.
 
 ## Recommended next work
 
-1. Define configuration/profile semantics without freezing the schema early.
-2. Add bounded batch orchestration, progress, cancellation, and backpressure.
-3. Add a benchmark driver with fresh-process repetitions, RSS and run metadata,
-   then build an equivalent narrow Python baseline.
-4. Review database naming, provenance, warnings, duplicate/replacement policy,
+1. Implement profile resolution and persist the resolved selection/provenance.
+2. Add cooperative cancellation and optional live progress without weakening
+   deterministic final diagnostics.
+3. Build an equivalent narrow Python baseline and review workload equivalence.
+4. Review database naming, warnings, duplicate/replacement policy,
    and migration ownership before declaring the schema stable.

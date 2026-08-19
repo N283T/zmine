@@ -76,6 +76,12 @@ source discovery / explicit paths
 - progress, cancellation, retry, and diagnostics
 - no hidden global state
 
+The first operational batch implementation uses fixed-size parse windows. At
+most `jobs` complete entry results are retained, results are consumed in source
+ordinal order, and PostgreSQL writes are serialized through one connection.
+This is a deliberately simple backpressure boundary; a later work-stealing or
+channel pipeline must preserve the same boundedness and deterministic output.
+
 ### `cli`
 
 - stable script-friendly commands
@@ -116,4 +122,3 @@ Future ZBioKit enrichment should enter through versioned records with:
 - provenance and warnings
 
 This enables tools to remain independently runnable and replaceable.
-

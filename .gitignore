@@ -3,6 +3,7 @@ zig-out/
 zig-pkg/
 *.profraw
 *.profdata
+bench-results/
 .DS_Store
 
 # Pixi environments are reproducible from pixi.toml/pixi.lock.

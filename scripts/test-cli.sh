@@ -48,3 +48,22 @@ expect_exit 3 "$zmine" inspect "$tmp_root/truncated.gz"
 expect_exit 3 "$zmine" inspect "$tmp_root/trailing.gz"
 expect_exit 3 "$zmine" inspect "$tmp_root/concatenated.gz"
 expect_exit 4 "$zmine" inspect tests/fixtures/synthetic/invalid/incomplete_loop_row.cif
+
+cat >"$tmp_root/mixed.txt" <<EOF
+# manifest order must control output and diagnostics
+$root/tests/fixtures/synthetic/valid/scalars.cif
+$root/tests/fixtures/synthetic/invalid/incomplete_loop_row.cif
+EOF
+set +e
+"$zmine" inspect --jobs 2 --manifest "$tmp_root/mixed.txt" \
+    >"$tmp_root/batch.ndjson" 2>"$tmp_root/batch.err"
+batch_exit=$?
+set -e
+[[ $batch_exit -eq 4 ]]
+sed -n '1p' "$tmp_root/batch.ndjson" | grep -q '"type":"inspect_result","ordinal":0'
+sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"type":"batch_summary"'
+sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"succeeded":1.*"data_failed":1'
+grep -q 'batch\[1\]' "$tmp_root/batch.err"
+
+: >"$tmp_root/empty.txt"
+expect_exit 3 "$zmine" inspect --manifest "$tmp_root/empty.txt"
