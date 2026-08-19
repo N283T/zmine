@@ -21,9 +21,7 @@ input sizes, atom rows, elapsed nanoseconds, and rows per second. It deliberatel
 does not itself claim repeatability or a comparison result.
 `scripts/bench-ingest.sh` adds fresh-process warmup/repetitions, explicit cache
 labels, platform-normalized peak RSS, raw samples, summary statistics, corpus
-verification, and run metadata. An equivalent narrow Python baseline and a
-review of workload equivalence are still required before comparative results
-are publishable. The current driver also does not yet perform full selected-
+verification, and run metadata. The current driver does not yet perform full selected-
 record golden comparison or the required fixed-five aggregate measurement, so
 its results remain engineering evidence rather than publishable contract
 results.
@@ -177,38 +175,20 @@ Store the following beside every raw result set:
 - command line, environment variables that affect behavior, concurrency, and
   repetition count;
 - PostgreSQL client/server versions, connection transport, configuration, and
-  database state for database runs; and
-- Python version, dependency lock/checksum, package versions, and baseline Git
-  commit for Python comparisons.
+  database state for database runs.
 
 If PostgreSQL is involved, create it from the locked Pixi environment in an OS
 temporary directory as specified by the integration-test contract. Record the
 server version from that environment and exclude cluster initialization from
 the timed interval.
 
-## 7. Fair Python baseline comparison
+## 7. Comparison scope
 
-`pdb-mine-builder` is a behavioral and performance baseline, not a required
-compatibility target. A comparison is valid only when both sides:
-
-1. consume byte-identical fixture inputs;
-2. include or exclude gzip decompression at the same boundary;
-3. produce the same contracted selected records and atom summaries;
-4. use the same process-lifecycle, cache-state, repetition, and timing rules;
-5. use one worker/thread unless concurrency is the explicitly measured factor;
-6. write to the same kind of sink, or both write to an equivalent discard sink;
-7. when testing PostgreSQL, use the same server instance/configuration, schema
-   obligations, transaction boundary, durability settings, indexes, and final
-   validation queries; and
-8. exclude installation, compilation, environment solving, downloads, and
-   database initialization from both timed intervals.
-
-Record the exact Python repository commit and locked environment. If the legacy
-pipeline cannot produce the narrow zmine result directly, write and disclose a
-minimal baseline harness that performs only the equivalent work. Do not compare
-against the full legacy import and attribute all extra work to language speed.
-Report absolute results for both implementations before ratios, and describe
-known non-equivalences next to the comparison.
+The benchmark program tracks absolute zmine measurements and regressions across
+zmine revisions. Building and maintaining an equivalent Python performance
+baseline is explicitly out of scope. `pdb-mine-builder` may still be used
+offline as a correctness oracle or fixture source, but no speedup claim should
+be inferred from unlike workloads.
 
 ## 8. Generated large-loop memory assertion
 
@@ -247,4 +227,4 @@ reason rather than deleted.
 
 No performance result or “faster than” claim belongs in this contract. Targets
 and regression thresholds may be proposed only after the first reproducible,
-correct baseline exists.
+correct native baseline exists.

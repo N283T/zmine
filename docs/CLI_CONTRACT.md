@@ -3,16 +3,17 @@
 Status: **operational, but not a stable public interface**.
 
 The provisional CLI exposes single-file and bounded manifest commands for
-exercising the native ingestion path. Executable profiles and configuration-
-file discovery remain future work.
+exercising the native ingestion path. One profile is executable;
+configuration-file discovery remains future work.
 
 ## Commands
 
 ```text
-zmine inspect PATH
-zmine load PATH
-zmine inspect --manifest FILE [--jobs N]
-zmine load --manifest FILE [--jobs N]
+zmine inspect PATH [--profile NAME]
+zmine load PATH [--profile NAME] [--on-conflict error|replace]
+zmine inspect --manifest FILE [--jobs N] [--profile NAME]
+zmine load --manifest FILE [--jobs N] [--profile NAME] [--on-conflict error|replace]
+zmine profile show [NAME]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -20,11 +21,20 @@ JSON object to standard output. The object contains a schema version, source
 path, block name, selected record counts, and the `atom_site` summary. It does
 not emit raw atom rows.
 
-`load` applies the provisional PostgreSQL schema, imports every data block from
-one input with binary COPY, and commits each block as one transaction. It reads
+`load` verifies/applies the provisional PostgreSQL schema and imports every
+data block from one single-file input with binary COPY in one transaction. It
+reads
 the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`
 environment variables. Successful output is one compact JSON object containing
-the source path and number of loaded blocks.
+the source path, profile, conflict policy, and number of loaded blocks.
+
+`profile show` emits the complete deterministic resolved record. The only
+implemented profile is `core-summary-v0`; it is also the default. Unknown names
+fail before input or database access.
+
+Duplicate block names fail by default. `--on-conflict replace` performs a
+whole-block cascade delete and binary COPY replacement in one transaction; a
+failed replacement restores the previous block. It is valid only for `load`.
 
 Both commands accept plain CIF and single-member gzip-compressed CIF.
 Compression is detected from a case-insensitive `.gz` suffix or gzip magic
@@ -66,10 +76,9 @@ preserved as separate zero-based ordinals. NUL bytes, manifests larger than
 16 MiB, more than 100,000 inputs, more than 64 MiB of resolved path bytes, and
 manifests with no inputs are rejected.
 
-Duplicate paths are useful for deterministic inspect/retry accounting, but the
-provisional database identifies blocks by `block_name`. Loading the same block
-again therefore reports a database failure; replacement/upsert semantics are
-not implied.
+Duplicate paths are useful for deterministic inspect/retry accounting. Because
+the database identifies blocks by `block_name`, they fail under the default
+conflict policy and replace in ordinal order under explicit `replace`.
 
 `--jobs` bounds the number of files parsed at once (default 4, range 1–32).
 The implementation parses one window concurrently, consumes its results in
@@ -83,10 +92,11 @@ Batch standard output is JSON Lines:
 - successful inspect rows have `type: "inspect_result"`, `ordinal`, resolved
   `source`, and the same block payload as single-file inspect;
 - every attempted database block has `type: "load_block_result"`, `ordinal`,
-  resolved `source`, block name, and `loaded`/`failed` status; each parsed input
-  also has a `load_result` with `blocks_loaded` and `blocks_failed`; and
+  resolved `source`, block name, `loaded`/`failed` status, profile, and conflict
+  policy; each parsed input also has a `load_result` with `blocks_loaded` and
+  `blocks_failed`; and
 - the final row always has `type: "batch_summary"` with input, failure, and
-  successfully processed block counts.
+  successfully processed block counts, profile, and load conflict policy.
 
 Diagnostics are emitted in manifest order even when parsing completes out of
 order. Processing continues after individual input, data, or database errors.

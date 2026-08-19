@@ -20,6 +20,20 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]]
 grep -q '"schema_version":1' "$tmp_root/inspect.json"
 
+"$zmine" profile show >"$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v0"' "$tmp_root/profile.json"
+
+# Profile resolution must happen before trying to open an input or database.
+expect_profile_input="$tmp_root/does-not-exist.cif"
+set +e
+"$zmine" inspect "$expect_profile_input" --profile does-not-exist \
+    >"$tmp_root/unknown-profile.out" 2>"$tmp_root/unknown-profile.err"
+unknown_profile_exit=$?
+set -e
+[[ $unknown_profile_exit -eq 2 ]]
+grep -q "unknown profile 'does-not-exist'" "$tmp_root/unknown-profile.err"
+! grep -q 'input:' "$tmp_root/unknown-profile.err"
+
 # Magic-byte detection must not depend on the suffix.
 cp "$fixture" "$tmp_root/entry.bin"
 "$zmine" inspect "$tmp_root/entry.bin" >/dev/null

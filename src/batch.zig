@@ -183,6 +183,8 @@ pub const Summary = struct {
     type: []const u8 = "batch_summary",
     command: []const u8,
     manifest: []const u8,
+    profile: []const u8,
+    on_conflict: ?[]const u8,
     jobs: usize,
     total: usize,
     manifest_failed: bool,
@@ -226,6 +228,8 @@ test "batch summary JSON is deterministic" {
     const json = try summaryJson(std.testing.allocator, .{
         .command = "inspect",
         .manifest = "corpus.txt",
+        .profile = "core-summary-v0",
+        .on_conflict = null,
         .jobs = 2,
         .total = 3,
         .manifest_failed = false,
@@ -238,7 +242,7 @@ test "batch summary JSON is deterministic" {
     });
     defer std.testing.allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"jobs\":2,\"total\":3,\"manifest_failed\":false,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
+        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"profile\":\"core-summary-v0\",\"on_conflict\":null,\"jobs\":2,\"total\":3,\"manifest_failed\":false,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
         json,
     );
 }

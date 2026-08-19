@@ -92,12 +92,405 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectAtomSummary(&conn);
     try expectNullStates(&conn);
 
-    // The primary-key error occurs inside the block transaction. The rollback
+    // The primary-key error occurs inside the input transaction. The rollback
     // must leave the first successful import unchanged and the connection
     // usable for the following golden queries.
     try std.testing.expectError(error.PG, zmine.postgres.importResults(&conn, &results));
     try expectTableCounts(&conn);
     try expectAtomSummary(&conn);
+
+    const partial_cif =
+        \\data_new_block
+        \\_entry.id NEW
+        \\data_copy
+        \\_entry.id DUPLICATE
+        \\
+    ;
+    var partial_reader = std.Io.Reader.fixed(partial_cif);
+    const partial_outcome = try zmine.ingest.ingestReader(
+        allocator,
+        &partial_reader,
+        "partial.cif",
+    );
+    var partial = switch (partial_outcome) {
+        .results => |value| value,
+        .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+    };
+    defer partial.deinit();
+    try std.testing.expectEqual(@as(usize, 2), partial.blocks.len);
+    try std.testing.expectError(error.PG, zmine.postgres.importResults(&conn, &partial));
+
+    var partial_count = try conn.query(
+        "select count(*)::int8 from zmine_block where block_name = 'new_block'",
+        .{},
+    );
+    defer partial_count.deinit();
+    const partial_row = (try partial_count.next()) orelse return error.MissingPartialCount;
+    try std.testing.expectEqual(@as(i64, 0), try partial_row.get(i64, 0));
+    try std.testing.expectEqual(null, try partial_count.next());
+    try expectTableCounts(&conn);
+
+    const replacement_cif =
+        \\data_copy
+        \\_entry.id REPLACED
+        \\_struct.entry_id REPLACED
+        \\_struct.title 'Replacement title'
+        \\loop_
+        \\_atom_site.id
+        \\_atom_site.pdbx_PDB_model_num
+        \\_atom_site.label_alt_id
+        \\1 7 .
+        \\
+    ;
+    var replacement_reader = std.Io.Reader.fixed(replacement_cif);
+    const replacement_outcome = try zmine.ingest.ingestReader(
+        allocator,
+        &replacement_reader,
+        "replacement.cif",
+    );
+    var replacement = switch (replacement_outcome) {
+        .results => |value| value,
+        .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+    };
+    defer replacement.deinit();
+
+    try zmine.postgres.importResultsWithPolicy(&conn, &replacement, .replace);
+    try expectReplacementState(&conn);
+
+    // Force a failure after the replacement transaction deletes the old block
+    // and inserts the new parent row. PostgreSQL must restore the previous
+    // block and child rows when the following binary COPY fails.
+    _ = try conn.exec(
+        \\create function zmine_test_reject_entry() returns trigger
+        \\language plpgsql as $$
+        \\begin
+        \\    raise exception 'forced replacement failure';
+        \\end
+        \\$$
+    , .{});
+    _ = try conn.exec(
+        \\create trigger zmine_test_reject_entry
+        \\before insert on zmine_entry
+        \\for each row execute function zmine_test_reject_entry()
+    , .{});
+    defer {
+        _ = conn.exec("drop trigger zmine_test_reject_entry on zmine_entry", .{}) catch {};
+        _ = conn.exec("drop function zmine_test_reject_entry()", .{}) catch {};
+    }
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResultsWithPolicy(&conn, &results, .replace),
+    );
+    try expectReplacementState(&conn);
+
+    const warning_free_run = try zmine.postgres.recordImportRun(&conn, .{
+        .source = "replacement.cif",
+        .profile_name = "core-summary-v0",
+        .tool = "zmine-test",
+        .tool_version = "0.1.0-test",
+    }, &.{});
+    const warnings = [_]zmine.postgres.ImportWarning{
+        .{
+            .code = "missing_optional_item",
+            .message = "optional item was absent",
+            .location = .{ .line = 4, .column = 2 },
+        },
+        .{
+            .code = "source_notice",
+            .message = "source-level warning without a location",
+        },
+    };
+    const warning_run = try zmine.postgres.recordImportRun(&conn, .{
+        .source = "warning-source.cif",
+        .profile_name = "core-summary-v0",
+        .tool = "zmine-test",
+        .tool_version = "0.1.0-test",
+    }, &warnings);
+
+    const invalid_warnings = [_]zmine.postgres.ImportWarning{.{
+        .code = "invalid_location",
+        .message = "location zero must violate the database constraint",
+        .location = .{ .line = 0, .column = 1 },
+    }};
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.recordImportRun(&conn, .{
+            .source = "must-roll-back.cif",
+            .profile_name = "core-summary-v0",
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        }, &invalid_warnings),
+    );
+    try std.testing.expectError(
+        error.UnknownProfile,
+        zmine.postgres.recordImportRun(&conn, .{
+            .source = "mismatched-profile.cif",
+            .profile_name = "not-the-resolved-name",
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        }, &.{}),
+    );
+    try expectImportRuns(&conn, warning_free_run, warning_run);
+}
+
+test "unknown PostgreSQL schema version fails closed" {
+    const allocator = std.testing.allocator;
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const username = environment.get("PGUSER") orelse return error.MissingPgUser;
+    const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
+    const port = try std.fmt.parseInt(u16, port_text, 10);
+    const socket_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/.s.PGSQL.{s}",
+        .{ host, port_text },
+    );
+    defer allocator.free(socket_path);
+
+    var conn = try pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = port,
+            .io = std.testing.io,
+        },
+        .{
+            .username = username,
+            .database = database,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = "zmine-schema-version-test",
+        },
+    );
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_schema_version", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_schema_version cascade", .{}) catch |err|
+            std.debug.panic("failed to remove schema-version test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
+    try zmine.postgres.createSchema(&conn);
+    _ = try conn.exec(
+        "update zmine_schema_metadata set schema_version = 999 where schema_key = 'zmine'",
+        .{},
+    );
+
+    var reader = std.Io.Reader.fixed("data_rejected\n_entry.id REJECTED\n");
+    const outcome = try zmine.ingest.ingestReader(allocator, &reader, "rejected.cif");
+    var rejected = switch (outcome) {
+        .results => |value| value,
+        .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+    };
+    defer rejected.deinit();
+
+    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(
+        error.UnsupportedSchemaVersion,
+        zmine.postgres.importResults(&conn, &rejected),
+    );
+    try std.testing.expectError(
+        error.UnsupportedSchemaVersion,
+        zmine.postgres.recordImportRun(&conn, .{
+            .source = "must-not-be-recorded.cif",
+            .profile_name = "core-summary-v0",
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        }, &.{}),
+    );
+
+    var result = try conn.query(
+        \\select
+        \\    (select schema_version from zmine_schema_metadata where schema_key = 'zmine'),
+        \\    (select count(*) from zmine_import_run)::int8,
+        \\    (select count(*) from zmine_block)::int8
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
+    try std.testing.expectEqual(@as(i64, 999), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+test "unversioned PostgreSQL layout fails closed" {
+    const allocator = std.testing.allocator;
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const username = environment.get("PGUSER") orelse return error.MissingPgUser;
+    const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
+    const port = try std.fmt.parseInt(u16, port_text, 10);
+    const socket_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/.s.PGSQL.{s}",
+        .{ host, port_text },
+    );
+    defer allocator.free(socket_path);
+
+    var conn = try pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = port,
+            .io = std.testing.io,
+        },
+        .{
+            .username = username,
+            .database = database,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = "zmine-unversioned-schema-test",
+        },
+    );
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_unversioned_schema", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_unversioned_schema cascade", .{}) catch |err|
+            std.debug.panic("failed to remove unversioned-schema test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_unversioned_schema", .{});
+    _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
+
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn));
+
+    {
+        var result = try conn.query(
+            "select to_regclass('zmine_schema_metadata') is null, count(*)::int8 from zmine_block",
+            .{},
+        );
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingUnversionedState;
+        try std.testing.expect(try row.get(bool, 0));
+        try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
+        try std.testing.expectEqual(null, try result.next());
+    }
+
+    _ = try conn.exec(
+        \\create table zmine_schema_metadata (
+        \\    schema_key text primary key check (schema_key = 'zmine'),
+        \\    schema_version bigint not null check (schema_version > 0)
+        \\)
+    , .{});
+    _ = try conn.exec(
+        "insert into zmine_schema_metadata values ('zmine', $1)",
+        .{zmine.postgres.schema_version},
+    );
+    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn));
+    var incomplete = try conn.query("select to_regclass('zmine_entry') is null", .{});
+    defer incomplete.deinit();
+    const incomplete_row = (try incomplete.next()) orelse return error.MissingIncompleteState;
+    try std.testing.expect(try incomplete_row.get(bool, 0));
+    try std.testing.expectEqual(null, try incomplete.next());
+}
+
+test "schema setup does not mix search-path or temporary namespaces" {
+    const allocator = std.testing.allocator;
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const username = environment.get("PGUSER") orelse return error.MissingPgUser;
+    const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
+    const port = try std.fmt.parseInt(u16, port_text, 10);
+    const socket_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/.s.PGSQL.{s}",
+        .{ host, port_text },
+    );
+    defer allocator.free(socket_path);
+
+    var conn = try pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = port,
+            .io = std.testing.io,
+        },
+        .{
+            .username = username,
+            .database = database,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = "zmine-schema-shadow-test",
+        },
+    );
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_shadow_target", .{});
+    _ = try conn.exec("create schema zmine_test_shadow_front", .{});
+    _ = try conn.exec("create schema zmine_test_temp_target", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_temp_target cascade", .{}) catch |err|
+            std.debug.panic("failed to remove temp-target test schema: {s}", .{@errorName(err)});
+        _ = conn.exec("drop schema zmine_test_shadow_front cascade", .{}) catch |err|
+            std.debug.panic("failed to remove shadow-front test schema: {s}", .{@errorName(err)});
+        _ = conn.exec("drop schema zmine_test_shadow_target cascade", .{}) catch |err|
+            std.debug.panic("failed to remove shadow-target test schema: {s}", .{@errorName(err)});
+    }
+
+    _ = try conn.exec("set search_path to zmine_test_shadow_target", .{});
+    try zmine.postgres.createSchema(&conn);
+    _ = try conn.exec("set search_path to zmine_test_shadow_front", .{});
+    _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
+    _ = try conn.exec(
+        "set search_path to zmine_test_shadow_front, zmine_test_shadow_target",
+        .{},
+    );
+
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn));
+
+    {
+        var result = try conn.query(
+            \\select
+            \\    to_regclass('zmine_test_shadow_front.zmine_schema_metadata') is null,
+            \\    (select schema_version from
+            \\        zmine_test_shadow_target.zmine_schema_metadata
+            \\     where schema_key = 'zmine')
+        , .{});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingShadowState;
+        try std.testing.expect(try row.get(bool, 0));
+        try std.testing.expectEqual(zmine.postgres.schema_version, try row.get(i64, 1));
+        try std.testing.expectEqual(null, try result.next());
+    }
+
+    _ = try conn.exec("set search_path to zmine_test_temp_target", .{});
+    _ = try conn.exec("create temporary table zmine_block (block_name text primary key)", .{});
+    defer {
+        _ = conn.exec("drop table if exists pg_temp.zmine_block", .{}) catch {};
+    }
+    try std.testing.expectError(error.SchemaNamespaceMismatch, zmine.postgres.createSchema(&conn));
+
+    {
+        var temp_result = try conn.query(
+            "select to_regclass('zmine_test_temp_target.zmine_schema_metadata') is null",
+            .{},
+        );
+        defer temp_result.deinit();
+        const temp_row = (try temp_result.next()) orelse return error.MissingTempShadowState;
+        try std.testing.expect(try temp_row.get(bool, 0));
+        try std.testing.expectEqual(null, try temp_result.next());
+    }
+
+    _ = try conn.exec("set search_path to pg_temp, zmine_test_temp_target", .{});
+    try std.testing.expectError(error.ForbiddenTargetSchema, zmine.postgres.createSchema(&conn));
+
+    var explicit_temp_result = try conn.query(
+        \\select
+        \\    to_regclass('pg_temp.zmine_schema_metadata') is null,
+        \\    to_regclass('zmine_test_temp_target.zmine_schema_metadata') is null
+    , .{});
+    defer explicit_temp_result.deinit();
+    const explicit_temp_row = (try explicit_temp_result.next()) orelse
+        return error.MissingExplicitTempState;
+    try std.testing.expect(try explicit_temp_row.get(bool, 0));
+    try std.testing.expect(try explicit_temp_row.get(bool, 1));
+    try std.testing.expectEqual(null, try explicit_temp_result.next());
 }
 
 fn expectTableCounts(conn: *pg.Conn) !void {
@@ -179,6 +572,83 @@ fn expectNullStates(conn: *pg.Conn) !void {
     try std.testing.expectEqualStrings("not_applicable", try second.get([]const u8, 3));
     try std.testing.expectEqual(null, try second.get(?[]const u8, 4));
     try std.testing.expectEqual(null, try entity_result.next());
+}
+
+fn expectReplacementState(conn: *pg.Conn) !void {
+    var result = try conn.query(
+        \\select b.block_ordinal, b.atom_row_count, b.model_count,
+        \\       e.id_value, s.title_value,
+        \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
+        \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8
+        \\from zmine_block b
+        \\join zmine_entry e on e.block_name = b.block_name and e.ordinal = 0
+        \\join zmine_struct s on s.block_name = b.block_name and s.ordinal = 0
+        \\where b.block_name = 'copy'
+    , .{});
+    defer result.deinit();
+
+    const row = (try result.next()) orelse return error.MissingReplacementRow;
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
+    try std.testing.expectEqualStrings("REPLACED", try row.get([]const u8, 3));
+    try std.testing.expectEqualStrings("Replacement title", try row.get([]const u8, 4));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 5));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 6));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+fn expectImportRuns(conn: *pg.Conn, warning_free_run: i64, warning_run: i64) !void {
+    var runs = try conn.query(
+        \\select run_id, source, profile_name, resolved_profile ->> 'name',
+        \\       jsonb_array_length(resolved_profile -> 'source_items')::int8,
+        \\       jsonb_array_length(resolved_profile -> 'derived_fields')::int8,
+        \\       tool, tool_version, schema_version,
+        \\       (select count(*) from zmine_import_warning w where w.run_id = r.run_id)::int8
+        \\from zmine_import_run r
+        \\order by run_id
+    , .{});
+    defer runs.deinit();
+
+    const warning_free = (try runs.next()) orelse return error.MissingImportRun;
+    try std.testing.expectEqual(warning_free_run, try warning_free.get(i64, 0));
+    try std.testing.expectEqualStrings("replacement.cif", try warning_free.get([]const u8, 1));
+    try std.testing.expectEqualStrings("core-summary-v0", try warning_free.get([]const u8, 2));
+    try std.testing.expectEqualStrings("core-summary-v0", try warning_free.get([]const u8, 3));
+    try std.testing.expectEqual(@as(i64, 13), try warning_free.get(i64, 4));
+    try std.testing.expectEqual(@as(i64, 6), try warning_free.get(i64, 5));
+    try std.testing.expectEqualStrings("zmine-test", try warning_free.get([]const u8, 6));
+    try std.testing.expectEqualStrings("0.1.0-test", try warning_free.get([]const u8, 7));
+    try std.testing.expectEqual(zmine.postgres.schema_version, try warning_free.get(i64, 8));
+    try std.testing.expectEqual(@as(i64, 0), try warning_free.get(i64, 9));
+
+    const with_warnings = (try runs.next()) orelse return error.MissingImportRun;
+    try std.testing.expectEqual(warning_run, try with_warnings.get(i64, 0));
+    try std.testing.expectEqualStrings("warning-source.cif", try with_warnings.get([]const u8, 1));
+    try std.testing.expectEqual(@as(i64, 2), try with_warnings.get(i64, 9));
+    try std.testing.expectEqual(null, try runs.next());
+
+    var warnings = try conn.query(
+        \\select ordinal, code, message, line, column_number
+        \\from zmine_import_warning
+        \\where run_id = $1
+        \\order by ordinal
+    , .{warning_run});
+    defer warnings.deinit();
+
+    const located = (try warnings.next()) orelse return error.MissingImportWarning;
+    try std.testing.expectEqual(@as(i64, 0), try located.get(i64, 0));
+    try std.testing.expectEqualStrings("missing_optional_item", try located.get([]const u8, 1));
+    try std.testing.expectEqualStrings("optional item was absent", try located.get([]const u8, 2));
+    try std.testing.expectEqual(@as(i64, 4), try located.get(i64, 3));
+    try std.testing.expectEqual(@as(i64, 2), try located.get(i64, 4));
+
+    const unlocated = (try warnings.next()) orelse return error.MissingImportWarning;
+    try std.testing.expectEqual(@as(i64, 1), try unlocated.get(i64, 0));
+    try std.testing.expectEqualStrings("source_notice", try unlocated.get([]const u8, 1));
+    try std.testing.expectEqual(null, try unlocated.get(?i64, 3));
+    try std.testing.expectEqual(null, try unlocated.get(?i64, 4));
+    try std.testing.expectEqual(null, try warnings.next());
 }
 
 test {

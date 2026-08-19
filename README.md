@@ -26,7 +26,8 @@ project with a different scope:
 - Future ZBioKit analyses and a GUI may be layered on top of the core database.
 
 The existing Python project remains useful as a behavioral reference,
-correctness oracle, fixture source, and benchmark baseline.
+correctness oracle, and fixture source. A cross-language performance baseline
+is not a zmine deliverable.
 
 ## Initial objective
 
@@ -53,7 +54,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - Typed transformation and validation
 - Fast PostgreSQL import, preferably through COPY
 - Golden tests against representative real PDB entries
-- Correctness and performance comparison with `pdb-mine-builder`
+- Reproducible native performance and memory regression measurements
 
 ### Later
 
@@ -79,6 +80,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - [Internal parser contract](docs/PARSER_CONTRACT.md)
 - [Provisional CLI contract](docs/CLI_CONTRACT.md)
 - [Provisional profile semantics](docs/PROFILE_CONTRACT.md)
+- [Provisional PostgreSQL lifecycle](docs/POSTGRES_LIFECYCLE.md)
 - [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
 - [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Architecture outline](docs/ARCHITECTURE.md)

@@ -7,22 +7,28 @@ const build_options = @import("build_options");
 const batch = @import("batch.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
+const profile = zmine.profile;
 
 const usage =
     \\zmine - Zig-native PDBx/mmCIF ingestion
     \\
     \\usage:
     \\  zmine [--help | --version]
-    \\  zmine inspect PATH
-    \\  zmine load PATH
-    \\  zmine inspect --manifest FILE [--jobs N]
-    \\  zmine load --manifest FILE [--jobs N]
+    \\  zmine inspect PATH [--profile NAME]
+    \\  zmine load PATH [--profile NAME] [--on-conflict error|replace]
+    \\  zmine inspect --manifest FILE [--jobs N] [--profile NAME]
+    \\  zmine load --manifest FILE [--jobs N] [--profile NAME]
+    \\      [--on-conflict error|replace]
+    \\  zmine profile show [NAME]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
     \\  load PATH        Create the provisional schema and load PATH using PG* variables
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
+    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v0)
+    \\  --on-conflict P  Load duplicate policy: error (default) or replace
+    \\  profile show     Print one fully resolved profile as compact JSON
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -91,15 +97,17 @@ pub fn main(init: std.process.Init) !u8 {
             try writeStdout(init.io, "zmine " ++ build_options.version ++ "\n");
             break :blk Exit.success;
         },
+        .profile_show => |name| runProfileShow(init, name),
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
     };
 }
 
 fn runInspect(init: std.process.Init, request: cli.Request) !u8 {
+    if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
     return switch (request.input) {
         .path => |path| runInspectPath(init, path),
-        .manifest => |manifest| runInspectBatch(init, manifest, request.jobs),
+        .manifest => |manifest| runInspectBatch(init, manifest, request.jobs, request.profile_name),
     };
 }
 
@@ -121,13 +129,48 @@ fn runInspectPath(init: std.process.Init, path: []const u8) !u8 {
 }
 
 fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
+    if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
     return switch (request.input) {
-        .path => |path| runLoadPath(init, path),
-        .manifest => |manifest| runLoadBatch(init, manifest, request.jobs),
+        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict),
+        .manifest => |manifest| runLoadBatch(
+            init,
+            manifest,
+            request.jobs,
+            request.profile_name,
+            request.on_conflict,
+        ),
     };
 }
 
-fn runLoadPath(init: std.process.Init, path: []const u8) !u8 {
+fn runProfileShow(init: std.process.Init, name: []const u8) !u8 {
+    const resolved = profile.resolve(name) catch {
+        try writeUnknownProfile(init.io, name);
+        return Exit.usage_error;
+    };
+    const json = profile.jsonAlloc(init.gpa, resolved) catch |err| {
+        try writeInternalFailure(init.io, err);
+        return Exit.internal;
+    };
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
+    return Exit.success;
+}
+
+fn ensureProfile(init: std.process.Init, name: []const u8) !bool {
+    _ = profile.resolve(name) catch {
+        try writeUnknownProfile(init.io, name);
+        return false;
+    };
+    return true;
+}
+
+fn runLoadPath(
+    init: std.process.Init,
+    path: []const u8,
+    profile_name: []const u8,
+    conflict_policy: cli.ConflictPolicy,
+) !u8 {
     var results = switch (try tryResults(init, path)) {
         .results => |value| value,
         .exit_code => |code| return code,
@@ -150,15 +193,20 @@ fn runLoadPath(init: std.process.Init, path: []const u8) !u8 {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
     };
-    zmine.postgres.importResults(&conn, &results) catch |err| {
+    zmine.postgres.importResultsWithPolicy(&conn, &results, postgresPolicy(conflict_policy)) catch |err| {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
     };
 
     const message = std.fmt.allocPrint(
         init.gpa,
-        "{{\"source\":{f},\"blocks_loaded\":{d}}}\n",
-        .{ std.json.fmt(path, .{}), results.blocks.len },
+        "{{\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d}}}\n",
+        .{
+            std.json.fmt(path, .{}),
+            std.json.fmt(profile_name, .{}),
+            std.json.fmt(conflictPolicyName(conflict_policy), .{}),
+            results.blocks.len,
+        },
     ) catch |err| {
         try writeInternalFailure(init.io, err);
         return Exit.internal;
@@ -168,10 +216,15 @@ fn runLoadPath(init: std.process.Init, path: []const u8) !u8 {
     return Exit.success;
 }
 
-fn runInspectBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8 {
+fn runInspectBatch(
+    init: std.process.Init,
+    manifest_path: []const u8,
+    jobs: usize,
+    profile_name: []const u8,
+) !u8 {
     var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
         try writeManifestFailure(init.io, manifest_path, err);
-        var summary = initBatchSummary("inspect", manifest_path, jobs, 0);
+        var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, 0);
         summary.manifest_failed = true;
         if (err == error.OutOfMemory) summary.internal_failed = 1;
         try writeBatchSummary(init, summary);
@@ -179,7 +232,7 @@ fn runInspectBatch(init: std.process.Init, manifest_path: []const u8, jobs: usiz
     };
     defer manifest.deinit();
 
-    var summary = initBatchSummary("inspect", manifest_path, jobs, manifest.entries.len);
+    var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, manifest.entries.len);
     var start: usize = 0;
     while (start < manifest.entries.len) {
         const end = @min(start + jobs, manifest.entries.len);
@@ -230,17 +283,31 @@ fn runInspectBatch(init: std.process.Init, manifest_path: []const u8, jobs: usiz
     return batchExitCode(summary);
 }
 
-fn runLoadBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8 {
+fn runLoadBatch(
+    init: std.process.Init,
+    manifest_path: []const u8,
+    jobs: usize,
+    profile_name: []const u8,
+    conflict_policy: cli.ConflictPolicy,
+) !u8 {
+    const conflict_name = conflictPolicyName(conflict_policy);
     var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
         try writeManifestFailure(init.io, manifest_path, err);
-        var summary = initBatchSummary("load", manifest_path, jobs, 0);
+        var summary = initBatchSummary("load", manifest_path, profile_name, conflict_name, jobs, 0);
         summary.manifest_failed = true;
         if (err == error.OutOfMemory) summary.internal_failed = 1;
         try writeBatchSummary(init, summary);
         return if (err == error.OutOfMemory) Exit.internal else Exit.input_error;
     };
     defer manifest.deinit();
-    var summary = initBatchSummary("load", manifest_path, jobs, manifest.entries.len);
+    var summary = initBatchSummary(
+        "load",
+        manifest_path,
+        profile_name,
+        conflict_name,
+        jobs,
+        manifest.entries.len,
+    );
 
     const connection = connectionOptions(init, manifest_path) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err);
@@ -289,15 +356,34 @@ fn runLoadBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) 
                         var failed_blocks: usize = 0;
                         var failed = false;
                         for (results.blocks) |*block_result| {
-                            zmine.postgres.importBlock(&conn, block_result, block_ordinal) catch |err| {
+                            zmine.postgres.importBlockWithPolicy(
+                                &conn,
+                                block_result,
+                                block_ordinal,
+                                postgresPolicy(conflict_policy),
+                            ) catch |err| {
                                 try writeBatchDatabaseFailure(init, manifest_path, entry, err);
-                                try writeBatchBlockResult(init, entry, block_result.name, "failed");
+                                try writeBatchBlockResult(
+                                    init,
+                                    entry,
+                                    block_result.name,
+                                    "failed",
+                                    profile_name,
+                                    conflict_name,
+                                );
                                 failed = true;
                                 failed_blocks += 1;
                                 block_ordinal += 1;
                                 continue;
                             };
-                            try writeBatchBlockResult(init, entry, block_result.name, "loaded");
+                            try writeBatchBlockResult(
+                                init,
+                                entry,
+                                block_result.name,
+                                "loaded",
+                                profile_name,
+                                conflict_name,
+                            );
                             loaded += 1;
                             summary.blocks_processed += 1;
                             block_ordinal += 1;
@@ -307,7 +393,14 @@ fn runLoadBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) 
                         } else {
                             summary.succeeded += 1;
                         }
-                        try writeBatchLoadResult(init, entry, loaded, failed_blocks);
+                        try writeBatchLoadResult(
+                            init,
+                            entry,
+                            loaded,
+                            failed_blocks,
+                            profile_name,
+                            conflict_name,
+                        );
                     },
                     .parser_diagnostic => |diagnostic| {
                         try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
@@ -330,12 +423,16 @@ fn runLoadBatch(init: std.process.Init, manifest_path: []const u8, jobs: usize) 
 fn initBatchSummary(
     command: []const u8,
     manifest: []const u8,
+    profile_name: []const u8,
+    on_conflict: ?[]const u8,
     jobs: usize,
     total: usize,
 ) batch.Summary {
     return .{
         .command = command,
         .manifest = manifest,
+        .profile = profile_name,
+        .on_conflict = on_conflict,
         .jobs = jobs,
         .total = total,
         .manifest_failed = false,
@@ -368,14 +465,25 @@ const LoadResult = struct {
     type: []const u8 = "load_result",
     ordinal: usize,
     source: []const u8,
+    profile: []const u8,
+    on_conflict: []const u8,
     blocks_loaded: usize,
     blocks_failed: usize,
 };
 
-fn writeBatchLoadResult(init: std.process.Init, entry: batch.Entry, loaded: usize, failed: usize) !void {
+fn writeBatchLoadResult(
+    init: std.process.Init,
+    entry: batch.Entry,
+    loaded: usize,
+    failed: usize,
+    profile_name: []const u8,
+    on_conflict: []const u8,
+) !void {
     const json = try std.json.Stringify.valueAlloc(init.gpa, LoadResult{
         .ordinal = entry.ordinal,
         .source = entry.path,
+        .profile = profile_name,
+        .on_conflict = on_conflict,
         .blocks_loaded = loaded,
         .blocks_failed = failed,
     }, .{});
@@ -391,6 +499,8 @@ const BlockLoadResult = struct {
     source: []const u8,
     block: []const u8,
     status: []const u8,
+    profile: []const u8,
+    on_conflict: []const u8,
 };
 
 fn writeBatchBlockResult(
@@ -398,16 +508,34 @@ fn writeBatchBlockResult(
     entry: batch.Entry,
     block_name: []const u8,
     status: []const u8,
+    profile_name: []const u8,
+    on_conflict: []const u8,
 ) !void {
     const json = try std.json.Stringify.valueAlloc(init.gpa, BlockLoadResult{
         .ordinal = entry.ordinal,
         .source = entry.path,
         .block = block_name,
         .status = status,
+        .profile = profile_name,
+        .on_conflict = on_conflict,
     }, .{});
     defer init.gpa.free(json);
     try writeStdout(init.io, json);
     try writeStdout(init.io, "\n");
+}
+
+fn postgresPolicy(policy: cli.ConflictPolicy) zmine.postgres.DuplicatePolicy {
+    return switch (policy) {
+        .@"error" => .@"error",
+        .replace => .replace,
+    };
+}
+
+fn conflictPolicyName(policy: cli.ConflictPolicy) []const u8 {
+    return switch (policy) {
+        .@"error" => "error",
+        .replace => "replace",
+    };
 }
 
 const ResultsOrExit = union(enum) {
@@ -527,7 +655,21 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .duplicate_option => try std.fmt.bufPrint(&buffer, "error: option '{s}' was specified more than once\n", .{failure.value.?}),
         .invalid_jobs => try std.fmt.bufPrint(&buffer, "error: invalid --jobs value '{s}' (expected 1..32)\n", .{failure.value.?}),
         .jobs_require_manifest => "error: --jobs requires --manifest FILE\n",
+        .conflicting_input => "error: PATH and --manifest cannot be used together\n",
+        .invalid_profile_command => "error: expected 'profile show [NAME]'\n",
+        .invalid_conflict_policy => try std.fmt.bufPrint(
+            &buffer,
+            "error: invalid --on-conflict value '{s}' (expected error or replace)\n",
+            .{failure.value.?},
+        ),
+        .on_conflict_requires_load => "error: --on-conflict is only valid with load\n",
     };
+    try writeStderr(io, message);
+}
+
+fn writeUnknownProfile(io: std.Io, name: []const u8) !void {
+    var buffer: [512]u8 = undefined;
+    const message = try std.fmt.bufPrint(&buffer, "error: unknown profile '{s}'\n", .{name});
     try writeStderr(io, message);
 }
 
@@ -667,6 +809,7 @@ test "usage identifies commands and exit codes" {
     try std.testing.expect(std.mem.startsWith(u8, usage, "zmine "));
     try std.testing.expect(std.mem.indexOf(u8, usage, "zmine inspect PATH") != null);
     try std.testing.expect(std.mem.indexOf(u8, usage, "--manifest FILE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, usage, "profile show [NAME]") != null);
     try std.testing.expect(std.mem.indexOf(u8, usage, "5 database failure") != null);
 }
 
@@ -674,4 +817,5 @@ test {
     _ = cli;
     _ = input;
     _ = batch;
+    _ = profile;
 }

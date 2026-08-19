@@ -42,7 +42,7 @@ rename or incrementally rewrite the Python repository.
 
 ## Current repository state
 
-Implementation has started on branch `codex/initial-ingestion-core`.
+Implementation has started on branch `feature/initial-ingestion-core`.
 
 - M0 correctness, parser, and benchmark contracts are documented.
 - Five real PDBx/mmCIF fixtures (`1CRN`, `1UBQ`, `4HHB`, `5PTI`, and `1D3Z`)
@@ -54,8 +54,9 @@ Implementation has started on branch `codex/initial-ingestion-core`.
 - A byte-streaming tokenizer, structural pull parser, gzip reader, loop-column
   projection, and one-pass `atom_site` accumulator exist with unit tests.
 - The parser preserves present, not-applicable (`.`), and unknown (`?`) states.
-- A provisional five-table PostgreSQL schema and `pg.zig` binary COPY sink load
-  database-free results in per-block transactions.
+- A provisional five-table structural-data schema, lifecycle metadata tables,
+  and `pg.zig` binary COPY sink load database-free results atomically for a
+  single input, while manifest orchestration retains per-block transactions.
 - The Pixi-managed integration test verifies COPY results, CIF null states,
   rollback on a duplicate block, and connection reuse after rollback.
 - The same integration path loads all five real compressed fixtures and checks
@@ -71,17 +72,21 @@ Implementation has started on branch `codex/initial-ingestion-core`.
   claim.
 - An optional fixed 20-entry workflow validates the read-only local PDB mirror;
   all anchors passed with 539,531 total atom rows on 2026-08-19.
+- `core-summary-v0` resolves to a deterministic executable profile; unknown
+  profiles fail before input or database access.
+- PostgreSQL schema version 1 now fails closed on unversioned/unknown layouts,
+  supports explicit transactional block replacement, and provides import-run
+  and typed-warning storage APIs.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
-documented but not executable. The repository does not yet have a stable
-public schema, persisted run provenance, or a publishable Python comparison.
+now executable for the initial profile. The repository does not yet have a
+stable public schema, ordered migrations, or CLI-coupled provenance status.
 
 ## Recommended next work
 
-1. Implement profile resolution and persist the resolved selection/provenance.
+1. Couple import-run provenance/status atomically to CLI block commits.
 2. Add cooperative cancellation and optional live progress without weakening
    deterministic final diagnostics.
-3. Build an equivalent narrow Python baseline and review workload equivalence.
-4. Review database naming, warnings, duplicate/replacement policy,
+3. Review database naming, warnings, duplicate/replacement policy,
    and migration ownership before declaring the schema stable.

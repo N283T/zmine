@@ -11,8 +11,10 @@ The focused spike verified:
 - PostgreSQL 18 connection over the Pixi test cluster's Unix socket;
 - streaming binary `COPY FROM STDIN` for all five initial tables;
 - nullable values and the primitive types required by the first schema;
-- per-block transactions;
-- constraint-error rollback without losing the earlier committed block; and
+- atomic transactions for all blocks in one single-file result, plus explicit
+  per-block transactions for manifest orchestration;
+- constraint-error rollback without losing an earlier committed manifest
+  block; and
 - reuse of the connection after rollback.
 
 This selects the initial implementation transport, not an irrevocable public
@@ -86,8 +88,9 @@ compatibility, while keeping profiles and category selection easy to audit.
 
 ## D5. Default schema
 
-The first provisional schema contains five independent tables: block/atom
-summary, entry, struct, entity, and struct_asym. Every selected CIF field stores
+The first provisional data schema contains five independent tables: block/atom
+summary, entry, struct, entity, and struct_asym, plus schema metadata and
+import-run/warning lifecycle tables. Every selected CIF field stores
 an explicit state (`absent`, `present`, `not_applicable`, or `unknown`) alongside
 its nullable text value. Record ordinals preserve deterministic source order.
 
@@ -112,6 +115,11 @@ without redefining scientific behavior. The current implicit selection is
 documented as `core-summary-v0` in
 [`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md). A serialization/config-file
 format remains deliberately undecided.
+
+The first executable resolver exposes only `core-summary-v0`; unknown names
+fail before file or database access. PostgreSQL schema-version, replacement,
+and provenance behavior is recorded in
+[`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md).
 
 Decide whether profiles select:
 

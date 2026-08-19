@@ -1,12 +1,50 @@
 //! Provisional PostgreSQL sink for the database-free M0 ingest results.
 //!
 //! The schema is deliberately small and independent of the legacy Mine
-//! schema. Each block is imported in its own transaction. Record ordinals are
-//! zero-based positions in the deterministic ingest-result slices.
+//! schema. A single-input result set is imported atomically; the block API lets
+//! batch orchestration retain per-block transactions. Record ordinals are
+//! zero-based positions in deterministic ingest-result slices.
 
 const std = @import("std");
 const pg = @import("pg");
 const ingest = @import("ingest.zig");
+const profile = @import("profile.zig");
+
+/// The database layout is provisional, but every installation is explicitly
+/// tagged so newer binaries never guess how to write an unknown layout.
+pub const schema_version: i64 = 1;
+
+pub const DuplicatePolicy = enum {
+    /// Preserve the existing PostgreSQL primary-key error on a duplicate block.
+    @"error",
+    /// Delete and reinsert the named block in one transaction.
+    replace,
+};
+
+pub const ImportProvenance = struct {
+    source: []const u8,
+    profile_name: []const u8,
+    tool: []const u8,
+    tool_version: []const u8,
+};
+
+pub const WarningLocation = struct {
+    line: usize,
+    column: usize,
+};
+
+pub const ImportWarning = struct {
+    code: []const u8,
+    message: []const u8,
+    location: ?WarningLocation = null,
+};
+
+const create_metadata_sql =
+    \\create table zmine_schema_metadata (
+    \\    schema_key text primary key check (schema_key = 'zmine'),
+    \\    schema_version bigint not null check (schema_version > 0)
+    \\)
+;
 
 pub const create_schema_sql =
     \\create table if not exists zmine_block (
@@ -97,14 +135,45 @@ pub const create_schema_sql =
     \\    check ((entity_id_state = 'present') = (entity_id_value is not null)),
     \\    check ((details_state = 'present') = (details_value is not null))
     \\);
+    \\create table if not exists zmine_import_run (
+    \\    run_id bigint generated always as identity primary key,
+    \\    source text not null,
+    \\    profile_name text not null,
+    \\    resolved_profile jsonb not null,
+    \\    tool text not null,
+    \\    tool_version text not null,
+    \\    schema_version bigint not null check (schema_version > 0),
+    \\    recorded_at timestamptz not null default transaction_timestamp(),
+    \\    check (jsonb_typeof(resolved_profile) = 'object'),
+    \\    check (resolved_profile ? 'name'),
+    \\    check (resolved_profile ->> 'name' is not null),
+    \\    check (resolved_profile ->> 'name' = profile_name)
+    \\);
+    \\create table if not exists zmine_import_warning (
+    \\    run_id bigint not null references zmine_import_run(run_id) on delete cascade,
+    \\    ordinal bigint not null check (ordinal >= 0),
+    \\    code text not null,
+    \\    message text not null,
+    \\    line bigint,
+    \\    column_number bigint,
+    \\    primary key (run_id, ordinal),
+    \\    check (
+    \\        (line is null and column_number is null)
+    \\        or (line is not null and column_number is not null
+    \\            and line >= 1 and column_number >= 1)
+    \\    )
+    \\);
 ;
 
 pub const drop_schema_sql =
+    \\drop table if exists zmine_import_warning;
+    \\drop table if exists zmine_import_run;
     \\drop table if exists zmine_struct_asym;
     \\drop table if exists zmine_entity;
     \\drop table if exists zmine_struct;
     \\drop table if exists zmine_entry;
     \\drop table if exists zmine_block;
+    \\drop table if exists zmine_schema_metadata;
 ;
 
 const copy_block_sql =
@@ -143,20 +212,66 @@ const copy_struct_asym_sql =
     \\) from stdin binary
 ;
 
+const copy_import_warning_sql =
+    \\copy zmine_import_warning (
+    \\    run_id, ordinal, code, message, line, column_number
+    \\) from stdin binary
+;
+
 pub fn createSchema(conn: *pg.Conn) !void {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+
+    try pinTargetSchema(conn);
+    const state = try inspectSchemaState(conn);
+    if (state.has_metadata) {
+        try requireSchemaVersion(conn);
+        if (!state.has_all_data_tables) return error.IncompleteSchema;
+    } else {
+        // Refuse to assign a version to an unversioned/partially-known layout.
+        // A migration must make that decision explicitly.
+        if (state.has_any_data_tables) return error.SchemaVersionMissing;
+        _ = try conn.exec(create_metadata_sql, .{});
+        _ = try conn.exec(
+            "insert into zmine_schema_metadata (schema_key, schema_version) values ('zmine', $1)",
+            .{schema_version},
+        );
+        try requireSchemaVersion(conn);
+    }
     _ = try conn.exec(create_schema_sql, .{});
+    try conn.commit();
 }
 
 pub fn dropSchema(conn: *pg.Conn) !void {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+
+    try pinTargetSchema(conn);
+    try requireSchemaVersion(conn);
     _ = try conn.exec(drop_schema_sql, .{});
+    try conn.commit();
 }
 
-/// Import every result block in slice order. Each block has an independent
-/// transaction, so a failure rolls back only the current block.
+/// Import every result block in slice order as one input transaction. A failure
+/// in any block rolls back all blocks from this result set.
 pub fn importResults(conn: *pg.Conn, results: *const ingest.Results) !void {
+    return importResultsWithPolicy(conn, results, .@"error");
+}
+
+pub fn importResultsWithPolicy(
+    conn: *pg.Conn,
+    results: *const ingest.Results,
+    duplicate_policy: DuplicatePolicy,
+) !void {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+
+    try pinTargetSchema(conn);
+    try requireSchemaVersion(conn);
     for (results.blocks, 0..) |*block, block_ordinal| {
-        try importBlock(conn, block, block_ordinal);
+        try copyBlockWithPolicy(conn, block, block_ordinal, duplicate_policy);
     }
+    try conn.commit();
 }
 
 /// Import one block using binary COPY for the block and each non-empty record
@@ -166,16 +281,229 @@ pub fn importBlock(
     block: *const ingest.BlockResult,
     block_ordinal: usize,
 ) !void {
+    return importBlockWithPolicy(conn, block, block_ordinal, .@"error");
+}
+
+pub fn importBlockWithPolicy(
+    conn: *pg.Conn,
+    block: *const ingest.BlockResult,
+    block_ordinal: usize,
+    duplicate_policy: DuplicatePolicy,
+) !void {
     try conn.begin();
     errdefer conn.rollback() catch {};
 
+    try pinTargetSchema(conn);
+    try requireSchemaVersion(conn);
+    try copyBlockWithPolicy(conn, block, block_ordinal, duplicate_policy);
+
+    try conn.commit();
+}
+
+fn copyBlockWithPolicy(
+    conn: *pg.Conn,
+    block: *const ingest.BlockResult,
+    block_ordinal: usize,
+    duplicate_policy: DuplicatePolicy,
+) !void {
+    if (duplicate_policy == .replace) {
+        _ = try conn.exec(
+            "delete from zmine_block where block_name = $1",
+            .{@as([]const u8, block.name)},
+        );
+    }
     try copyBlock(conn, block, block_ordinal);
     try copyEntries(conn, block);
     try copyStructs(conn, block);
     try copyEntities(conn, block);
     try copyStructAsym(conn, block);
+}
 
+/// Persist one import-run record and all of its warnings atomically. The run
+/// row is inserted even when `warnings` is empty, making a warning-free run
+/// distinguishable from missing provenance.
+pub fn recordImportRun(
+    conn: *pg.Conn,
+    provenance: ImportProvenance,
+    warnings: []const ImportWarning,
+) !i64 {
+    const resolved_profile_json = try profile.canonicalJsonForName(provenance.profile_name);
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+
+    try pinTargetSchema(conn);
+    try requireSchemaVersion(conn);
+    const run_id = blk: {
+        var result = try conn.query(
+            \\insert into zmine_import_run (
+            \\    source, profile_name, resolved_profile, tool, tool_version,
+            \\    schema_version
+            \\) values ($1, $2, $3::jsonb, $4, $5, $6)
+            \\returning run_id
+        , .{
+            provenance.source,
+            provenance.profile_name,
+            resolved_profile_json,
+            provenance.tool,
+            provenance.tool_version,
+            schema_version,
+        });
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingImportRunId;
+        const id = try row.get(i64, 0);
+        if (try result.next() != null) return error.InvalidImportRunId;
+        break :blk id;
+    };
+
+    try copyImportWarnings(conn, run_id, warnings);
     try conn.commit();
+    return run_id;
+}
+
+const SchemaState = struct {
+    has_metadata: bool,
+    has_any_data_tables: bool,
+    has_all_data_tables: bool,
+};
+
+/// Pin all unqualified schema SQL to the caller's current target namespace for
+/// this transaction. This prevents objects from different search-path schemas
+/// (or a temporary schema) from being mistaken for one zmine installation.
+fn pinTargetSchema(conn: *pg.Conn) !void {
+    const forbidden_target = blk: {
+        var target_check = try conn.query(
+            \\select coalesce(
+            \\    (
+            \\        pg_catalog.pg_my_temp_schema() <> 0
+            \\        and pg_catalog.to_regnamespace(current_schema()) =
+            \\            pg_catalog.pg_my_temp_schema()
+            \\    )
+            \\    or current_schema() = 'pg_catalog'
+            \\    or current_schema() = 'information_schema',
+            \\    false
+            \\)
+        , .{});
+        defer target_check.deinit();
+        const target_row = (try target_check.next()) orelse return error.MissingTargetSchema;
+        const forbidden = try target_row.get(bool, 0);
+        if (try target_check.next() != null) return error.InvalidTargetSchema;
+        break :blk forbidden;
+    };
+    if (forbidden_target) return error.ForbiddenTargetSchema;
+
+    var result = try conn.query(
+        \\select pg_catalog.set_config(
+        \\    'search_path',
+        \\    pg_catalog.quote_ident(current_schema()) || ', pg_catalog, pg_temp',
+        \\    true
+        \\)
+    ,
+        .{},
+    );
+    defer result.deinit();
+
+    const row = (try result.next()) orelse return error.MissingTargetSchema;
+    _ = try row.get([]const u8, 0);
+    if (try result.next() != null) return error.InvalidTargetSchema;
+
+    var ownership = try conn.query(
+        \\select not exists (
+        \\    select 1
+        \\    from unnest(array[
+        \\        'zmine_schema_metadata', 'zmine_block', 'zmine_entry',
+        \\        'zmine_struct', 'zmine_entity', 'zmine_struct_asym',
+        \\        'zmine_import_run', 'zmine_import_warning'
+        \\    ]::text[]) as candidate(name)
+        \\    join pg_catalog.pg_class c
+        \\      on c.oid = pg_catalog.to_regclass(candidate.name)
+        \\    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        \\    where n.nspname <> current_schema()
+        \\)
+    , .{});
+    defer ownership.deinit();
+    const ownership_row = (try ownership.next()) orelse return error.MissingSchemaOwnership;
+    const belongs_to_target = try ownership_row.get(bool, 0);
+    if (try ownership.next() != null) return error.InvalidSchemaOwnership;
+    if (!belongs_to_target) return error.SchemaNamespaceMismatch;
+}
+
+fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
+    var result = try conn.query(
+        \\select
+        \\    to_regclass('zmine_schema_metadata') is not null,
+        \\    num_nonnulls(
+        \\        to_regclass('zmine_block'),
+        \\        to_regclass('zmine_entry'),
+        \\        to_regclass('zmine_struct'),
+        \\        to_regclass('zmine_entity'),
+        \\        to_regclass('zmine_struct_asym'),
+        \\        to_regclass('zmine_import_run'),
+        \\        to_regclass('zmine_import_warning')
+        \\    ) > 0,
+        \\    num_nonnulls(
+        \\        to_regclass('zmine_block'),
+        \\        to_regclass('zmine_entry'),
+        \\        to_regclass('zmine_struct'),
+        \\        to_regclass('zmine_entity'),
+        \\        to_regclass('zmine_struct_asym'),
+        \\        to_regclass('zmine_import_run'),
+        \\        to_regclass('zmine_import_warning')
+        \\    ) = 7
+    , .{});
+    defer result.deinit();
+
+    const row = (try result.next()) orelse return error.MissingSchemaState;
+    const state: SchemaState = .{
+        .has_metadata = try row.get(bool, 0),
+        .has_any_data_tables = try row.get(bool, 1),
+        .has_all_data_tables = try row.get(bool, 2),
+    };
+    if (try result.next() != null) return error.InvalidSchemaState;
+    return state;
+}
+
+fn requireSchemaVersion(conn: *pg.Conn) !void {
+    var result = try conn.query(
+        \\select schema_version
+        \\from zmine_schema_metadata
+        \\where schema_key = 'zmine'
+    , .{});
+    defer result.deinit();
+
+    const row = (try result.next()) orelse return error.SchemaVersionMissing;
+    const actual = try row.get(i64, 0);
+    var has_extra = false;
+    while (try result.next()) |_| has_extra = true;
+    if (has_extra) return error.InvalidSchemaMetadata;
+    if (actual != schema_version) return error.UnsupportedSchemaVersion;
+}
+
+fn copyImportWarnings(conn: *pg.Conn, run_id: i64, warnings: []const ImportWarning) !void {
+    if (warnings.len == 0) return;
+    var copy = try conn.copyIn(
+        copy_import_warning_sql,
+        .{ i64, i64, []const u8, []const u8, ?i64, ?i64 },
+    );
+    defer copy.deinit();
+    for (warnings, 0..) |warning, ordinal| {
+        const line: ?i64 = if (warning.location) |location|
+            try toI64(location.line)
+        else
+            null;
+        const column: ?i64 = if (warning.location) |location|
+            try toI64(location.column)
+        else
+            null;
+        try copy.writeRow(.{
+            run_id,
+            try toI64(ordinal),
+            warning.code,
+            warning.message,
+            line,
+            column,
+        });
+    }
+    try expectCopied(warnings.len, try copy.finish());
 }
 
 fn copyBlock(conn: *pg.Conn, block: *const ingest.BlockResult, block_ordinal: usize) !void {

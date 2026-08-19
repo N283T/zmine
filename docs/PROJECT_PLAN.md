@@ -97,13 +97,16 @@ fixtures, and behavior for missing values.
   provisional.
 - **M2:** selected typed records and the first one-pass `atom_site` summary are
   implemented.
-- **M3:** the provisional schema, binary COPY sink, per-block transaction and
-  rollback behavior, Pixi PostgreSQL harness, and real-corpus golden queries
-  are implemented.
+- **M3:** the provisional schema, binary COPY sink, atomic single-input and
+  per-block manifest transactions, rollback behavior, Pixi PostgreSQL harness,
+  and real-corpus golden queries are implemented.
 - **M4:** single-file and bounded manifest CLI operation, serialized database
   backpressure, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
-  driver exist. Cooperative cancellation, live progress, and an equivalent
-  Python comparison remain open.
+  driver exist. Cooperative cancellation and live progress remain open.
+- **M5:** the first profile is executable and inspectable; schema version 1,
+  fail-closed compatibility checks, transactional replacement, and initial
+  provenance/warning storage APIs exist. Additional profiles and ordered
+  migrations remain open.
 
 ### M0 — Contracts and benchmark corpus
 
@@ -162,8 +165,8 @@ matches golden queries.
 - Add progress and structured diagnostics.
 - Benchmark parser throughput, transform throughput, COPY throughput, peak
   memory, and end-to-end runtime.
-- Compare against `pdb-mine-builder` without requiring schema parity beyond the
-  selected validation surface.
+- Track absolute native performance and regressions without maintaining a
+  cross-language Python benchmark harness.
 
 **Exit criterion:** the native path demonstrates a meaningful operational or
 performance benefit and preserves the defined correctness contract.
@@ -232,5 +235,5 @@ The initial effort succeeds when zmine can independently:
 3. compute a documented summary from `atom_site`,
 4. bulk-load the result into PostgreSQL,
 5. reproduce golden query results, and
-6. show measured benefits in runtime, memory use, deployability, or operational
-   simplicity compared with the current Python path.
+6. show measured runtime, memory use, deployability, and operational behavior
+   on reproducible native workloads.

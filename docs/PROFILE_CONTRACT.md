@@ -1,6 +1,6 @@
 # Provisional profile semantics
 
-Status: **semantic contract only; no configuration-file format is selected**.
+Status: **one executable profile; no configuration-file format is selected**.
 
 Profiles describe what an ingestion run retains or derives. They do not change
 how a retained field or summary is scientifically defined. This separation
@@ -38,8 +38,7 @@ same resolved record have the same selection semantics even if aliases differ.
 
 ## 3. Current implementation profile
 
-The current code has one implicit provisional profile, identified in this
-document as `core-summary-v0`:
+The current code has one explicit provisional profile, `core-summary-v0`:
 
 | Dimension | Resolved value |
 | --- | --- |
@@ -50,8 +49,11 @@ document as `core-summary-v0`:
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
 
-The name is descriptive documentation, not yet a stable CLI option. The parser
-still validates rejected CIF values needed to preserve structural correctness.
+The provisional CLI accepts `--profile core-summary-v0` and prints the fully
+resolved record with `zmine profile show core-summary-v0`. Unknown names fail
+before input or database access. The name is not yet a stable public API. The
+parser still validates rejected CIF values needed to preserve structural
+correctness.
 
 ## 4. Configuration boundary
 
@@ -67,7 +69,7 @@ in the printed resolved profile and saved provenance.
 
 ## 5. Future acceptance criteria
 
-Before profiles become executable, tests must show that:
+Before additional profiles or this surface become stable, tests must show that:
 
 1. resolution and dependency closure are deterministic;
 2. an unknown or contradictory selection fails before parsing any input;

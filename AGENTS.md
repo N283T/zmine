@@ -12,8 +12,8 @@ zmine is currently in planning. Read `README.md`, `docs/PROJECT_PLAN.md`,
   `pdb-mine-builder`.
 - Keep `/Users/nagaet/pdb-mine-builder` unchanged unless the user explicitly
   requests otherwise.
-- Use the Python project only as a fixture source, benchmark baseline, and
-  behavioral oracle.
+- Use the Python project only as a fixture source and behavioral oracle. A
+  cross-language performance baseline is not a project deliverable.
 - Prioritize Zig-native streaming parse -> transform -> PostgreSQL import.
 - Do not start by recreating the full legacy schema.
 - Do not add EMDB or IHM pipelines without an explicit direction change.
@@ -29,4 +29,3 @@ zmine is currently in planning. Read `README.md`, `docs/PROJECT_PLAN.md`,
 - Benchmark only after correctness contracts are defined.
 - Keep generated schema/catalog code separate from handwritten code.
 - Prefer deterministic, script-friendly CLI output and explicit exit behavior.
-

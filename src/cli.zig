@@ -6,20 +6,29 @@
 const std = @import("std");
 const zmine = @import("zmine");
 const batch = @import("batch.zig");
+const profile = zmine.profile;
 
 pub const Input = union(enum) {
     path: []const u8,
     manifest: []const u8,
 };
 
+pub const ConflictPolicy = enum {
+    @"error",
+    replace,
+};
+
 pub const Request = struct {
     input: Input,
     jobs: usize = 1,
+    profile_name: []const u8 = profile.default_name,
+    on_conflict: ConflictPolicy = .@"error",
 };
 
 pub const Command = union(enum) {
     help,
     version,
+    profile_show: []const u8,
     inspect: Request,
     load: Request,
 };
@@ -34,6 +43,10 @@ pub const ArgumentFailure = struct {
         duplicate_option,
         invalid_jobs,
         jobs_require_manifest,
+        conflicting_input,
+        invalid_profile_command,
+        invalid_conflict_policy,
+        on_conflict_requires_load,
     },
     value: ?[]const u8 = null,
 };
@@ -57,6 +70,13 @@ pub fn parse(args: []const []const u8) ParseResult {
         if (args.len != 1) return .{ .failure = .{ .kind = .extra_argument, .value = args[1] } };
         return .{ .command = .version };
     }
+    if (std.mem.eql(u8, first, "profile")) {
+        if (args.len == 1 or !std.mem.eql(u8, args[1], "show")) {
+            return .{ .failure = .{ .kind = .invalid_profile_command } };
+        }
+        if (args.len > 3) return .{ .failure = .{ .kind = .extra_argument, .value = args[3] } };
+        return .{ .command = .{ .profile_show = if (args.len == 3) args[2] else profile.default_name } };
+    }
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
     }
@@ -70,21 +90,25 @@ pub fn parse(args: []const []const u8) ParseResult {
 
     if (args.len == 1) return .{ .failure = .{ .kind = .missing_path } };
 
-    if (!std.mem.eql(u8, args[1], "--manifest") and !std.mem.eql(u8, args[1], "--jobs")) {
-        if (args.len != 2) return .{ .failure = .{ .kind = .extra_argument, .value = args[2] } };
-        const request: Request = .{ .input = .{ .path = args[1] } };
-        return .{ .command = switch (command) {
-            .inspect => .{ .inspect = request },
-            .load => .{ .load = request },
-        } };
-    }
-
+    var path: ?[]const u8 = null;
     var manifest: ?[]const u8 = null;
     var jobs: ?usize = null;
+    var profile_name: ?[]const u8 = null;
+    var on_conflict: ?ConflictPolicy = null;
     var index: usize = 1;
     while (index < args.len) {
         const option = args[index];
-        if (!std.mem.eql(u8, option, "--manifest") and !std.mem.eql(u8, option, "--jobs")) {
+        if (!std.mem.startsWith(u8, option, "-")) {
+            if (path != null) return .{ .failure = .{ .kind = .extra_argument, .value = option } };
+            path = option;
+            index += 1;
+            continue;
+        }
+        if (!std.mem.eql(u8, option, "--manifest") and
+            !std.mem.eql(u8, option, "--jobs") and
+            !std.mem.eql(u8, option, "--profile") and
+            !std.mem.eql(u8, option, "--on-conflict"))
+        {
             return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
         }
         if (index + 1 == args.len) {
@@ -94,7 +118,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         if (std.mem.eql(u8, option, "--manifest")) {
             if (manifest != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             manifest = value;
-        } else {
+        } else if (std.mem.eql(u8, option, "--jobs")) {
             if (jobs != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             const parsed_jobs = std.fmt.parseInt(usize, value, 10) catch {
                 return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
@@ -103,15 +127,33 @@ pub fn parse(args: []const []const u8) ParseResult {
                 return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
             }
             jobs = parsed_jobs;
+        } else if (std.mem.eql(u8, option, "--profile")) {
+            if (profile_name != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            profile_name = value;
+        } else {
+            if (on_conflict != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            on_conflict = if (std.mem.eql(u8, value, "error"))
+                .@"error"
+            else if (std.mem.eql(u8, value, "replace"))
+                .replace
+            else
+                return .{ .failure = .{ .kind = .invalid_conflict_policy, .value = value } };
         }
         index += 2;
     }
-    const manifest_path = manifest orelse {
+    if (manifest != null and path != null) return .{ .failure = .{ .kind = .conflicting_input } };
+    if (jobs != null and manifest == null) {
         return .{ .failure = .{ .kind = .jobs_require_manifest, .value = "--jobs" } };
-    };
+    }
+    if (command == .inspect and on_conflict != null) {
+        return .{ .failure = .{ .kind = .on_conflict_requires_load } };
+    }
+    if (manifest == null and path == null) return .{ .failure = .{ .kind = .missing_path } };
     const request: Request = .{
-        .input = .{ .manifest = manifest_path },
-        .jobs = jobs orelse batch.default_jobs,
+        .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
+        .jobs = if (manifest != null) jobs orelse batch.default_jobs else 1,
+        .profile_name = profile_name orelse profile.default_name,
+        .on_conflict = on_conflict orelse .@"error",
     };
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
@@ -229,10 +271,45 @@ test "argument parser accepts operational commands" {
     const inspect = parse(&inspect_args);
     try std.testing.expectEqualStrings("entry.cif.gz", inspect.command.inspect.input.path);
     try std.testing.expectEqual(@as(usize, 1), inspect.command.inspect.jobs);
+    try std.testing.expectEqualStrings(profile.default_name, inspect.command.inspect.profile_name);
 
     const load_args = [_][]const u8{ "load", "entry.cif" };
     const load = parse(&load_args);
     try std.testing.expectEqualStrings("entry.cif", load.command.load.input.path);
+    try std.testing.expectEqual(.@"error", load.command.load.on_conflict);
+}
+
+test "argument parser accepts profile show and explicit profiles" {
+    const show_default = [_][]const u8{ "profile", "show" };
+    try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v0" };
+    try std.testing.expectEqualStrings("core-summary-v0", parse(&show_named).command.profile_show);
+
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v0", "entry.cif" };
+    const single_request = parse(&single).command.inspect;
+    try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
+    try std.testing.expectEqualStrings("core-summary-v0", single_request.profile_name);
+
+    const manifest = [_][]const u8{
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v0",
+    };
+    try std.testing.expectEqualStrings("core-summary-v0", parse(&manifest).command.load.profile_name);
+}
+
+test "argument parser accepts load conflict policy and rejects it for inspect" {
+    const single = [_][]const u8{ "load", "entry.cif", "--on-conflict", "replace" };
+    try std.testing.expectEqual(.replace, parse(&single).command.load.on_conflict);
+
+    const manifest = [_][]const u8{
+        "load", "--on-conflict", "error", "--manifest", "entries.txt",
+    };
+    try std.testing.expectEqual(.@"error", parse(&manifest).command.load.on_conflict);
+
+    const inspect = [_][]const u8{ "inspect", "entry.cif", "--on-conflict", "error" };
+    try std.testing.expectEqual(.on_conflict_requires_load, parse(&inspect).failure.kind);
+
+    const invalid = [_][]const u8{ "load", "entry.cif", "--on-conflict", "merge" };
+    try std.testing.expectEqual(.invalid_conflict_policy, parse(&invalid).failure.kind);
 }
 
 test "argument parser accepts manifest and bounded jobs in either order" {
@@ -259,6 +336,12 @@ test "argument parser reports missing and extra paths" {
 
     const jobs_only = [_][]const u8{ "inspect", "--jobs", "2" };
     try std.testing.expectEqual(.jobs_require_manifest, parse(&jobs_only).failure.kind);
+
+    const conflict = [_][]const u8{ "inspect", "one.cif", "--manifest", "entries.txt" };
+    try std.testing.expectEqual(.conflicting_input, parse(&conflict).failure.kind);
+
+    const bad_profile_command = [_][]const u8{ "profile", "list" };
+    try std.testing.expectEqual(.invalid_profile_command, parse(&bad_profile_command).failure.kind);
 }
 
 test "inspect JSON is compact and deterministic" {
