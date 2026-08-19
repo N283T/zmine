@@ -7,11 +7,17 @@ const std = @import("std");
 
 pub const cif = @import("cif.zig");
 pub const compression = @import("compression.zig");
+pub const ingest = @import("ingest.zig");
 pub const summary = @import("summary.zig");
 
 test "library scaffold builds" {
     try std.testing.expect(true);
     _ = cif;
     _ = compression;
+    _ = ingest;
     _ = summary;
+}
+
+test {
+    _ = @import("real_fixture_test.zig");
 }

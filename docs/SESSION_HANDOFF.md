@@ -42,15 +42,27 @@ rename or incrementally rewrite the Python repository.
 
 ## Current repository state
 
-Planning documents exist, but no production code or `build.zig` has been
-created. The next session should review this plan with the user before
-scaffolding implementation.
+Implementation has started on branch `codex/initial-ingestion-core`.
 
-## Recommended next session
+- M0 correctness, parser, and benchmark contracts are documented.
+- Five real PDBx/mmCIF fixtures (`1CRN`, `1UBQ`, `4HHB`, `5PTI`, and `1D3Z`)
+  are committed with provenance, checksums, and independently generated golden
+  records.
+- Synthetic valid and malformed CIF fixtures cover the first lexical,
+  structural, null-state, and atom-summary contracts.
+- The project uses Zig 0.16.0 and a committed Pixi lock file.
+- A byte-streaming tokenizer, structural pull parser, gzip reader, loop-column
+  projection, and one-pass `atom_site` accumulator exist with unit tests.
+- The parser preserves present, not-applicable (`.`), and unknown (`?`) states.
 
-1. Confirm or revise the first milestone and first target records.
-2. Choose an initial fixture corpus.
-3. Inspect sibling ZBioKit build/test conventions.
-4. Run a focused PostgreSQL COPY client spike.
-5. Draft the event parser contract.
+The database-free transform that wires parser events into selected records and
+atom summaries is the current implementation task. The repository does not yet
+have a PostgreSQL schema or production import command.
 
+## Recommended next work
+
+1. Finish and golden-test the database-free selected-record/summary transform.
+2. Exercise plain and gzip real fixtures through that complete transform.
+3. Add the Pixi-managed ephemeral PostgreSQL integration-test harness.
+4. Run the focused `pg.zig` binary COPY spike and record the transport decision.
+5. Define the minimal PostgreSQL schema and load golden query results.
