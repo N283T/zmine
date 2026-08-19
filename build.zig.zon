@@ -3,7 +3,12 @@
     .version = "0.1.0",
     .fingerprint = 0x3dac03fca3bb1ffa,
     .minimum_zig_version = "0.16.0",
-    .dependencies = .{},
+    .dependencies = .{
+        .pg = .{
+            .url = "git+https://github.com/N283T/pg.zig#dd8759a42697a845021091cf85baa28530dd78e9",
+            .hash = "pg-0.2.0-Wp_7gaZJCQCpV7yad2vlzNODSclCuyWm8ZzhS9POLo1J",
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

@@ -15,4 +15,5 @@ format = "zig fmt build.zig build.zig.zon src"
 format-check = "zig fmt --check build.zig build.zig.zon src"
 compile-check = "zig build check"
 test-postgres = "./scripts/with-test-postgres.sh psql -X -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'"
+test-integration = "./scripts/with-test-postgres.sh zig build test-integration"
 check = { depends-on = ["format-check", "compile-check", "test"] }
