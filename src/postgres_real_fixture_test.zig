@@ -57,9 +57,14 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
     );
     defer conn.deinit();
 
-    zmine.postgres.dropSchema(&conn) catch {};
+    // Isolate destructive setup/cleanup from any pre-existing public tables.
+    _ = try conn.exec("create schema zmine_test_real_corpus", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_real_corpus cascade", .{}) catch |err|
+            std.debug.panic("failed to remove real-corpus test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_real_corpus", .{});
     try zmine.postgres.createSchema(&conn);
-    defer zmine.postgres.dropSchema(&conn) catch {};
 
     for (expected) |fixture| {
         try importFixture(allocator, &conn, fixture.fixture_name);
@@ -107,7 +112,7 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
 
     try std.testing.expectEqual(1, results.blocks.len);
     try zmine.postgres.importResults(conn, &results);
-    try std.testing.expectEqual(0, try gzip.reader().discardRemaining());
+    try gzip.finish();
     try std.testing.expectEqual(null, gzip.failure());
 }
 

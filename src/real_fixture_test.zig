@@ -74,7 +74,7 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         try std.testing.expectEqual(expected.altloc_rows, summary.altloc_row_count);
         try std.testing.expectEqual(expected.altloc_rows != 0, summary.has_altloc);
 
-        try std.testing.expectEqual(0, try gzip.reader().discardRemaining());
+        try gzip.finish();
         try std.testing.expectEqual(null, gzip.failure());
     }
 }

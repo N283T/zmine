@@ -60,45 +60,39 @@ pub const GeneratedReader = struct {
         self.interface.buffer = &self.storage;
     }
 
-    fn stream(reader: *std.Io.Reader, _: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+    fn stream(reader: *std.Io.Reader, writer: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
         const self: *GeneratedReader = @alignCast(@fieldParentPtr("interface", reader));
-        std.debug.assert(reader.seek == reader.end);
-        reader.seek = 0;
-        reader.end = 0;
-
-        const destination = limit.slice(self.storage[0..]);
+        var remaining: usize = @intFromEnum(limit);
         var written: usize = 0;
-        while (written < destination.len) {
-            if (self.header_offset < header.len) {
-                const count = @min(destination.len - written, header.len - self.header_offset);
-                @memcpy(
-                    destination[written..][0..count],
-                    header[self.header_offset..][0..count],
-                );
-                self.header_offset += count;
-                written += count;
-                continue;
+        while (remaining > 0) {
+            var source: []const u8 = undefined;
+            const from_header = self.header_offset < header.len;
+            if (from_header) {
+                source = header[self.header_offset..];
+            } else {
+                if (self.row_index == self.row_count) break;
+                if (self.row_offset == row_byte_count) self.prepareRow();
+                source = self.row[self.row_offset..];
             }
 
-            if (self.row_index == self.row_count) break;
-            if (self.row_offset == row_byte_count) self.prepareRow();
-
-            const count = @min(destination.len - written, row_byte_count - self.row_offset);
-            @memcpy(
-                destination[written..][0..count],
-                self.row[self.row_offset..][0..count],
-            );
-            self.row_offset += count;
+            const count = try writer.write(source[0..@min(remaining, source.len)]);
+            if (count == 0) {
+                self.bytes_emitted += written;
+                return written;
+            }
+            if (from_header) {
+                self.header_offset += count;
+            } else {
+                self.row_offset += count;
+                if (self.row_offset == row_byte_count) self.row_index += 1;
+            }
             written += count;
-            if (self.row_offset == row_byte_count) self.row_index += 1;
+            remaining -= count;
         }
 
         if (written == 0) return error.EndOfStream;
-        reader.end = written;
         self.bytes_emitted += written;
-        // Bytes were made available through Reader.buffer, rather than copied
-        // into the caller's Writer.
-        return 0;
+        return written;
     }
 
     fn prepareRow(self: *GeneratedReader) void {
@@ -129,6 +123,20 @@ test "generated reader streams a complete fixed-width CIF" {
     try std.testing.expectEqualStrings("000000000002 C 02 .\n", output[header.len + row_byte_count ..]);
     try std.testing.expectError(error.EndOfStream, generated.interface.peekByte());
     try std.testing.expectEqual(try byteCount(2), generated.bytes_emitted);
+}
+
+test "generated reader preserves buffered bytes when peek rebases" {
+    var generated: GeneratedReader = undefined;
+    generated.init(300);
+
+    const first = try generated.interface.peek(generated.storage.len);
+    var preserved: [generated.storage.len - 1]u8 = undefined;
+    @memcpy(&preserved, first[1..]);
+    generated.interface.toss(1);
+
+    const second = try generated.interface.peek(generated.storage.len);
+    try std.testing.expectEqualSlices(u8, &preserved, second[0..preserved.len]);
+    try std.testing.expectEqual(@as(u64, generated.storage.len + 1), generated.bytes_emitted);
 }
 
 test "altloc expectation has fixed cardinality and exact row count" {

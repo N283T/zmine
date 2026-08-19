@@ -43,6 +43,12 @@ must use the benchmark contract rather than an abstract library comparison.
 
 ## D2. Parser surface
 
+**Initial decision:** use a layered pull interface. The tokenizer exposes
+streaming lexical values internally, the structural parser emits events, and
+the ingestion layer projects loop columns before rows are transformed. This
+surface is provisional, but category rejection and non-retaining row handling
+are required properties.
+
 Decide whether the first parser exposes:
 
 - low-level tokens,
@@ -55,11 +61,24 @@ materialized document API may exist later but must not dictate the hot path.
 
 ## D3. Compression
 
+**Initial decision:** use the Zig standard-library gzip reader behind a
+compression-agnostic input interface. Plain and gzip forms share the same
+parser; gzip is detected by suffix or magic bytes. The canonical five-entry
+corpus, malformed/truncated tests, and end-of-stream validation are the initial
+correctness evidence. Revisit only if broader corpus or measurements expose a
+correctness or performance problem.
+
 Determine whether Zig standard-library gzip support meets correctness,
 streaming, and performance requirements for the supported Zig version. Keep the
 reader interface compression-agnostic.
 
 ## D4. Configuration format
+
+**Initial decision:** start CLI-first. The provisional commands accept an
+explicit input path and standard PostgreSQL environment variables. No legacy
+YAML compatibility or implicit configuration discovery is promised. Profiles,
+category selection, and a persisted configuration format remain open until the
+minimal schema and batch-loading requirements are better understood.
 
 Options include a new TOML configuration, compatibility with existing YAML, or
 CLI-first configuration. Prefer clarity for a new project over accidental
@@ -135,10 +154,13 @@ The test harness should:
 - create `PGDATA` and the Unix socket directory below an OS temporary
   directory, never inside the repository;
 - use trust authentication only for the isolated ephemeral cluster;
-- avoid a fixed shared port so parallel or stale developer sessions do not
-  collide;
+- disable TCP and use a unique Unix socket directory so the fixed internal
+  port cannot collide across parallel or stale developer sessions;
 - start from `initdb`, create the test database, run integration tests, and stop
   the server through a cleanup trap even after failures;
+- create a separate test-only PostgreSQL schema per integration-test group and
+  fail closed if it already exists, so direct runs never drop public zmine
+  tables;
 - expose the generated connection information to tests explicitly; and
 - retain logs on failure long enough to diagnose startup or SQL errors.
 

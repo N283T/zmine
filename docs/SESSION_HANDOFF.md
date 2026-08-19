@@ -58,16 +58,23 @@ Implementation has started on branch `codex/initial-ingestion-core`.
   database-free results in per-block transactions.
 - The Pixi-managed integration test verifies COPY results, CIF null states,
   rollback on a duplicate block, and connection reuse after rollback.
+- The same integration path loads all five real compressed fixtures and checks
+  database rows against the corrected independent golden records.
+- A provisional `zmine inspect PATH` / `zmine load PATH` CLI accepts plain or
+  gzip input with deterministic JSON success output and staged exit codes.
+- A generated 1,000-to-1,000,000-row `atom_site` test enforces a common 64 KiB
+  live-allocation cap, and a ReleaseFast raw ingestion benchmark is available.
 
-The initial internal vertical slice now works through PostgreSQL. The
-repository does not yet have a production import CLI, batch orchestration,
-configuration/profile surface, or stable public schema.
+The initial internal vertical slice now works through PostgreSQL and has an
+operational single-file CLI. The repository does not yet have batch
+orchestration, a configuration/profile surface, a stable public schema, or a
+publishable performance comparison.
 
 ## Recommended next work
 
-1. Add a production CLI command for plain/gzip file ingestion.
-2. Load the five-entry real fixture corpus through PostgreSQL and compare
-   golden queries, not only the current synthetic integration case.
-3. Add generated-large-loop memory assertions and release-mode benchmarks.
-4. Define configuration/profile semantics without freezing the schema early.
-5. Add bounded batch orchestration, progress, cancellation, and backpressure.
+1. Define configuration/profile semantics without freezing the schema early.
+2. Add bounded batch orchestration, progress, cancellation, and backpressure.
+3. Add a benchmark driver with fresh-process repetitions, RSS and run metadata,
+   then build an equivalent narrow Python baseline.
+4. Review database naming, provenance, warnings, duplicate/replacement policy,
+   and migration ownership before declaring the schema stable.

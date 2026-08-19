@@ -7,9 +7,9 @@ It will parse PDBx/mmCIF data, transform and summarize structural records, and
 import selected data into PostgreSQL using a Zig-native, streaming pipeline.
 
 > [!NOTE]
-> zmine is in early implementation. The M0 correctness corpus and Zig/Pixi
-> scaffold exist, but the ingestion pipeline and database schema are not yet a
-> stable release surface.
+> zmine is in early implementation. The initial native path now runs from
+> plain/gzip PDBx/mmCIF through streaming transforms and PostgreSQL COPY, but
+> the CLI and database schema are not yet a stable release surface.
 
 ## Why a new project?
 
@@ -77,6 +77,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - [Project plan](docs/PROJECT_PLAN.md)
 - [M0 correctness contract](docs/M0_CONTRACT.md)
 - [Internal parser contract](docs/PARSER_CONTRACT.md)
+- [Provisional CLI contract](docs/CLI_CONTRACT.md)
 - [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
@@ -88,3 +89,19 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - `/Users/nagaet/ghq/github.com/N283T/zbiokit-projects` — ZBioKit planning
 - `/Users/nagaet/ghq/github.com/N283T/pg.zig` — PostgreSQL client candidate
 - `/Users/nagaet/ghq/github.com/N283T/zsasa` — mature ZBioKit reference
+
+## Development quick start
+
+The locked Pixi environment supplies Zig and the disposable local PostgreSQL
+server used by tests:
+
+```sh
+pixi run check
+pixi run test-memory
+pixi run test-integration
+zig build run -- inspect tests/fixtures/pdb/1crn.cif.gz
+zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
+```
+
+The integration harness creates a temporary PostgreSQL cluster directly on the
+host and removes it afterward; it does not require Docker or a VM.

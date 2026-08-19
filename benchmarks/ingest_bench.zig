@@ -64,21 +64,11 @@ const CountingReader = struct {
         self.interface.buffer = &self.storage;
     }
 
-    fn stream(reader: *std.Io.Reader, _: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+    fn stream(reader: *std.Io.Reader, writer: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
         const self: *CountingReader = @alignCast(@fieldParentPtr("interface", reader));
-        std.debug.assert(reader.seek == reader.end);
-        reader.seek = 0;
-        reader.end = 0;
-
-        const destination = limit.slice(self.storage[0..]);
-        if (destination.len == 0) return 0;
-        const read = self.upstream.readSliceShort(destination) catch |err| switch (err) {
-            error.ReadFailed => return error.ReadFailed,
-        };
-        if (read == 0) return error.EndOfStream;
-        reader.end = read;
-        self.bytes += read;
-        return 0;
+        const transferred = try self.upstream.stream(writer, limit);
+        self.bytes += transferred;
+        return transferred;
     }
 };
 
@@ -194,7 +184,7 @@ fn measureFixture(io: std.Io, path: []const u8) !Measurement {
     ));
     defer results.deinit();
     _ = try counting.interface.discardRemaining();
-    if (is_gzip and gzip.failure() != null) return error.DecompressionFailed;
+    if (is_gzip) gzip.finish() catch return error.DecompressionFailed;
     file.close(io);
     file_open = false;
     const finish = std.Io.Clock.awake.now(io).nanoseconds;

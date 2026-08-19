@@ -11,8 +11,10 @@ const flate = std.compress.flate;
 pub const GzipReader = struct {
     window: [flate.max_window_len]u8,
     decompressor: flate.Decompress,
+    input: *std.Io.Reader,
 
     pub fn init(self: *GzipReader, input: *std.Io.Reader) void {
+        self.input = input;
         self.decompressor = .init(input, .gzip, &self.window);
     }
 
@@ -26,6 +28,18 @@ pub const GzipReader = struct {
     /// accessor preserves the underlying flate/gzip reason for diagnostics.
     pub fn failure(self: *const GzipReader) ?flate.Decompress.Error {
         return self.decompressor.err;
+    }
+
+    /// Validate the member footer and require physical end of compressed
+    /// input. Concatenated members are not yet supported; rejecting them (and
+    /// arbitrary trailing bytes) prevents a successful partial ingestion.
+    pub fn finish(self: *GzipReader) !void {
+        _ = try self.reader().discardRemaining();
+        _ = self.input.takeByte() catch |err| switch (err) {
+            error.EndOfStream => return,
+            error.ReadFailed => return error.ReadFailed,
+        };
+        return error.TrailingCompressedData;
     }
 };
 
@@ -52,7 +66,7 @@ test "gzip reader streams decompressed bytes" {
     try std.testing.expectEqualStrings(cif_text, &actual);
 
     // Reading to the logical end also consumes and validates gzip framing.
-    try std.testing.expectEqual(0, try output.discardRemaining());
+    try gzip.finish();
     try std.testing.expectEqual(null, gzip.failure());
 }
 
@@ -76,4 +90,24 @@ test "gzip reader exposes truncated input" {
 
     try std.testing.expectError(error.ReadFailed, gzip.reader().discardRemaining());
     try std.testing.expectEqual(error.EndOfStream, gzip.failure().?);
+}
+
+test "gzip reader rejects bytes after one complete member" {
+    const with_trailing = cif_text_gzip ++ [_]u8{0xaa};
+    var input: std.Io.Reader = .fixed(&with_trailing);
+    var gzip: GzipReader = undefined;
+    gzip.init(&input);
+
+    try std.testing.expectError(error.TrailingCompressedData, gzip.finish());
+    try std.testing.expectEqual(null, gzip.failure());
+}
+
+test "gzip reader rejects concatenated members instead of dropping the second" {
+    const concatenated = cif_text_gzip ++ cif_text_gzip;
+    var input: std.Io.Reader = .fixed(&concatenated);
+    var gzip: GzipReader = undefined;
+    gzip.init(&input);
+
+    try std.testing.expectError(error.TrailingCompressedData, gzip.finish());
+    try std.testing.expectEqual(null, gzip.failure());
 }

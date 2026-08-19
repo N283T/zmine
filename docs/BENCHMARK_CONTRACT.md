@@ -6,6 +6,21 @@ This document defines how zmine performance will be measured after the relevant
 correctness contract passes. It does not set a performance target, claim a
 speedup, or freeze a public CLI.
 
+The repository currently provides two narrow executable checks:
+
+```sh
+pixi run test-memory
+zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
+zig build bench-ingest -Doptimize=ReleaseFast -- --format json --fixture tests/fixtures/pdb/1crn.cif.gz
+```
+
+`test-memory` enforces the normative allocator bound from section 8 at 1,000
+through 1,000,000 generated rows. `bench-ingest` emits one raw sample containing
+input sizes, atom rows, elapsed nanoseconds, and rows per second. It deliberately
+does not yet claim repeatability or a comparison result. A future driver must
+add fresh-process repetitions, cache-state control, RSS capture, run metadata,
+and equivalent Python baseline work before results are publishable.
+
 ## 1. Preconditions
 
 A result is publishable only when the same revision passes the applicable M0

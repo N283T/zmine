@@ -89,6 +89,21 @@ fixtures, and behavior for missing values.
 
 ## 5. Milestones
 
+### Implementation status (2026-08-19)
+
+- **M0:** complete for the initial five-entry and synthetic corpus.
+- **M1:** the streaming parser, projection, gzip input, diagnostics, and
+  constant-allocation large-loop contract are implemented; interfaces remain
+  provisional.
+- **M2:** selected typed records and the first one-pass `atom_site` summary are
+  implemented.
+- **M3:** the provisional schema, binary COPY sink, per-block transaction and
+  rollback behavior, Pixi PostgreSQL harness, and real-corpus golden queries
+  are implemented.
+- **M4:** single-file CLI operation and a raw ReleaseFast ingestion benchmark
+  exist. Batch scheduling, backpressure, progress, full benchmark statistics,
+  and equivalent Python comparison remain open.
+
 ### M0 — Contracts and benchmark corpus
 
 The working behavior proposal is recorded in

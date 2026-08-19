@@ -41,11 +41,16 @@ test "synthetic ingest results round-trip through binary COPY" {
     );
     defer conn.deinit();
 
-    // Always start clean, and leave no persistent state in an externally
-    // supplied test database either.
-    zmine.postgres.dropSchema(&conn) catch {};
+    // Keep destructive setup/cleanup inside a test-only PostgreSQL schema.
+    // A fixed schema name intentionally makes an accidental concurrent/direct
+    // run fail closed rather than touching an existing zmine installation.
+    _ = try conn.exec("create schema zmine_test_synthetic", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_synthetic cascade", .{}) catch |err|
+            std.debug.panic("failed to remove synthetic test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_synthetic", .{});
     try zmine.postgres.createSchema(&conn);
-    defer zmine.postgres.dropSchema(&conn) catch {};
 
     const cif =
         \\data_copy

@@ -46,10 +46,11 @@ const Exit = struct {
 };
 
 fn writeFile(io: std.Io, file: std.Io.File, bytes: []const u8) !void {
-    var buffer: [4096]u8 = undefined;
-    var file_writer = file.writer(io, &buffer);
-    try file_writer.interface.writeAll(bytes);
-    try file_writer.interface.flush();
+    // stdout/stderr may be redirected to a regular file. A fresh positional
+    // File.writer starts at offset zero, so multiple calls would overwrite
+    // earlier output rather than append. The streaming operation follows the
+    // descriptor's shared position for regular files, pipes, and terminals.
+    try file.writeStreamingAll(io, bytes);
 }
 
 fn writeStdout(io: std.Io, bytes: []const u8) !void {

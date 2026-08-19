@@ -42,7 +42,7 @@ pub fn ingestPath(
         switch (outcome) {
             .results => |results_value| {
                 var results = results_value;
-                _ = gzip.reader().discardRemaining() catch |err| {
+                gzip.finish() catch |err| {
                     results.deinit();
                     return .{ .failure = .{
                         .stage = .decompress,

@@ -10,6 +10,7 @@ postgresql = ">=18,<19"
 [tasks]
 build = "zig build"
 test = "zig build test"
+test-cli = "./scripts/test-cli.sh"
 run = "zig build run --"
 format = "zig fmt build.zig build.zig.zon src benchmarks tools"
 format-check = "zig fmt --check build.zig build.zig.zon src benchmarks tools"
@@ -18,4 +19,4 @@ test-postgres = "./scripts/with-test-postgres.sh psql -X -v ON_ERROR_STOP=1 -Atq
 test-integration = "./scripts/with-test-postgres.sh zig build test-integration"
 test-memory = "zig build test-memory"
 bench-ingest = "zig build bench-ingest -Doptimize=ReleaseFast --"
-check = { depends-on = ["format-check", "compile-check", "test"] }
+check = { depends-on = ["format-check", "compile-check", "test", "test-cli"] }
