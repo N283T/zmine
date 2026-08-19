@@ -7,6 +7,11 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const dependency_options = .{ .target = target, .optimize = optimize };
     const pg_mod = b.dependency("pg", dependency_options).module("pg");
+    const large_cif_mod = b.createModule(.{
+        .root_source_file = b.path("tools/generate_large_cif.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
 
     const mod = b.addModule("zmine", .{
         .root_source_file = b.path("src/root.zig"),
@@ -64,8 +69,47 @@ pub fn build(b: *std.Build) void {
     );
     test_integration_step.dependOn(&b.addRunArtifact(integration_tests).step);
 
+    const memory_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/large_loop_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "zmine", .module = mod },
+                .{ .name = "large_cif", .module = large_cif_mod },
+            },
+        }),
+    });
+    const test_memory_step = b.step(
+        "test-memory",
+        "Verify generated large-loop memory bounds",
+    );
+    test_memory_step.dependOn(&b.addRunArtifact(memory_tests).step);
+
+    const ingest_bench = b.addExecutable(.{
+        .name = "ingest-bench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("benchmarks/ingest_bench.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "zmine", .module = mod },
+                .{ .name = "large_cif", .module = large_cif_mod },
+            },
+        }),
+    });
+    const run_ingest_bench = b.addRunArtifact(ingest_bench);
+    if (b.args) |args| run_ingest_bench.addArgs(args);
+    const bench_ingest_step = b.step(
+        "bench-ingest",
+        "Run provisional ingestion measurements (use ReleaseFast)",
+    );
+    bench_ingest_step.dependOn(&run_ingest_bench.step);
+
     const check_step = b.step("check", "Compile all targets without installing");
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
     check_step.dependOn(&integration_tests.step);
+    check_step.dependOn(&memory_tests.step);
+    check_step.dependOn(&ingest_bench.step);
 }
