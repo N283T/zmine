@@ -92,3 +92,28 @@ The fixed selection contains 539,531 atom rows in total. This is smoke evidence
 only. It does not replace golden-value comparison,
 malformed-input tests, database integration tests, or a statistically valid
 benchmark corpus.
+
+## Deterministic broad batch check
+
+An additional optional workflow selects midpoint entries from 100 equally
+sized strata of the complete, bytewise-sorted legacy mirror inventory. Unlike
+the fixed anchors, this selection intentionally follows the current mirror and
+therefore is not a permanent correctness corpus:
+
+```sh
+zig build -Doptimize=ReleaseFast
+scripts/select-mirror-batch-smoke.sh /Users/nagaet/pdb 100 > /tmp/zmine-batch.txt
+scripts/run-mirror-batch-smoke.sh /Users/nagaet/pdb 100
+# or: pixi run test-mirror-batch-smoke
+```
+
+The runner repeats the same manifest with `--jobs 1`, `4`, and `8`, checks
+manifest-order output and the complete batch summary, and requires identical
+semantic JSON after removing only the requested job count and temporary
+manifest path. Each child run has a watchdog, and interrupt/exit cleanup is
+limited to the runner's tracked process and private temporary directory.
+
+On 2026-08-19, repeated selection produced identical manifests. The 100-entry
+sample contained 100 blocks and 1,000,029 `atom_site` rows; jobs 1, 4, and 8
+produced the same semantic digest. These observations are parser/concurrency
+smoke evidence, not a performance comparison or a stable golden baseline.
