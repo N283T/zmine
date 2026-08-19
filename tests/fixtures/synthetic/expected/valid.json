@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "purpose": "API-independent semantic assertions for valid M0 CIF inputs",
+  "fixtures": [
+    {
+      "file": "valid/scalars.cif",
+      "covers": [
+        "ASCII whitespace",
+        "comments",
+        "unquoted values",
+        "single-quoted values",
+        "double-quoted values",
+        "quoted hash character",
+        "not-applicable marker",
+        "unknown marker",
+        "semicolon-delimited multiline text"
+      ],
+      "blocks": [
+        {
+          "name": "scalars",
+          "items": {
+            "_entry.id": {
+              "state": "present",
+              "value": "SYNTHETIC"
+            },
+            "_test.unquoted": {
+              "state": "present",
+              "value": "bare_value"
+            },
+            "_test.single": {
+              "state": "present",
+              "value": "single quoted value"
+            },
+            "_test.double": {
+              "state": "present",
+              "value": "double quoted value"
+            },
+            "_test.hash": {
+              "state": "present",
+              "value": "value # is not a comment"
+            },
+            "_test.not_applicable": {
+              "state": "not_applicable"
+            },
+            "_test.unknown": {
+              "state": "unknown"
+            },
+            "_test.multiline": {
+              "state": "present",
+              "value": "first line\nsecond line"
+            }
+          },
+          "loops": []
+        }
+      ]
+    },
+    {
+      "file": "valid/loops_and_blocks.cif",
+      "covers": [
+        "multiple data blocks",
+        "loop headers",
+        "incremental loop rows",
+        "mixed-category loop headers",
+        "all three value states"
+      ],
+      "blocks": [
+        {
+          "name": "first",
+          "items": {},
+          "loops": [
+            {
+              "headers": [
+                "_entry.id",
+                "_struct.entry_id"
+              ],
+              "rows": [
+                [
+                  {
+                    "state": "present",
+                    "value": "FIRST"
+                  },
+                  {
+                    "state": "present",
+                    "value": "FIRST"
+                  }
+                ]
+              ]
+            },
+            {
+              "headers": [
+                "_entity.id",
+                "_entity.type",
+                "_entity.pdbx_description"
+              ],
+              "rows": [
+                [
+                  {
+                    "state": "present",
+                    "value": "1"
+                  },
+                  {
+                    "state": "present",
+                    "value": "polymer"
+                  },
+                  {
+                    "state": "present",
+                    "value": "first entity"
+                  }
+                ],
+                [
+                  {
+                    "state": "present",
+                    "value": "2"
+                  },
+                  {
+                    "state": "present",
+                    "value": "non-polymer"
+                  },
+                  {
+                    "state": "not_applicable"
+                  }
+                ],
+                [
+                  {
+                    "state": "present",
+                    "value": "3"
+                  },
+                  {
+                    "state": "present",
+                    "value": "water"
+                  },
+                  {
+                    "state": "unknown"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "second",
+          "items": {
+            "_entry.id": {
+              "state": "present",
+              "value": "SECOND"
+            }
+          },
+          "loops": []
+        }
+      ]
+    },
+    {
+      "file": "valid/atom_summary.cif",
+      "covers": [
+        "streamed atom rows",
+        "repeated model numbers",
+        "alternate locations",
+        "quoted alternate-location identifier",
+        "unselected column scanning"
+      ],
+      "atom_site_summary": {
+        "row_count": 6,
+        "model_count": {
+          "state": "present",
+          "value": 2
+        },
+        "has_altloc": true,
+        "altloc_id_count": 3,
+        "altloc_row_count": 4
+      },
+      "oracle_cross_checks": {
+        "model_row_counts": {
+          "1": 2,
+          "2": 4
+        },
+        "altloc_row_counts": {
+          "A": 2,
+          "B": 1,
+          "C": 1
+        }
+      }
+    },
+    {
+      "file": "valid/atom_summary_unknown_model.cif",
+      "covers": [
+        "model column present with only not-applicable/unknown values",
+        "null alternate locations count as absent"
+      ],
+      "atom_site_summary": {
+        "row_count": 2,
+        "model_count": {
+          "state": "unknown"
+        },
+        "has_altloc": false,
+        "altloc_id_count": 0,
+        "altloc_row_count": 0
+      }
+    },
+    {
+      "file": "valid/atom_summary_missing_model.cif",
+      "covers": [
+        "absent model column yields unknown model count"
+      ],
+      "atom_site_summary": {
+        "row_count": 2,
+        "model_count": {
+          "state": "unknown"
+        },
+        "has_altloc": true,
+        "altloc_id_count": 1,
+        "altloc_row_count": 1
+      },
+      "oracle_cross_checks": {
+        "altloc_row_counts": {
+          "A": 1
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "tests/fixtures/pdb/1crn.cif.gz",
+    "sha256": "16602cc74cd75747fd48dca2c5f8a674e009bdb50ad521913469769c2bea3c86",
+    "oracle": {
+      "name": "Gemmi",
+      "version": "0.7.5"
+    }
+  },
+  "data_block": "1CRN",
+  "records": {
+    "entry": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1CRN"
+        }
+      }
+    ],
+    "struct": [
+      {
+        "entry_id": {
+          "state": "present",
+          "value": "1CRN"
+        },
+        "title": {
+          "state": "present",
+          "value": "WATER STRUCTURE OF A HYDROPHOBIC PROTEIN AT ATOMIC RESOLUTION. PENTAGON RINGS OF WATER MOLECULES IN CRYSTALS OF CRAMBIN"
+        },
+        "pdbx_descriptor": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "entity": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "CRAMBIN"
+        }
+      }
+    ],
+    "struct_asym": [
+      {
+        "id": {
+          "state": "present",
+          "value": "A"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      }
+    ]
+  },
+  "atom_site_summary": {
+    "row_count": 327,
+    "model_count": {
+      "state": "present",
+      "value": 1
+    },
+    "has_altloc": false,
+    "altloc_id_count": 0,
+    "altloc_row_count": 0
+  },
+  "oracle_cross_checks": {
+    "model_row_counts": {
+      "1": 327
+    },
+    "altloc_row_counts": {}
+  }
+}

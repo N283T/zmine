@@ -1,0 +1,15 @@
+# Leading comment and blank lines are insignificant.
+
+data_scalars
+_entry.id SYNTHETIC
+_test.unquoted bare_value
+_test.single 'single quoted value'
+_test.double "double quoted value"
+_test.hash 'value # is not a comment'
+_test.not_applicable .
+_test.unknown ?
+_test.multiline
+;first line
+second line
+;
+# Trailing comment is also insignificant.

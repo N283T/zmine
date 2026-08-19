@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "tests/fixtures/pdb/1d3z.cif.gz",
+    "sha256": "b516af18d43bfd4a44bda7be14eedbacddfddad1604bcc0eb5317bd9ee516810",
+    "oracle": {
+      "name": "Gemmi",
+      "version": "0.7.5"
+    }
+  },
+  "data_block": "1D3Z",
+  "records": {
+    "entry": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1D3Z"
+        }
+      }
+    ],
+    "struct": [
+      {
+        "entry_id": {
+          "state": "present",
+          "value": "1D3Z"
+        },
+        "title": {
+          "state": "present",
+          "value": "UBIQUITIN NMR STRUCTURE"
+        },
+        "pdbx_descriptor": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "entity": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "PROTEIN (UBIQUITIN)"
+        }
+      }
+    ],
+    "struct_asym": [
+      {
+        "id": {
+          "state": "present",
+          "value": "A"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      }
+    ]
+  },
+  "atom_site_summary": {
+    "row_count": 12310,
+    "model_count": {
+      "state": "present",
+      "value": 10
+    },
+    "has_altloc": false,
+    "altloc_id_count": 0,
+    "altloc_row_count": 0
+  },
+  "oracle_cross_checks": {
+    "model_row_counts": {
+      "1": 1231,
+      "2": 1231,
+      "3": 1231,
+      "4": 1231,
+      "5": 1231,
+      "6": 1231,
+      "7": 1231,
+      "8": 1231,
+      "9": 1231,
+      "10": 1231
+    },
+    "altloc_row_counts": {}
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "tests/fixtures/pdb/5pti.cif.gz",
+    "sha256": "696c5f1c04d2633bb268615bb10bfd539d145eec63be363fa3638ed3320ce220",
+    "oracle": {
+      "name": "Gemmi",
+      "version": "0.7.5"
+    }
+  },
+  "data_block": "5PTI",
+  "records": {
+    "entry": [
+      {
+        "id": {
+          "state": "present",
+          "value": "5PTI"
+        }
+      }
+    ],
+    "struct": [
+      {
+        "entry_id": {
+          "state": "present",
+          "value": "5PTI"
+        },
+        "title": {
+          "state": "present",
+          "value": "STRUCTURE OF BOVINE PANCREATIC TRYPSIN INHIBITOR. RESULTS OF JOINT NEUTRON AND X-RAY REFINEMENT OF CRYSTAL FORM II"
+        },
+        "pdbx_descriptor": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "entity": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "TRYPSIN INHIBITOR"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "2"
+        },
+        "type": {
+          "state": "present",
+          "value": "non-polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "PHOSPHATE ION"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "3"
+        },
+        "type": {
+          "state": "present",
+          "value": "non-polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "UNKNOWN ATOM OR ION"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "4"
+        },
+        "type": {
+          "state": "present",
+          "value": "water"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "water"
+        }
+      }
+    ],
+    "struct_asym": [
+      {
+        "id": {
+          "state": "present",
+          "value": "A"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "B"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "2"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "C"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "3"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "D"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "4"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      }
+    ]
+  },
+  "atom_site_summary": {
+    "row_count": 1104,
+    "model_count": {
+      "state": "present",
+      "value": 1
+    },
+    "has_altloc": true,
+    "altloc_id_count": 2,
+    "altloc_row_count": 34
+  },
+  "oracle_cross_checks": {
+    "model_row_counts": {
+      "1": 1104
+    },
+    "altloc_row_counts": {
+      "A": 17,
+      "B": 17
+    }
+  }
+}

@@ -91,6 +91,10 @@ fixtures, and behavior for missing values.
 
 ### M0 — Contracts and benchmark corpus
 
+The working behavior proposal is recorded in
+[`M0_CONTRACT.md`](M0_CONTRACT.md). It remains an internal correctness contract,
+not a frozen public API or final database schema.
+
 - Select small, representative real structures.
 - Include ordinary entries and edge cases: multiple models, altloc, insertion
   codes, multiline text, missing values, ligand/water content, and large loops.
@@ -128,6 +132,8 @@ summaries without PostgreSQL.
 - Decide PostgreSQL transport after a focused spike.
 - Create the minimal schema.
 - Import transformed records through COPY or an equivalently efficient path.
+- Run the canonical integration suite against a Pixi-provided ephemeral local
+  PostgreSQL cluster; do not require Docker for normal development.
 - Define transaction, retry, cancellation, and partial-failure behavior.
 - Add end-to-end integration tests.
 
@@ -212,4 +218,3 @@ The initial effort succeeds when zmine can independently:
 5. reproduce golden query results, and
 6. show measured benefits in runtime, memory use, deployability, or operational
    simplicity compared with the current Python path.
-

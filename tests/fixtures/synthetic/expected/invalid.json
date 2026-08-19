@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "position_convention": {
+    "byte_offset": "zero-based byte offset",
+    "line": "one-based",
+    "column": "one-based",
+    "anchor": "first byte that makes the error knowable"
+  },
+  "fixtures": [
+    {
+      "file": "invalid/scalar_missing_value.cif",
+      "diagnostic": {
+        "code": "scalar_missing_value",
+        "source": "tests/fixtures/synthetic/invalid/scalar_missing_value.cif",
+        "byte_offset": 19,
+        "line": 3,
+        "column": 1,
+        "message": "scalar item is missing a value"
+      }
+    },
+    {
+      "file": "invalid/loop_missing_header.cif",
+      "diagnostic": {
+        "code": "loop_missing_header",
+        "source": "tests/fixtures/synthetic/invalid/loop_missing_header.cif",
+        "byte_offset": 15,
+        "line": 3,
+        "column": 1,
+        "message": "loop_ must be followed by at least one item name"
+      }
+    },
+    {
+      "file": "invalid/incomplete_loop_row.cif",
+      "diagnostic": {
+        "code": "incomplete_loop_row",
+        "source": "tests/fixtures/synthetic/invalid/incomplete_loop_row.cif",
+        "byte_offset": 61,
+        "line": 6,
+        "column": 1,
+        "message": "final loop row has fewer values than headers"
+      }
+    },
+    {
+      "file": "invalid/unterminated_quoted_value.cif",
+      "diagnostic": {
+        "code": "unterminated_quoted_value",
+        "source": "tests/fixtures/synthetic/invalid/unterminated_quoted_value.cif",
+        "byte_offset": 33,
+        "line": 3,
+        "column": 1,
+        "message": "quoted value is not terminated"
+      }
+    },
+    {
+      "file": "invalid/unterminated_multiline_value.cif",
+      "diagnostic": {
+        "code": "unterminated_multiline_value",
+        "source": "tests/fixtures/synthetic/invalid/unterminated_multiline_value.cif",
+        "byte_offset": 51,
+        "line": 5,
+        "column": 1,
+        "message": "multiline value is not terminated"
+      }
+    },
+    {
+      "file": "invalid/invalid_model_number.cif",
+      "diagnostic": {
+        "code": "invalid_integer",
+        "source": "tests/fixtures/synthetic/invalid/invalid_model_number.cif",
+        "byte_offset": 85,
+        "line": 6,
+        "column": 3,
+        "message": "model number must be a valid integer"
+      }
+    },
+    {
+      "file": "invalid/empty_altloc.cif",
+      "diagnostic": {
+        "code": "invalid_altloc_id",
+        "source": "tests/fixtures/synthetic/invalid/empty_altloc.cif",
+        "byte_offset": 87,
+        "line": 6,
+        "column": 5,
+        "message": "alternate-location identifier must not be empty"
+      }
+    },
+    {
+      "file": "invalid/unsupported_save_frame.cif",
+      "diagnostic": {
+        "code": "unsupported_save_frame",
+        "source": "tests/fixtures/synthetic/invalid/unsupported_save_frame.cif",
+        "byte_offset": 9,
+        "line": 2,
+        "column": 1,
+        "message": "save frames are not supported"
+      }
+    },
+    {
+      "file": "invalid/unsupported_global_block.cif",
+      "diagnostic": {
+        "code": "unsupported_global_block",
+        "source": "tests/fixtures/synthetic/invalid/unsupported_global_block.cif",
+        "byte_offset": 0,
+        "line": 1,
+        "column": 1,
+        "message": "global_ blocks are not supported"
+      }
+    },
+    {
+      "file": "invalid/unsupported_stop.cif",
+      "diagnostic": {
+        "code": "unsupported_stop",
+        "source": "tests/fixtures/synthetic/invalid/unsupported_stop.cif",
+        "byte_offset": 9,
+        "line": 2,
+        "column": 1,
+        "message": "stop_ is not supported"
+      }
+    }
+  ]
+}

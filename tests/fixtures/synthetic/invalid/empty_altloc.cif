@@ -1,0 +1,6 @@
+data_bad
+loop_
+_atom_site.id
+_atom_site.pdbx_PDB_model_num
+_atom_site.label_alt_id
+1 1 ''

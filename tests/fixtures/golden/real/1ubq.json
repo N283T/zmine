@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "tests/fixtures/pdb/1ubq.cif.gz",
+    "sha256": "b1a85fb2761c9d2e36734e48706645878036d6c848ebc386611a1957c697d6b3",
+    "oracle": {
+      "name": "Gemmi",
+      "version": "0.7.5"
+    }
+  },
+  "data_block": "1UBQ",
+  "records": {
+    "entry": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1UBQ"
+        }
+      }
+    ],
+    "struct": [
+      {
+        "entry_id": {
+          "state": "present",
+          "value": "1UBQ"
+        },
+        "title": {
+          "state": "present",
+          "value": "STRUCTURE OF UBIQUITIN REFINED AT 1.8 ANGSTROMS RESOLUTION"
+        },
+        "pdbx_descriptor": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "entity": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "UBIQUITIN"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "2"
+        },
+        "type": {
+          "state": "present",
+          "value": "water"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "water"
+        }
+      }
+    ],
+    "struct_asym": [
+      {
+        "id": {
+          "state": "present",
+          "value": "A"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "B"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "2"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      }
+    ]
+  },
+  "atom_site_summary": {
+    "row_count": 660,
+    "model_count": {
+      "state": "present",
+      "value": 1
+    },
+    "has_altloc": false,
+    "altloc_id_count": 0,
+    "altloc_row_count": 0
+  },
+  "oracle_cross_checks": {
+    "model_row_counts": {
+      "1": 660
+    },
+    "altloc_row_counts": {}
+  }
+}

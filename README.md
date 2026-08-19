@@ -7,8 +7,9 @@ It will parse PDBx/mmCIF data, transform and summarize structural records, and
 import selected data into PostgreSQL using a Zig-native, streaming pipeline.
 
 > [!NOTE]
-> This repository currently contains the project plan only. Implementation has
-> not started.
+> zmine is in early implementation. The M0 correctness corpus and Zig/Pixi
+> scaffold exist, but the ingestion pipeline and database schema are not yet a
+> stable release surface.
 
 ## Why a new project?
 
@@ -74,6 +75,9 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 ## Documentation
 
 - [Project plan](docs/PROJECT_PLAN.md)
+- [M0 correctness contract](docs/M0_CONTRACT.md)
+- [Internal parser contract](docs/PARSER_CONTRACT.md)
+- [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
 - [Session handoff](docs/SESSION_HANDOFF.md)
@@ -84,4 +88,3 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - `/Users/nagaet/ghq/github.com/N283T/zbiokit-projects` — ZBioKit planning
 - `/Users/nagaet/ghq/github.com/N283T/pg.zig` — PostgreSQL client candidate
 - `/Users/nagaet/ghq/github.com/N283T/zsasa` — mature ZBioKit reference
-

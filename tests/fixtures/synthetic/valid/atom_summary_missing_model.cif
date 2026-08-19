@@ -1,0 +1,6 @@
+data_atom_summary_missing_model
+loop_
+_atom_site.id
+_atom_site.label_alt_id
+1 .
+2 A

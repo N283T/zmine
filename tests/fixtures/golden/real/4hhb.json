@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "tests/fixtures/pdb/4hhb.cif.gz",
+    "sha256": "f38119301caea7cd207144b80ed47648e96dfd8ace119acb4837857159682274",
+    "oracle": {
+      "name": "Gemmi",
+      "version": "0.7.5"
+    }
+  },
+  "data_block": "4HHB",
+  "records": {
+    "entry": [
+      {
+        "id": {
+          "state": "present",
+          "value": "4HHB"
+        }
+      }
+    ],
+    "struct": [
+      {
+        "entry_id": {
+          "state": "present",
+          "value": "4HHB"
+        },
+        "title": {
+          "state": "present",
+          "value": "THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS RESOLUTION"
+        },
+        "pdbx_descriptor": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "entity": [
+      {
+        "id": {
+          "state": "present",
+          "value": "1"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "Hemoglobin subunit alpha"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "2"
+        },
+        "type": {
+          "state": "present",
+          "value": "polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "Hemoglobin subunit beta"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "3"
+        },
+        "type": {
+          "state": "present",
+          "value": "non-polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "PROTOPORPHYRIN IX CONTAINING FE"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "4"
+        },
+        "type": {
+          "state": "present",
+          "value": "non-polymer"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "PHOSPHATE ION"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "5"
+        },
+        "type": {
+          "state": "present",
+          "value": "water"
+        },
+        "pdbx_description": {
+          "state": "present",
+          "value": "water"
+        }
+      }
+    ],
+    "struct_asym": [
+      {
+        "id": {
+          "state": "present",
+          "value": "A"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "B"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "2"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "C"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "1"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "D"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "2"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "E"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "3"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "F"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "4"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "G"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "3"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "H"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "3"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "I"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "4"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "J"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "3"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "K"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "5"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "L"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "5"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "M"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "5"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      },
+      {
+        "id": {
+          "state": "present",
+          "value": "N"
+        },
+        "entity_id": {
+          "state": "present",
+          "value": "5"
+        },
+        "details": {
+          "state": "unknown"
+        }
+      }
+    ]
+  },
+  "atom_site_summary": {
+    "row_count": 4779,
+    "model_count": {
+      "state": "present",
+      "value": 1
+    },
+    "has_altloc": false,
+    "altloc_id_count": 0,
+    "altloc_row_count": 0
+  },
+  "oracle_cross_checks": {
+    "model_row_counts": {
+      "1": 4779
+    },
+    "altloc_row_counts": {}
+  }
+}

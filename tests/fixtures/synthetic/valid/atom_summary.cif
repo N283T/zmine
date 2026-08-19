@@ -1,0 +1,12 @@
+data_atom_summary
+loop_
+_atom_site.id
+_atom_site.pdbx_PDB_model_num
+_atom_site.label_alt_id
+_atom_site.unselected_note
+1 1 . alpha
+2 1 ? beta
+3 2 A gamma
+4 2 A delta
+5 2 B epsilon
+6 2 'C' zeta

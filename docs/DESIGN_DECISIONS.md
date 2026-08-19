@@ -85,3 +85,35 @@ Choose the Zig version deliberately and align it with sibling ZBioKit projects
 where practical. Define initial OS/architecture targets only after the native
 dependency strategy is known.
 
+## D9. PostgreSQL integration-test environment
+
+Decision: the default local integration-test path will use PostgreSQL binaries
+installed by Pixi and an ephemeral local database cluster, not a container.
+
+Rationale:
+
+- Docker Desktop introduces a VM boundary on macOS and can distort filesystem,
+  networking, startup, and performance behavior.
+- Pixi already provides a reproducible cross-platform development environment
+  for the supported macOS and Linux targets.
+- A local temporary cluster keeps PostgreSQL behavior real without making a
+  container runtime a test prerequisite.
+
+The test harness should:
+
+- install plain PostgreSQL through the Pixi test/development environment;
+- create `PGDATA` and the Unix socket directory below an OS temporary
+  directory, never inside the repository;
+- use trust authentication only for the isolated ephemeral cluster;
+- avoid a fixed shared port so parallel or stale developer sessions do not
+  collide;
+- start from `initdb`, create the test database, run integration tests, and stop
+  the server through a cleanup trap even after failures;
+- expose the generated connection information to tests explicitly; and
+- retain logs on failure long enough to diagnose startup or SQL errors.
+
+An explicitly supplied external PostgreSQL connection may remain available for
+special environments. Container-based testing may be added as an optional CI
+job later, but it is not the canonical developer workflow. This decision is
+about the test harness and does not select the production PostgreSQL client or
+COPY transport in D1.

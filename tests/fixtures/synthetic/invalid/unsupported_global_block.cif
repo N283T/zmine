@@ -1,0 +1,2 @@
+global_
+_entry.id BAD

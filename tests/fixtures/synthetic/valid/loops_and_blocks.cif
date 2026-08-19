@@ -1,0 +1,16 @@
+data_first
+loop_
+_entry.id
+_struct.entry_id
+FIRST FIRST
+
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'first entity'
+2 non-polymer .
+3 water ?
+
+data_second
+_entry.id SECOND
