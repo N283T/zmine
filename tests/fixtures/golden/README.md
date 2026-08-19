@@ -5,7 +5,7 @@ Each `real/<entry>.json` is the deterministic M0 result for the corresponding
 
 - the compressed source SHA-256 and data-block name;
 - selected `entry`, `struct`, `entity`, and `struct_asym` records;
-- explicit `present`, `not_applicable`, and `unknown` value states;
+- explicit `absent`, `present`, `not_applicable`, and `unknown` value states;
 - the contracted `atom_site` summary; and
 - per-model/per-altloc counts used as independent cross-checks.
 
@@ -20,9 +20,8 @@ The expected summary facts are:
 | `5PTI` | 1,104 | `1: 1,104` | `A: 17`, `B: 17` |
 
 The `oracle` object records fixture-generation provenance; it is not part of a
-production runtime contract. Missing selected optional items are normalized to
-M0 `unknown`, while source `.` remains `not_applicable` and source `?` remains
-`unknown`.
+production runtime contract. Missing selected items remain `absent`, while
+source `.` remains `not_applicable` and source `?` remains `unknown`.
 
 ## Reproduction and validation
 

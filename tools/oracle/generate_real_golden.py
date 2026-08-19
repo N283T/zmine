@@ -30,8 +30,10 @@ EXPECTED_ATOM_FACTS = {
 }
 
 
-def value(raw: str | None) -> dict[str, object]:
-    """Convert a raw CIF token into zmine's explicit three-state value form."""
+def value(raw: str | None, *, item_present: bool) -> dict[str, object]:
+    """Convert item presence and a raw CIF token into zmine's field form."""
+    if not item_present:
+        return {"state": "absent"}
     if raw is None or raw == "?":
         return {"state": "unknown"}
     if raw == ".":
@@ -42,16 +44,35 @@ def value(raw: str | None) -> dict[str, object]:
 def singleton(
     block: gemmi.cif.Block, category: str, fields: tuple[str, ...]
 ) -> dict[str, object]:
-    return {field: value(block.find_value(f"_{category}.{field}")) for field in fields}
+    items = block.get_mmcif_category(f"_{category}.", raw=True)
+    return {
+        field: value(
+            items[field][0] if field in items and items[field] else None,
+            item_present=field in items,
+        )
+        for field in fields
+    }
 
 
 def rows(
     block: gemmi.cif.Block, category: str, fields: tuple[str, ...]
 ) -> list[dict[str, object]]:
-    table = block.find([f"_{category}.{field}" for field in fields])
+    items = block.get_mmcif_category(f"_{category}.", raw=True)
+    selected_items = [items[field] for field in fields if field in items]
+    if not selected_items:
+        return []
+    row_count = len(selected_items[0])
+    if any(len(item) != row_count for item in selected_items):
+        raise RuntimeError(f"_{category}: selected items have unequal row counts")
     return [
-        {field: value(str(raw)) for field, raw in zip(fields, row, strict=True)}
-        for row in table
+        {
+            field: value(
+                items[field][row_index] if field in items else None,
+                item_present=field in items,
+            )
+            for field in fields
+        }
+        for row_index in range(row_count)
     ]
 
 

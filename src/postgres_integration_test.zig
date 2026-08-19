@@ -175,3 +175,7 @@ fn expectNullStates(conn: *pg.Conn) !void {
     try std.testing.expectEqual(null, try second.get(?[]const u8, 4));
     try std.testing.expectEqual(null, try entity_result.next());
 }
+
+test {
+    _ = @import("postgres_real_fixture_test.zig");
+}

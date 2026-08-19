@@ -1,0 +1,255 @@
+//! PostgreSQL integration coverage over the committed compressed PDB corpus.
+
+const std = @import("std");
+const pg = @import("pg");
+const zmine = @import("zmine");
+
+const Expected = struct {
+    block_name: []const u8,
+    fixture_name: []const u8,
+    entity_count: i64,
+    struct_asym_count: i64,
+    atom_rows: i64,
+    model_count: i64,
+    has_altloc: bool = false,
+    altloc_id_count: i64 = 0,
+    altloc_rows: i64 = 0,
+};
+
+const expected = [_]Expected{
+    .{ .block_name = "1CRN", .fixture_name = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1 },
+    .{ .block_name = "1D3Z", .fixture_name = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10 },
+    .{ .block_name = "1UBQ", .fixture_name = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1 },
+    .{ .block_name = "4HHB", .fixture_name = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1 },
+    .{ .block_name = "5PTI", .fixture_name = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .has_altloc = true, .altloc_id_count = 2, .altloc_rows = 34 },
+};
+
+test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
+    const allocator = std.testing.allocator;
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const username = environment.get("PGUSER") orelse return error.MissingPgUser;
+    const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
+    const port = try std.fmt.parseInt(u16, port_text, 10);
+    const socket_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/.s.PGSQL.{s}",
+        .{ host, port_text },
+    );
+    defer allocator.free(socket_path);
+
+    var conn = try pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = port,
+            .io = std.testing.io,
+        },
+        .{
+            .username = username,
+            .database = database,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = "zmine-real-fixture-test",
+        },
+    );
+    defer conn.deinit();
+
+    zmine.postgres.dropSchema(&conn) catch {};
+    try zmine.postgres.createSchema(&conn);
+    defer zmine.postgres.dropSchema(&conn) catch {};
+
+    for (expected) |fixture| {
+        try importFixture(allocator, &conn, fixture.fixture_name);
+    }
+
+    try expectGoldenRows(&conn);
+    try expectSelectedFieldStatesAndValues(&conn);
+    try expectTotalRows(&conn);
+}
+
+fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []const u8) !void {
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(
+        &path_buffer,
+        "tests/fixtures/pdb/{s}.cif.gz",
+        .{fixture_name},
+    );
+
+    const file = try std.Io.Dir.cwd().openFile(std.testing.io, path, .{});
+    defer file.close(std.testing.io);
+    var file_buffer: [64 * 1024]u8 = undefined;
+    var file_reader = file.reader(std.testing.io, &file_buffer);
+    var gzip: zmine.compression.GzipReader = undefined;
+    gzip.init(&file_reader.interface);
+
+    const outcome = try zmine.ingest.ingestReader(allocator, gzip.reader(), path);
+    var results = switch (outcome) {
+        .results => |value| value,
+        .parser_diagnostic => |diagnostic| {
+            std.debug.print(
+                "unexpected parser diagnostic {s}:{d}:{d}: {s}\n",
+                .{ diagnostic.source, diagnostic.location.line, diagnostic.location.column, diagnostic.message },
+            );
+            return error.UnexpectedDiagnostic;
+        },
+        .summary_diagnostic => |diagnostic| {
+            std.debug.print(
+                "unexpected summary diagnostic in {s}: {s}\n",
+                .{ diagnostic.source, diagnostic.message },
+            );
+            return error.UnexpectedDiagnostic;
+        },
+    };
+    defer results.deinit();
+
+    try std.testing.expectEqual(1, results.blocks.len);
+    try zmine.postgres.importResults(conn, &results);
+    try std.testing.expectEqual(0, try gzip.reader().discardRemaining());
+    try std.testing.expectEqual(null, gzip.failure());
+}
+
+fn expectGoldenRows(conn: *pg.Conn) !void {
+    var result = try conn.query(
+        \\select block_name,
+        \\       (select count(*) from zmine_entry where block_name = b.block_name)::int8,
+        \\       (select count(*) from zmine_struct where block_name = b.block_name)::int8,
+        \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
+        \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8,
+        \\       atom_summary_present, atom_row_count, model_count_state,
+        \\       model_count, has_altloc, altloc_id_count, altloc_row_count
+        \\from zmine_block b
+        \\order by block_name
+    , .{});
+    defer result.deinit();
+
+    for (expected) |want| {
+        const row = (try result.next()) orelse return error.MissingGoldenRow;
+        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 0));
+        try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 1));
+        try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
+        try std.testing.expectEqual(want.entity_count, try row.get(i64, 3));
+        try std.testing.expectEqual(want.struct_asym_count, try row.get(i64, 4));
+        try std.testing.expect(try row.get(bool, 5));
+        try std.testing.expectEqual(want.atom_rows, try row.get(i64, 6));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 7));
+        try std.testing.expectEqual(want.model_count, try row.get(i64, 8));
+        try std.testing.expectEqual(want.has_altloc, try row.get(bool, 9));
+        try std.testing.expectEqual(want.altloc_id_count, try row.get(i64, 10));
+        try std.testing.expectEqual(want.altloc_rows, try row.get(i64, 11));
+    }
+    try std.testing.expectEqual(null, try result.next());
+}
+
+fn expectSelectedFieldStatesAndValues(conn: *pg.Conn) !void {
+    var primary_records = try conn.query(
+        \\select b.block_name, e.id_state, e.id_value,
+        \\       s.entry_id_state, s.entry_id_value, s.title_state,
+        \\       s.pdbx_descriptor_state, s.pdbx_descriptor_value
+        \\from zmine_block b
+        \\join zmine_entry e on e.block_name = b.block_name and e.ordinal = 0
+        \\join zmine_struct s on s.block_name = b.block_name and s.ordinal = 0
+        \\order by b.block_name
+    , .{});
+    defer primary_records.deinit();
+
+    for (expected) |want| {
+        const row = (try primary_records.next()) orelse return error.MissingPrimaryRecordRow;
+        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 0));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 1));
+        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 2));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 3));
+        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 4));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 5));
+        // The source files omit this optional item entirely. The ingest
+        // contract preserves that distinction instead of normalizing it to ?.
+        try std.testing.expectEqualStrings("absent", try row.get([]const u8, 6));
+        try std.testing.expectEqual(null, try row.get(?[]const u8, 7));
+    }
+    try std.testing.expectEqual(null, try primary_records.next());
+
+    var selected_entities = try conn.query(
+        \\select block_name, ordinal, id_state, id_value,
+        \\       type_state, type_value,
+        \\       pdbx_description_state, pdbx_description_value
+        \\from zmine_entity
+        \\where (block_name = '1UBQ' and ordinal = 1)
+        \\   or (block_name = '4HHB' and ordinal = 4)
+        \\   or (block_name = '5PTI' and ordinal = 3)
+        \\order by block_name
+    , .{});
+    defer selected_entities.deinit();
+
+    const water_entities = [_]struct { block: []const u8, ordinal: i64, id: []const u8 }{
+        .{ .block = "1UBQ", .ordinal = 1, .id = "2" },
+        .{ .block = "4HHB", .ordinal = 4, .id = "5" },
+        .{ .block = "5PTI", .ordinal = 3, .id = "4" },
+    };
+    for (water_entities) |want| {
+        const row = (try selected_entities.next()) orelse return error.MissingWaterEntityRow;
+        try std.testing.expectEqualStrings(want.block, try row.get([]const u8, 0));
+        try std.testing.expectEqual(want.ordinal, try row.get(i64, 1));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 2));
+        try std.testing.expectEqualStrings(want.id, try row.get([]const u8, 3));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 4));
+        try std.testing.expectEqualStrings("water", try row.get([]const u8, 5));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 6));
+        try std.testing.expectEqualStrings("water", try row.get([]const u8, 7));
+    }
+    try std.testing.expectEqual(null, try selected_entities.next());
+
+    var selected_asym = try conn.query(
+        \\select block_name, id_state, id_value,
+        \\       entity_id_state, entity_id_value, details_state, details_value
+        \\from zmine_struct_asym
+        \\where (block_name = '1UBQ' and ordinal = 1)
+        \\   or (block_name = '4HHB' and ordinal = 13)
+        \\   or (block_name = '5PTI' and ordinal = 3)
+        \\order by block_name
+    , .{});
+    defer selected_asym.deinit();
+
+    const asym_records = [_]struct { block: []const u8, id: []const u8, entity_id: []const u8 }{
+        .{ .block = "1UBQ", .id = "B", .entity_id = "2" },
+        .{ .block = "4HHB", .id = "N", .entity_id = "5" },
+        .{ .block = "5PTI", .id = "D", .entity_id = "4" },
+    };
+    for (asym_records) |want| {
+        const row = (try selected_asym.next()) orelse return error.MissingStructAsymRow;
+        try std.testing.expectEqualStrings(want.block, try row.get([]const u8, 0));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 1));
+        try std.testing.expectEqualStrings(want.id, try row.get([]const u8, 2));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 3));
+        try std.testing.expectEqualStrings(want.entity_id, try row.get([]const u8, 4));
+        try std.testing.expectEqualStrings("unknown", try row.get([]const u8, 5));
+        try std.testing.expectEqual(null, try row.get(?[]const u8, 6));
+    }
+    try std.testing.expectEqual(null, try selected_asym.next());
+}
+
+fn expectTotalRows(conn: *pg.Conn) !void {
+    var result = try conn.query(
+        \\select
+        \\    (select count(*) from zmine_block)::int8,
+        \\    (select count(*) from zmine_entry)::int8,
+        \\    (select count(*) from zmine_struct)::int8,
+        \\    (select count(*) from zmine_entity)::int8,
+        \\    (select count(*) from zmine_struct_asym)::int8,
+        \\    (select sum(atom_row_count) from zmine_block)::int8,
+        \\    (select count(*) from zmine_struct_asym
+        \\     where details_state = 'unknown' and details_value is null)::int8
+    , .{});
+    defer result.deinit();
+
+    const row = (try result.next()) orelse return error.MissingTotalRow;
+    try std.testing.expectEqual(@as(i64, 5), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 5), try row.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 5), try row.get(i64, 2));
+    try std.testing.expectEqual(@as(i64, 13), try row.get(i64, 3));
+    try std.testing.expectEqual(@as(i64, 22), try row.get(i64, 4));
+    try std.testing.expectEqual(@as(i64, 19_180), try row.get(i64, 5));
+    try std.testing.expectEqual(@as(i64, 22), try row.get(i64, 6));
+    try std.testing.expectEqual(null, try result.next());
+}
