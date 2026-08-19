@@ -54,15 +54,20 @@ Implementation has started on branch `codex/initial-ingestion-core`.
 - A byte-streaming tokenizer, structural pull parser, gzip reader, loop-column
   projection, and one-pass `atom_site` accumulator exist with unit tests.
 - The parser preserves present, not-applicable (`.`), and unknown (`?`) states.
+- A provisional five-table PostgreSQL schema and `pg.zig` binary COPY sink load
+  database-free results in per-block transactions.
+- The Pixi-managed integration test verifies COPY results, CIF null states,
+  rollback on a duplicate block, and connection reuse after rollback.
 
-The database-free transform that wires parser events into selected records and
-atom summaries is the current implementation task. The repository does not yet
-have a PostgreSQL schema or production import command.
+The initial internal vertical slice now works through PostgreSQL. The
+repository does not yet have a production import CLI, batch orchestration,
+configuration/profile surface, or stable public schema.
 
 ## Recommended next work
 
-1. Finish and golden-test the database-free selected-record/summary transform.
-2. Exercise plain and gzip real fixtures through that complete transform.
-3. Add the Pixi-managed ephemeral PostgreSQL integration-test harness.
-4. Run the focused `pg.zig` binary COPY spike and record the transport decision.
-5. Define the minimal PostgreSQL schema and load golden query results.
+1. Add a production CLI command for plain/gzip file ingestion.
+2. Load the five-entry real fixture corpus through PostgreSQL and compare
+   golden queries, not only the current synthetic integration case.
+3. Add generated-large-loop memory assertions and release-mode benchmarks.
+4. Define configuration/profile semantics without freezing the schema early.
+5. Add bounded batch orchestration, progress, cancellation, and backpressure.

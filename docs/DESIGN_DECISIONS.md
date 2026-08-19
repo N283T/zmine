@@ -4,6 +4,23 @@ No decision below should be made solely to mimic `pdb-mine-builder`.
 
 ## D1. PostgreSQL transport
 
+Initial decision: use `N283T/pg.zig`, pinned to commit
+`dd8759a42697a845021091cf85baa28530dd78e9`, for the first vertical slice.
+The focused spike verified:
+
+- PostgreSQL 18 connection over the Pixi test cluster's Unix socket;
+- streaming binary `COPY FROM STDIN` for all five initial tables;
+- nullable values and the primitive types required by the first schema;
+- per-block transactions;
+- constraint-error rollback without losing the earlier committed block; and
+- reuse of the connection after rollback.
+
+This selects the initial implementation transport, not an irrevocable public
+dependency. TLS/authentication targets and long-term maintenance are reviewed
+again before release targets are stabilized.
+
+Previous candidates considered were:
+
 Candidates:
 
 - a Zig-native PostgreSQL client such as the local `N283T/pg.zig`
@@ -21,8 +38,8 @@ Evaluation criteria:
 - maintenance cost
 - backpressure and allocator control
 
-Deliverable: a time-boxed spike loading representative batches, not an abstract
-library comparison.
+The committed integration test is the spike deliverable; future comparisons
+must use the benchmark contract rather than an abstract library comparison.
 
 ## D2. Parser surface
 
@@ -49,6 +66,15 @@ CLI-first configuration. Prefer clarity for a new project over accidental
 compatibility, while keeping profiles and category selection easy to audit.
 
 ## D5. Default schema
+
+The first provisional schema contains five independent tables: block/atom
+summary, entry, struct, entity, and struct_asym. Every selected CIF field stores
+an explicit state (`absent`, `present`, `not_applicable`, or `unknown`) alongside
+its nullable text value. Record ordinals preserve deterministic source order.
+
+This schema is an integration surface, not the first stable public schema.
+Further fields and constraints remain open until real-corpus queries are
+reviewed.
 
 Define the minimum useful records before implementing broad schemas. Decide:
 
@@ -80,6 +106,10 @@ model. Defer RDKit and molecular conversion choices until the core ingestion
 path is stable.
 
 ## D8. Supported Zig version and release targets
+
+Initial decision: Zig 0.16.0 is the development baseline, matching the installed
+toolchain and `zsasa`. macOS ARM64 and Linux x86-64 are represented in the Pixi
+lock. Public binary release targets remain undecided.
 
 Choose the Zig version deliberately and align it with sibling ZBioKit projects
 where practical. Define initial OS/architecture targets only after the native
