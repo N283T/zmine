@@ -1,0 +1,15 @@
+.zig-cache/
+zig-out/
+*.profraw
+*.profdata
+.DS_Store
+
+# Local data and configuration
+data/
+config.local.toml
+
+# Editor files
+.idea/
+.vscode/
+*.swp
+

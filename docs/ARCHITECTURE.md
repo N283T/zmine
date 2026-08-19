@@ -1,0 +1,119 @@
+# Architecture outline
+
+This document captures boundaries rather than committing to exact Zig APIs.
+
+## Data flow
+
+```text
+source discovery / explicit paths
+              |
+              v
+      plain or gzip reader
+              |
+              v
+       mmCIF tokenizer
+              |
+              v
+     streaming parser events
+              |
+       +------+-------+
+       |              |
+       v              v
+ category projection  atom_site aggregator
+       |              |
+       +------+-------+
+              v
+       typed transforms
+              |
+              v
+      bounded record batches
+              |
+              v
+     PostgreSQL import sink
+```
+
+## Proposed component boundaries
+
+### `cif`
+
+- byte-oriented tokenizer
+- PDBx/mmCIF grammar and parser state
+- source locations and diagnostics
+- event-based loop processing
+- no knowledge of PostgreSQL or biological semantics
+
+### `catalog`
+
+- known categories and items
+- target data types
+- projection/profile resolution
+- eventually generated artifacts rather than thousands of handwritten fields
+
+### `transform`
+
+- item null/unknown handling
+- type conversion
+- category-specific normalization
+- entry-level joins that cannot be represented as direct category rows
+
+### `summary`
+
+- one-pass `atom_site` aggregation
+- explicit scientific definitions
+- independent tests for every derived field
+
+### `import`
+
+- target schema creation/migration boundary
+- batch serialization
+- PostgreSQL COPY or selected transport
+- transaction and partial-failure policy
+
+### `pipeline`
+
+- source-to-sink orchestration
+- bounded concurrency and backpressure
+- progress, cancellation, retry, and diagnostics
+- no hidden global state
+
+### `cli`
+
+- stable script-friendly commands
+- human and machine-readable output modes
+- exit-code contract
+- configuration discovery
+
+## Streaming constraints
+
+- The parser must not construct a generic in-memory representation of an entire
+  PDB entry by default.
+- Loop rows should borrow from bounded buffers when possible.
+- Consumers must either process values during the callback/event or explicitly
+  copy retained data.
+- Category filtering should occur before typed allocation and transformation.
+- `atom_site` summaries should be computed online.
+- PostgreSQL backpressure must limit queued batches and memory growth.
+
+## Schema strategy
+
+The first schema is intentionally small and independent. Compatibility views or
+migration utilities may be added later, but legacy table compatibility must not
+force the internal design.
+
+Schema/catalog code should be generated from a reviewable specification when
+the field count begins to grow. Generated code and migrations must remain
+deterministic and reproducible.
+
+## Extension boundary
+
+Future ZBioKit enrichment should enter through versioned records with:
+
+- tool name and version
+- input structure identity and checksum
+- analysis parameters
+- scientific definition/version
+- typed results
+- provenance and warnings
+
+This enables tools to remain independently runnable and replaceable.
+

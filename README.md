@@ -1,0 +1,87 @@
+# zmine
+
+**zmine** is a planned standalone-first structural-bioinformatics database
+builder in the [ZBioKit](https://github.com/N283T/zbiokit-projects) family.
+
+It will parse PDBx/mmCIF data, transform and summarize structural records, and
+import selected data into PostgreSQL using a Zig-native, streaming pipeline.
+
+> [!NOTE]
+> This repository currently contains the project plan only. Implementation has
+> not started.
+
+## Why a new project?
+
+zmine is not a port, successor release, or compatibility rewrite of
+[`pdb-mine-builder`](https://github.com/N283T/pdb-mine-builder). It is a new
+project with a different scope:
+
+- Zig-native parsing, transformation, and import are the initial focus.
+- The database schema may intentionally diverge from the legacy Mine schema.
+- Low-value datasets and categories may be omitted.
+- Chemical-component data can eventually be unified under `chem`.
+- Information derived from `atom_site` can be summarized even when raw atom
+  coordinates are not stored.
+- Future ZBioKit analyses and a GUI may be layered on top of the core database.
+
+The existing Python project remains useful as a behavioral reference,
+correctness oracle, fixture source, and benchmark baseline.
+
+## Initial objective
+
+Build one complete and measurable path:
+
+```text
+.cif / .cif.gz
+    -> Zig-native streaming PDBx/mmCIF parser
+    -> selected category transforms and atom_site summaries
+    -> PostgreSQL bulk import
+```
+
+The first implementation should prioritize correctness and observability over
+feature breadth. It does not need to reproduce all existing pipelines or all
+368 legacy tables.
+
+## Planned capabilities
+
+### Near term
+
+- PDBx/mmCIF lexical and structural parsing in Zig
+- Streaming processing for large `atom_site` loops
+- Runtime selection of categories and derived summaries
+- Typed transformation and validation
+- Fast PostgreSQL import, preferably through COPY
+- Golden tests against representative real PDB entries
+- Correctness and performance comparison with `pdb-mine-builder`
+
+### Later
+
+- A redesigned, smaller default schema and configurable “lite” profiles
+- Unified chemical data under a `chem` domain
+- Additional `atom_site`-derived summaries
+- Results produced by other standalone ZBioKit tools
+- Stable machine-readable query interfaces
+- A GUI built on top of the stable database/query layer
+
+## Explicit non-goals
+
+- Reimplementing every `pdb-mine-builder` feature before the first release
+- Maintaining full Mine-schema compatibility
+- Supporting EMDB or IHM as first-class pipelines
+- Building the GUI before the ingestion core and schema stabilize
+- Tightly coupling sibling ZBioKit repositories as implementation libraries
+
+## Documentation
+
+- [Project plan](docs/PROJECT_PLAN.md)
+- [Architecture outline](docs/ARCHITECTURE.md)
+- [Open design decisions](docs/DESIGN_DECISIONS.md)
+- [Session handoff](docs/SESSION_HANDOFF.md)
+
+## Related local projects
+
+- `/Users/nagaet/pdb-mine-builder` — reference Python implementation
+- `/Users/nagaet/ghq/github.com/N283T/zbiokit-projects` — ZBioKit planning
+- `/Users/nagaet/ghq/github.com/N283T/pg.zig` — PostgreSQL client candidate
+- `/Users/nagaet/ghq/github.com/N283T/zsasa` — mature ZBioKit reference
+

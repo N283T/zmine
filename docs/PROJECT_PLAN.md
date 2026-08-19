@@ -1,0 +1,215 @@
+# zmine project plan
+
+## 1. Vision
+
+zmine will be a new structural-bioinformatics database builder centered on a
+fast, explicit, Zig-native ingestion engine. Its purpose is not to preserve the
+historical shape of PDB Mine, but to make PDB-derived data easier to ingest,
+select, summarize, query, and extend.
+
+The long-term product can become a database platform for ZBioKit results, but
+the first milestone is intentionally narrower: make the expensive and awkward
+file-processing path correct, fast, and maintainable.
+
+## 2. Product principles
+
+1. **New project, not a port.** Compatibility is useful only when it helps
+   validation or migration.
+2. **Native ingestion core.** Parsing, transformation, aggregation, and import
+   orchestration should be implemented in Zig rather than delegated to Python
+   libraries.
+3. **Streaming by default.** Large categories, especially `atom_site`, should
+   not require materializing an entire entry in memory.
+4. **Correctness first.** PDBx/mmCIF syntax, null semantics, loops, quoting,
+   multiline values, models, alternate locations, and malformed inputs require
+   explicit tests and documented behavior.
+5. **Projection is a first-class feature.** Users should be able to exclude
+   categories and derived data they do not need.
+6. **Useful derived data over exhaustive storage.** Raw atom rows do not need
+   to be stored for every deployment, but valuable facts derived from them
+   should remain available.
+7. **Standalone first.** zmine must remain useful independently of the future
+   unified ZBioKit interface.
+8. **Loose ZBioKit integration.** Sibling tools should exchange stable records
+   or files rather than become tightly coupled implementation dependencies.
+
+## 3. Initial scope
+
+The first useful version should process a small corpus of `.cif` and `.cif.gz`
+entries and load a deliberately small PostgreSQL schema.
+
+### Included
+
+- Streaming PDBx/mmCIF tokenization and parsing
+- Data blocks, scalar items, loops, missing (`.`) and unknown (`?`) values
+- Category filtering before unnecessary allocation or transformation
+- A minimal set of core entry/entity/structure records
+- Streaming aggregation of `atom_site`
+- PostgreSQL schema setup and bulk import
+- Per-entry transactions or another clearly documented atomicity model
+- Deterministic diagnostics and machine-readable failure reporting
+- Golden fixtures and benchmarks
+
+### Deferred
+
+- Full legacy schema coverage
+- mmJSON
+- Validation-report ingestion
+- Chemical-component unification
+- RDKit integration
+- Incremental mirror synchronization
+- Cross-tool ZBioKit enrichment
+- Query server and GUI
+
+### Excluded unless the direction changes
+
+- EMDB pipeline
+- IHM pipeline
+
+## 4. Proposed first derived atom summary
+
+The first schema should reserve a clear place for facts computed from
+`atom_site`, without requiring raw coordinates to be persisted.
+
+Candidate fields include:
+
+- number of models
+- presence and count of alternate-location identifiers
+- total atom-site row count
+- polymer/non-polymer/water atom counts where definitions are reliable
+- distinct chain/asym identifiers
+- distinct residue count under a documented residue-key definition
+- minimum/maximum occupancy and count of unusual occupancies
+- B-factor summary statistics
+- element counts or a compact element-presence representation
+- coordinate bounding box
+
+Not all candidates must ship initially. Each field needs a precise definition,
+fixtures, and behavior for missing values.
+
+## 5. Milestones
+
+### M0 — Contracts and benchmark corpus
+
+- Select small, representative real structures.
+- Include ordinary entries and edge cases: multiple models, altloc, insertion
+  codes, multiline text, missing values, ligand/water content, and large loops.
+- Capture expected parser events and selected database rows using independent
+  checks and the Python implementation where appropriate.
+- Define benchmark commands, hardware notes, and metrics before optimization.
+
+**Exit criterion:** the expected behavior and measurement method are written
+down before the parser implementation grows.
+
+### M1 — Zig-native PDBx/mmCIF event parser
+
+- Implement tokenizer and parser over a streaming reader.
+- Provide events or callbacks for block, item, loop header, row, and end.
+- Support plain and gzip-compressed input.
+- Allow early category rejection.
+- Produce useful location-aware parse errors.
+
+**Exit criterion:** all M0 fixtures parse deterministically, selected values
+match the oracle, and memory use does not scale with a large `atom_site` loop.
+
+### M2 — Projection, transforms, and summaries
+
+- Introduce a typed category/schema catalog.
+- Transform a minimal core set of non-atom categories.
+- Aggregate the first `atom_site` summary in one pass.
+- Define null/unknown/type-error policy.
+- Design runtime profiles without freezing a permanent “lite schema” too early.
+
+**Exit criterion:** one entry produces deterministic typed records and atom
+summaries without PostgreSQL.
+
+### M3 — PostgreSQL import vertical slice
+
+- Decide PostgreSQL transport after a focused spike.
+- Create the minimal schema.
+- Import transformed records through COPY or an equivalently efficient path.
+- Define transaction, retry, cancellation, and partial-failure behavior.
+- Add end-to-end integration tests.
+
+**Exit criterion:** a fixture corpus loads into a fresh PostgreSQL database and
+matches golden queries.
+
+### M4 — Batch loading and performance
+
+- Add bounded concurrency and backpressure.
+- Add progress and structured diagnostics.
+- Benchmark parser throughput, transform throughput, COPY throughput, peak
+  memory, and end-to-end runtime.
+- Compare against `pdb-mine-builder` without requiring schema parity beyond the
+  selected validation surface.
+
+**Exit criterion:** the native path demonstrates a meaningful operational or
+performance benefit and preserves the defined correctness contract.
+
+### M5 — First independent schema release
+
+- Review which legacy tables are genuinely useful.
+- Define default and optional profiles.
+- Document intentional differences from PDB Mine.
+- Stabilize configuration and migration policy for an initial public release.
+
+## 6. Later product directions
+
+### Smaller configurable databases
+
+Treat “lite” as a profile/projection mechanism rather than necessarily a
+separate product. Profiles may control:
+
+- categories imported
+- raw versus derived atom data
+- expensive indexes
+- optional enrichment pipelines
+- retention of source provenance and diagnostics
+
+The profile system must not silently change scientific definitions.
+
+### Unified chemistry domain
+
+The current separation among CC-related sources can eventually be replaced by
+a coherent `chem` domain. This requires an explicit identity model for chemical
+components, component models, PRD/BIRD data, descriptors, structures, and
+provenance. It should be designed independently rather than inherited table by
+table from the Python project.
+
+### ZBioKit enrichment
+
+Future importable results may include SASA, secondary structure, contacts,
+pockets, hydrogen preparation, geometry, or other structural analyses. The
+preferred boundary is a versioned interchange record or command output, not a
+source-level dependency on sibling repositories.
+
+### GUI
+
+A GUI should be built only after the schema and query boundary stabilize. The
+core should prepare for it by keeping ingestion, query services, and
+presentation separate, and by exposing deterministic machine-readable data.
+
+## 7. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| PDBx/mmCIF edge cases make a native parser deceptively large | Event-based parser, real fixtures, dictionary-backed tests, differential checks |
+| Full schema recreation consumes the project | Start with a small independent schema; generate catalogs rather than hand-port models |
+| PostgreSQL client lacks robust COPY support | Time-box a transport spike before committing to a client |
+| Optimizing too early hides semantic errors | Freeze behavior and golden tests before benchmark-driven optimization |
+| “Lite” profiles create incompatible scientific results | Keep definitions stable; profiles select records/features rather than redefine them |
+| ZBioKit integrations create tight repository coupling | Use versioned interchange formats and independent CLI boundaries |
+| Legacy project drives every design choice | Use it as an oracle, not as the product specification |
+
+## 8. Definition of initial success
+
+The initial effort succeeds when zmine can independently:
+
+1. stream a representative `.cif.gz` file in Zig,
+2. correctly extract selected core records,
+3. compute a documented summary from `atom_site`,
+4. bulk-load the result into PostgreSQL,
+5. reproduce golden query results, and
+6. show measured benefits in runtime, memory use, deployability, or operational
+   simplicity compared with the current Python path.
+
