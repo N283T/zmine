@@ -101,8 +101,9 @@ fixtures, and behavior for missing values.
   transactions for both single and manifest loading, rollback behavior, Pixi
   PostgreSQL harness, and real-corpus golden queries are implemented.
 - **M4:** single-file and bounded manifest CLI operation, serialized database
-  backpressure, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
-  driver exist. Cooperative cancellation and live progress remain open.
+  backpressure, deterministic optional progress rows, cooperative input-boundary
+  cancellation, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
+  driver exist.
 - **M5:** the first profile is executable and inspectable; schema version 2,
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Additional profiles

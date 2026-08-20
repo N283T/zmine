@@ -81,6 +81,9 @@ most `jobs` complete entry results are retained, results are consumed in source
 ordinal order, and PostgreSQL writes are serialized through one connection.
 This is a deliberately simple backpressure boundary; a later work-stealing or
 channel pipeline must preserve the same boundedness and deterministic output.
+The current POSIX signal bridge publishes only an atomic cancellation request;
+orchestration observes it between input results. It never performs allocation,
+I/O, parser teardown, or transaction control from the signal handler.
 
 ### `cli`
 

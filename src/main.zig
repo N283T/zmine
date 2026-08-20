@@ -5,6 +5,7 @@ const pg = @import("pg");
 const zmine = @import("zmine");
 const build_options = @import("build_options");
 const batch = @import("batch.zig");
+const cancel = @import("cancel.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
 const profile = zmine.profile;
@@ -16,8 +17,8 @@ const usage =
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
     \\  zmine load PATH [--profile NAME] [--on-conflict error|replace]
-    \\  zmine inspect --manifest FILE [--jobs N] [--profile NAME]
-    \\  zmine load --manifest FILE [--jobs N] [--profile NAME]
+    \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
+    \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\      [--on-conflict error|replace]
     \\  zmine profile show [NAME]
     \\
@@ -26,6 +27,7 @@ const usage =
     \\  load PATH        Create the provisional schema and load PATH using PG* variables
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
+    \\  --progress       Emit a deterministic progress JSON row after each manifest input
     \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v0)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  profile show     Print one fully resolved profile as compact JSON
@@ -39,7 +41,7 @@ const usage =
     \\
     \\exit codes:
     \\  0 success; 1 internal failure; 2 usage; 3 input/decompression;
-    \\  4 parse/typed diagnostic; 5 database failure
+    \\  4 parse/typed diagnostic; 5 database failure; 130 SIGINT; 143 SIGTERM
     \\
     \\options:
     \\  -h, --help       Show this help
@@ -107,7 +109,13 @@ fn runInspect(init: std.process.Init, request: cli.Request) !u8 {
     if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
     return switch (request.input) {
         .path => |path| runInspectPath(init, path),
-        .manifest => |manifest| runInspectBatch(init, manifest, request.jobs, request.profile_name),
+        .manifest => |manifest| runInspectBatch(
+            init,
+            manifest,
+            request.jobs,
+            request.progress,
+            request.profile_name,
+        ),
     };
 }
 
@@ -136,6 +144,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
             init,
             manifest,
             request.jobs,
+            request.progress,
             request.profile_name,
             request.on_conflict,
         ),
@@ -229,8 +238,11 @@ fn runInspectBatch(
     init: std.process.Init,
     manifest_path: []const u8,
     jobs: usize,
+    emit_progress: bool,
     profile_name: []const u8,
 ) !u8 {
+    var cancellation = cancel.Guard.install();
+    defer cancellation.deinit();
     var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
         try writeManifestFailure(init.io, manifest_path, err);
         var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, 0);
@@ -242,17 +254,27 @@ fn runInspectBatch(
     defer manifest.deinit();
 
     var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, manifest.entries.len);
+    var cancel_exit: ?u8 = null;
     var start: usize = 0;
-    while (start < manifest.entries.len) {
+    batch_loop: while (start < manifest.entries.len) {
+        if (observeCancellation(&summary)) |exit_code| {
+            cancel_exit = exit_code;
+            break;
+        }
         const end = @min(start + jobs, manifest.entries.len);
         var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
             try writeInternalFailure(init.io, err);
             summary.internal_failed += manifest.entries.len - start;
+            summary.completed = summary.total;
             break;
         };
         defer window.deinit();
 
         for (manifest.entries[start..end], window.results) |entry, *item| {
+            if (observeCancellation(&summary)) |exit_code| {
+                cancel_exit = exit_code;
+                break :batch_loop;
+            }
             switch (item.*) {
                 .failure => |failure| {
                     try writeBatchInputFailure(init, manifest_path, entry, failure);
@@ -266,6 +288,7 @@ fn runInspectBatch(
                         const json = cli.inspectBatchJson(init.gpa, entry.ordinal, entry.path, results) catch |err| {
                             try writeBatchInternalFailure(init, manifest_path, entry, err);
                             summary.internal_failed += 1;
+                            try finishBatchEntry(init, &summary, emit_progress);
                             continue;
                         };
                         defer init.gpa.free(json);
@@ -284,21 +307,26 @@ fn runInspectBatch(
                     },
                 },
             }
+            try finishBatchEntry(init, &summary, emit_progress);
         }
         start = end;
     }
 
+    if (cancel_exit == null) cancel_exit = observeCancellation(&summary);
     try writeBatchSummary(init, summary);
-    return batchExitCode(summary);
+    return cancel_exit orelse batchExitCode(summary);
 }
 
 fn runLoadBatch(
     init: std.process.Init,
     manifest_path: []const u8,
     jobs: usize,
+    emit_progress: bool,
     profile_name: []const u8,
     conflict_policy: cli.ConflictPolicy,
 ) !u8 {
+    var cancellation = cancel.Guard.install();
+    defer cancellation.deinit();
     const conflict_name = conflictPolicyName(conflict_policy);
     var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
         try writeManifestFailure(init.io, manifest_path, err);
@@ -317,10 +345,16 @@ fn runLoadBatch(
         jobs,
         manifest.entries.len,
     );
+    var cancel_exit: ?u8 = observeCancellation(&summary);
+    if (cancel_exit) |exit_code| {
+        try writeBatchSummary(init, summary);
+        return exit_code;
+    }
 
     const connection = connectionOptions(init, manifest_path) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err);
         summary.database_failed = manifest.entries.len;
+        summary.completed = summary.total;
         try writeBatchSummary(init, summary);
         return Exit.database_error;
     };
@@ -328,29 +362,45 @@ fn runLoadBatch(
     var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err);
         summary.database_failed = manifest.entries.len;
+        summary.completed = summary.total;
         try writeBatchSummary(init, summary);
         return Exit.database_error;
     };
     defer conn.deinit();
+    cancel_exit = observeCancellation(&summary);
+    if (cancel_exit) |exit_code| {
+        try writeBatchSummary(init, summary);
+        return exit_code;
+    }
     zmine.postgres.createSchema(&conn) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err);
         summary.database_failed = manifest.entries.len;
+        summary.completed = summary.total;
         try writeBatchSummary(init, summary);
         return Exit.database_error;
     };
 
     var block_ordinal: usize = 0;
     var start: usize = 0;
-    while (start < manifest.entries.len) {
+    batch_loop: while (start < manifest.entries.len) {
+        if (observeCancellation(&summary)) |exit_code| {
+            cancel_exit = exit_code;
+            break;
+        }
         const end = @min(start + jobs, manifest.entries.len);
         var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
             try writeInternalFailure(init.io, err);
             summary.internal_failed += manifest.entries.len - start;
+            summary.completed = summary.total;
             break;
         };
         defer window.deinit();
 
         for (manifest.entries[start..end], window.results) |entry, *item| {
+            if (observeCancellation(&summary)) |exit_code| {
+                cancel_exit = exit_code;
+                break :batch_loop;
+            }
             switch (item.*) {
                 .failure => |failure| {
                     try writeBatchInputFailure(init, manifest_path, entry, failure);
@@ -373,6 +423,7 @@ fn runLoadBatch(
                                 error.ValueOutOfRange,
                             );
                             summary.internal_failed += 1;
+                            try finishBatchEntry(init, &summary, emit_progress);
                             continue;
                         };
                         const receipt = zmine.postgres.importResults(&conn, results, .{
@@ -410,6 +461,7 @@ fn runLoadBatch(
                                 conflict_name,
                             );
                             block_ordinal = next_block_ordinal;
+                            try finishBatchEntry(init, &summary, emit_progress);
                             continue;
                         };
                         for (results.blocks) |*block_result| {
@@ -446,12 +498,14 @@ fn runLoadBatch(
                     },
                 },
             }
+            try finishBatchEntry(init, &summary, emit_progress);
         }
         start = end;
     }
 
+    if (cancel_exit == null) cancel_exit = observeCancellation(&summary);
     try writeBatchSummary(init, summary);
-    return batchExitCode(summary);
+    return cancel_exit orelse batchExitCode(summary);
 }
 
 fn initBatchSummary(
@@ -469,7 +523,10 @@ fn initBatchSummary(
         .on_conflict = on_conflict,
         .jobs = jobs,
         .total = total,
+        .completed = 0,
         .manifest_failed = false,
+        .cancelled = false,
+        .cancel_signal = null,
         .succeeded = 0,
         .input_failed = 0,
         .data_failed = 0,
@@ -477,6 +534,26 @@ fn initBatchSummary(
         .internal_failed = 0,
         .blocks_processed = 0,
     };
+}
+
+fn observeCancellation(summary: *batch.Summary) ?u8 {
+    const request = cancel.poll() orelse return null;
+    summary.cancelled = true;
+    summary.cancel_signal = request.signal_name;
+    return request.exit_code;
+}
+
+fn finishBatchEntry(
+    init: std.process.Init,
+    summary: *batch.Summary,
+    emit_progress: bool,
+) !void {
+    summary.completed += 1;
+    if (!emit_progress) return;
+    const json = try batch.progressJson(init.gpa, summary.*);
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
 }
 
 fn batchExitCode(summary: batch.Summary) u8 {
@@ -695,6 +772,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .duplicate_option => try std.fmt.bufPrint(&buffer, "error: option '{s}' was specified more than once\n", .{failure.value.?}),
         .invalid_jobs => try std.fmt.bufPrint(&buffer, "error: invalid --jobs value '{s}' (expected 1..32)\n", .{failure.value.?}),
         .jobs_require_manifest => "error: --jobs requires --manifest FILE\n",
+        .progress_requires_manifest => "error: --progress requires --manifest FILE\n",
         .conflicting_input => "error: PATH and --manifest cannot be used together\n",
         .invalid_profile_command => "error: expected 'profile show [NAME]'\n",
         .invalid_conflict_policy => try std.fmt.bufPrint(

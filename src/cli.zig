@@ -21,6 +21,7 @@ pub const ConflictPolicy = enum {
 pub const Request = struct {
     input: Input,
     jobs: usize = 1,
+    progress: bool = false,
     profile_name: []const u8 = profile.default_name,
     on_conflict: ConflictPolicy = .@"error",
 };
@@ -43,6 +44,7 @@ pub const ArgumentFailure = struct {
         duplicate_option,
         invalid_jobs,
         jobs_require_manifest,
+        progress_requires_manifest,
         conflicting_input,
         invalid_profile_command,
         invalid_conflict_policy,
@@ -93,6 +95,8 @@ pub fn parse(args: []const []const u8) ParseResult {
     var path: ?[]const u8 = null;
     var manifest: ?[]const u8 = null;
     var jobs: ?usize = null;
+    var progress = false;
+    var progress_seen = false;
     var profile_name: ?[]const u8 = null;
     var on_conflict: ?ConflictPolicy = null;
     var index: usize = 1;
@@ -101,6 +105,13 @@ pub fn parse(args: []const []const u8) ParseResult {
         if (!std.mem.startsWith(u8, option, "-")) {
             if (path != null) return .{ .failure = .{ .kind = .extra_argument, .value = option } };
             path = option;
+            index += 1;
+            continue;
+        }
+        if (std.mem.eql(u8, option, "--progress")) {
+            if (progress_seen) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            progress = true;
+            progress_seen = true;
             index += 1;
             continue;
         }
@@ -145,6 +156,9 @@ pub fn parse(args: []const []const u8) ParseResult {
     if (jobs != null and manifest == null) {
         return .{ .failure = .{ .kind = .jobs_require_manifest, .value = "--jobs" } };
     }
+    if (progress and manifest == null) {
+        return .{ .failure = .{ .kind = .progress_requires_manifest, .value = "--progress" } };
+    }
     if (command == .inspect and on_conflict != null) {
         return .{ .failure = .{ .kind = .on_conflict_requires_load } };
     }
@@ -152,6 +166,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     const request: Request = .{
         .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
         .jobs = if (manifest != null) jobs orelse batch.default_jobs else 1,
+        .progress = progress,
         .profile_name = profile_name orelse profile.default_name,
         .on_conflict = on_conflict orelse .@"error",
     };
@@ -313,10 +328,11 @@ test "argument parser accepts load conflict policy and rejects it for inspect" {
 }
 
 test "argument parser accepts manifest and bounded jobs in either order" {
-    const args = [_][]const u8{ "inspect", "--jobs", "7", "--manifest", "entries.txt" };
+    const args = [_][]const u8{ "inspect", "--progress", "--jobs", "7", "--manifest", "entries.txt" };
     const request = parse(&args).command.inspect;
     try std.testing.expectEqualStrings("entries.txt", request.input.manifest);
     try std.testing.expectEqual(@as(usize, 7), request.jobs);
+    try std.testing.expect(request.progress);
 
     const defaults = [_][]const u8{ "load", "--manifest", "entries.txt" };
     try std.testing.expectEqual(batch.default_jobs, parse(&defaults).command.load.jobs);
@@ -336,6 +352,14 @@ test "argument parser reports missing and extra paths" {
 
     const jobs_only = [_][]const u8{ "inspect", "--jobs", "2" };
     try std.testing.expectEqual(.jobs_require_manifest, parse(&jobs_only).failure.kind);
+
+    const progress_only = [_][]const u8{ "inspect", "entry.cif", "--progress" };
+    try std.testing.expectEqual(.progress_requires_manifest, parse(&progress_only).failure.kind);
+
+    const duplicate_progress = [_][]const u8{
+        "inspect", "--manifest", "entries.txt", "--progress", "--progress",
+    };
+    try std.testing.expectEqual(.duplicate_option, parse(&duplicate_progress).failure.kind);
 
     const conflict = [_][]const u8{ "inspect", "one.cif", "--manifest", "entries.txt" };
     try std.testing.expectEqual(.conflicting_input, parse(&conflict).failure.kind);

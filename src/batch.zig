@@ -187,7 +187,25 @@ pub const Summary = struct {
     on_conflict: ?[]const u8,
     jobs: usize,
     total: usize,
+    completed: usize,
     manifest_failed: bool,
+    cancelled: bool,
+    cancel_signal: ?[]const u8,
+    succeeded: usize,
+    input_failed: usize,
+    data_failed: usize,
+    database_failed: usize,
+    internal_failed: usize,
+    blocks_processed: usize,
+};
+
+pub const Progress = struct {
+    schema_version: u8 = 1,
+    type: []const u8 = "progress",
+    command: []const u8,
+    manifest: []const u8,
+    completed: usize,
+    total: usize,
     succeeded: usize,
     input_failed: usize,
     data_failed: usize,
@@ -198,6 +216,21 @@ pub const Summary = struct {
 
 pub fn summaryJson(allocator: std.mem.Allocator, summary: Summary) ![]u8 {
     return std.json.Stringify.valueAlloc(allocator, summary, .{});
+}
+
+pub fn progressJson(allocator: std.mem.Allocator, summary: Summary) ![]u8 {
+    return std.json.Stringify.valueAlloc(allocator, Progress{
+        .command = summary.command,
+        .manifest = summary.manifest,
+        .completed = summary.completed,
+        .total = summary.total,
+        .succeeded = summary.succeeded,
+        .input_failed = summary.input_failed,
+        .data_failed = summary.data_failed,
+        .database_failed = summary.database_failed,
+        .internal_failed = summary.internal_failed,
+        .blocks_processed = summary.blocks_processed,
+    }, .{});
 }
 
 test "manifest parsing resolves relative paths and preserves duplicates" {
@@ -232,7 +265,10 @@ test "batch summary JSON is deterministic" {
         .on_conflict = null,
         .jobs = 2,
         .total = 3,
+        .completed = 3,
         .manifest_failed = false,
+        .cancelled = false,
+        .cancel_signal = null,
         .succeeded = 2,
         .input_failed = 1,
         .data_failed = 0,
@@ -242,7 +278,33 @@ test "batch summary JSON is deterministic" {
     });
     defer std.testing.allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"profile\":\"core-summary-v0\",\"on_conflict\":null,\"jobs\":2,\"total\":3,\"manifest_failed\":false,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
+        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"profile\":\"core-summary-v0\",\"on_conflict\":null,\"jobs\":2,\"total\":3,\"completed\":3,\"manifest_failed\":false,\"cancelled\":false,\"cancel_signal\":null,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
+        json,
+    );
+}
+
+test "progress JSON is a deterministic summary snapshot" {
+    const json = try progressJson(std.testing.allocator, .{
+        .command = "load",
+        .manifest = "corpus.txt",
+        .profile = "core-summary-v0",
+        .on_conflict = "replace",
+        .jobs = 4,
+        .total = 9,
+        .completed = 2,
+        .manifest_failed = false,
+        .cancelled = false,
+        .cancel_signal = null,
+        .succeeded = 1,
+        .input_failed = 0,
+        .data_failed = 0,
+        .database_failed = 1,
+        .internal_failed = 0,
+        .blocks_processed = 1,
+    });
+    defer std.testing.allocator.free(json);
+    try std.testing.expectEqualStrings(
+        "{\"schema_version\":1,\"type\":\"progress\",\"command\":\"load\",\"manifest\":\"corpus.txt\",\"completed\":2,\"total\":9,\"succeeded\":1,\"input_failed\":0,\"data_failed\":0,\"database_failed\":1,\"internal_failed\":0,\"blocks_processed\":1}",
         json,
     );
 }

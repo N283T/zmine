@@ -11,8 +11,8 @@ configuration-file discovery remains future work.
 ```text
 zmine inspect PATH [--profile NAME]
 zmine load PATH [--profile NAME] [--on-conflict error|replace]
-zmine inspect --manifest FILE [--jobs N] [--profile NAME]
-zmine load --manifest FILE [--jobs N] [--profile NAME] [--on-conflict error|replace]
+zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
+zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--on-conflict error|replace]
 zmine profile show [NAME]
 ```
 
@@ -57,6 +57,8 @@ same path and input.
 | 3 | file input or decompression error |
 | 4 | CIF parse, validation, or typed transformation error |
 | 5 | PostgreSQL connection, schema, COPY, or transaction error |
+| 130 | manifest processing cancelled by `SIGINT` |
+| 143 | manifest processing cancelled by `SIGTERM` |
 
 ## Development examples
 
@@ -98,7 +100,13 @@ Batch standard output is JSON Lines:
   each parsed input also has a `load_result` with nullable `run_id`,
   `blocks_loaded`, and `blocks_failed`; and
 - the final row always has `type: "batch_summary"` with input, failure, and
-  successfully processed block counts, profile, and load conflict policy.
+  successfully processed block counts, profile, load conflict policy,
+  `completed`, and cancellation state.
+
+With `--progress`, a `type: "progress"` snapshot follows each input's terminal
+result or diagnostic accounting. It contains only deterministic counters in
+manifest order, not timing, rates, or worker-completion order. The option is
+manifest-only; the final summary is still emitted exactly once.
 
 Diagnostics are emitted in manifest order even when parsing completes out of
 order. Processing continues after individual input, data, or database errors.
@@ -109,3 +117,12 @@ internal (1), database (5), data (4), then input (3).
 
 Committed batch provenance stores the supplied manifest path together with the
 input's zero-based manifest ordinal. Single-file provenance stores neither.
+
+On POSIX systems the manifest commands handle the first `SIGINT` or `SIGTERM`
+cooperatively. In-flight parsing finishes its current bounded window. A load
+already inside an input transaction is allowed to commit or roll back and emit
+its terminal rows; no later input is started. Parsed but unconsumed window
+results are released. The final summary sets `cancelled: true`, names the
+signal, and reports how many inputs reached a terminal state before returning
+the conventional signal-derived exit code. This preserves input-level database
+atomicity and deterministic final output rather than terminating inside COPY.

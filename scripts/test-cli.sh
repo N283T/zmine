@@ -6,7 +6,22 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/zmine-cli-test.XXXXXX")
-trap 'rm -rf "$tmp_root"' EXIT HUP INT TERM
+cancel_pid=
+cleanup() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    if [[ -n $cancel_pid ]] && kill -0 "$cancel_pid" 2>/dev/null; then
+        kill -TERM "$cancel_pid" 2>/dev/null
+        wait "$cancel_pid" 2>/dev/null
+    fi
+    rm -rf "$tmp_root"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 zig build
 
@@ -78,6 +93,50 @@ sed -n '1p' "$tmp_root/batch.ndjson" | grep -q '"type":"inspect_result","ordinal
 sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"type":"batch_summary"'
 sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"succeeded":1.*"data_failed":1'
 grep -q 'batch\[1\]' "$tmp_root/batch.err"
+
+set +e
+"$zmine" inspect --progress --jobs 2 --manifest "$tmp_root/mixed.txt" \
+    >"$tmp_root/progress.ndjson" 2>"$tmp_root/progress.err"
+progress_exit=$?
+set -e
+[[ $progress_exit -eq 4 ]]
+[[ $(grep -c '"type":"progress"' "$tmp_root/progress.ndjson") == 2 ]]
+grep -q '"type":"progress".*"completed":1,"total":2,"succeeded":1' "$tmp_root/progress.ndjson"
+grep -q '"type":"progress".*"completed":2,"total":2,"succeeded":1.*"data_failed":1' "$tmp_root/progress.ndjson"
+tail -n 1 "$tmp_root/progress.ndjson" | grep -q '"type":"batch_summary".*"completed":2.*"cancelled":false'
+
+# Once a manifest input reaches its terminal progress row, SIGINT must stop at
+# a later safe input boundary and still leave one final machine-readable
+# summary. Repeating a real gzip fixture keeps the child alive without sleeps
+# or production-only test hooks.
+awk -v path="$root/tests/fixtures/pdb/5pti.cif.gz" \
+    'BEGIN { for (i = 0; i < 2000; i++) print path }' >"$tmp_root/cancel.txt"
+: >"$tmp_root/cancel.ndjson"
+"$zmine" inspect --manifest "$tmp_root/cancel.txt" --jobs 1 --progress \
+    >"$tmp_root/cancel.ndjson" 2>"$tmp_root/cancel.err" &
+cancel_pid=$!
+progress_seen=false
+for _ in $(seq 1 500); do
+    if grep -q '"type":"progress"' "$tmp_root/cancel.ndjson"; then
+        progress_seen=true
+        break
+    fi
+    sleep 0.01
+done
+[[ $progress_seen == true ]]
+kill -INT "$cancel_pid"
+set +e
+wait "$cancel_pid"
+cancel_exit=$?
+cancel_pid=
+set -e
+[[ $cancel_exit -eq 130 ]]
+[[ ! -s "$tmp_root/cancel.err" ]]
+cancel_summary=$(tail -n 1 "$tmp_root/cancel.ndjson")
+grep -q '"type":"batch_summary".*"cancelled":true,"cancel_signal":"SIGINT"' <<<"$cancel_summary"
+cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
+[[ $cancel_completed -gt 0 && $cancel_completed -lt 2000 ]]
+[[ $(grep -c '"type":"progress"' "$tmp_root/cancel.ndjson") == "$cancel_completed" ]]
 
 : >"$tmp_root/empty.txt"
 expect_exit 3 "$zmine" inspect --manifest "$tmp_root/empty.txt"

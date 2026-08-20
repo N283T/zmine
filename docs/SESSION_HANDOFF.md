@@ -78,6 +78,10 @@ Implementation has started on branch `feature/initial-ingestion-core`.
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
+- Manifest inspect/load optionally emit deterministic progress snapshots.
+- `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
+  in-flight input transaction as an atomic unit, emit a cancellation summary,
+  and return 130/143 respectively.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -86,9 +90,9 @@ stable public schema or ordered migrations.
 
 ## Recommended next work
 
-1. Add cooperative cancellation and optional live progress without weakening
-   deterministic final diagnostics.
-2. Review database naming, warnings, duplicate/replacement policy,
+1. Review database naming, warnings, duplicate/replacement policy,
    and migration ownership before declaring the schema stable.
-3. Decide whether committed-run history needs retention/pruning controls before
+2. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
+3. Define the next `atom_site` summary fields and scientific edge-case
+   contracts before widening the default schema.

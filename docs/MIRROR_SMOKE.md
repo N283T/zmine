@@ -113,7 +113,7 @@ semantic JSON after removing only the requested job count and temporary
 manifest path. Each child run has a watchdog, and interrupt/exit cleanup is
 limited to the runner's tracked process and private temporary directory.
 
-On 2026-08-19, repeated selection produced identical manifests. The 100-entry
+On 2026-08-20, repeated selection produced identical manifests. The 100-entry
 sample contained 100 blocks and 1,000,029 `atom_site` rows; jobs 1, 4, and 8
 produced the same semantic digest. These observations are parser/concurrency
 smoke evidence, not a performance comparison or a stable golden baseline.

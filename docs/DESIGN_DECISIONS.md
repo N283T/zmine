@@ -82,6 +82,12 @@ YAML compatibility or implicit configuration discovery is promised. Profiles,
 category selection, and a persisted configuration format remain open until the
 minimal schema and batch-loading requirements are better understood.
 
+Manifest operation remains script-first: optional progress is typed JSONL in
+manifest order, without elapsed-time or worker-order fields. POSIX cancellation
+is observed at safe input boundaries so a load never interrupts its own
+transaction. These are provisional CLI behaviors, not a configuration-file
+commitment.
+
 Options include a new TOML configuration, compatibility with existing YAML, or
 CLI-first configuration. Prefer clarity for a new project over accidental
 compatibility, while keeping profiles and category selection easy to audit.

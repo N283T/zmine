@@ -7,7 +7,22 @@ cd "$root"
 : "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/zmine-batch-load-test.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
+cancel_pid=
+cleanup() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    if [[ -n $cancel_pid ]] && kill -0 "$cancel_pid" 2>/dev/null; then
+        kill -TERM "$cancel_pid" 2>/dev/null
+        wait "$cancel_pid" 2>/dev/null
+    fi
+    rm -rf "$work"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 zig build
 cat >"$work/manifest.txt" <<EOF
@@ -77,3 +92,40 @@ grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v0".
 [[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|2' ]]
 [[ $(psql -X -Atqc "select tool || '|' || tool_version || '|' || profile_name || '|' || jsonb_array_length(resolved_profile -> 'source_items') from zmine_import_run where run_id = $single_run") == 'zmine|0.1.0|core-summary-v0|13' ]]
 [[ $(psql -X -Atqc "select block_name from zmine_import_run_block where run_id = $single_run") == '5PTI' ]]
+
+# Cancellation is observed only between input transactions. Every reported
+# completed input must therefore have one committed run and historical mapping,
+# including an input that was already inside COPY when SIGINT arrived.
+awk -v path="$root/tests/fixtures/pdb/5pti.cif.gz" \
+    'BEGIN { for (i = 0; i < 500; i++) print path }' >"$work/cancel-manifest.txt"
+before_runs=$(psql -X -Atqc 'select count(*) from zmine_import_run')
+before_run_blocks=$(psql -X -Atqc 'select count(*) from zmine_import_run_block')
+: >"$work/cancel.ndjson"
+./zig-out/bin/zmine load --manifest "$work/cancel-manifest.txt" --jobs 1 \
+    --progress --on-conflict replace >"$work/cancel.ndjson" 2>"$work/cancel.error" &
+cancel_pid=$!
+progress_seen=false
+for _ in $(seq 1 500); do
+    if grep -q '"type":"progress"' "$work/cancel.ndjson"; then
+        progress_seen=true
+        break
+    fi
+    sleep 0.01
+done
+[[ $progress_seen == true ]]
+kill -INT "$cancel_pid"
+set +e
+wait "$cancel_pid"
+cancel_status=$?
+cancel_pid=
+set -e
+[[ $cancel_status -eq 130 ]]
+[[ ! -s "$work/cancel.error" ]]
+cancel_summary=$(tail -n 1 "$work/cancel.ndjson")
+grep -q '"type":"batch_summary".*"cancelled":true,"cancel_signal":"SIGINT"' <<<"$cancel_summary"
+cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
+[[ $cancel_completed -gt 0 && $cancel_completed -lt 500 ]]
+[[ $(grep -c '"type":"progress"' "$work/cancel.ndjson") == "$cancel_completed" ]]
+[[ $(($(psql -X -Atqc 'select count(*) from zmine_import_run') - before_runs)) == "$cancel_completed" ]]
+[[ $(($(psql -X -Atqc 'select count(*) from zmine_import_run_block') - before_run_blocks)) == "$cancel_completed" ]]
+[[ $(psql -X -Atqc "select count(*) from zmine_import_run where manifest_source = '$work/cancel-manifest.txt'") == "$cancel_completed" ]]
