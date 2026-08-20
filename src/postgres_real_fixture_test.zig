@@ -111,7 +111,14 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
     defer results.deinit();
 
     try std.testing.expectEqual(1, results.blocks.len);
-    try zmine.postgres.importResults(conn, &results);
+    _ = try zmine.postgres.importResults(conn, &results, .{
+        .provenance = .{
+            .source = path,
+            .profile_name = "core-summary-v0",
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        },
+    });
     try gzip.finish();
     try std.testing.expectEqual(null, gzip.failure());
 }

@@ -193,19 +193,28 @@ fn runLoadPath(
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
     };
-    zmine.postgres.importResultsWithPolicy(&conn, &results, postgresPolicy(conflict_policy)) catch |err| {
+    const receipt = zmine.postgres.importResults(&conn, &results, .{
+        .provenance = .{
+            .source = path,
+            .profile_name = profile_name,
+            .tool = "zmine",
+            .tool_version = build_options.version,
+        },
+        .duplicate_policy = postgresPolicy(conflict_policy),
+    }) catch |err| {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
     };
 
     const message = std.fmt.allocPrint(
         init.gpa,
-        "{{\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d}}}\n",
+        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d}}}\n",
         .{
+            receipt.run_id,
             std.json.fmt(path, .{}),
             std.json.fmt(profile_name, .{}),
             std.json.fmt(conflictPolicyName(conflict_policy), .{}),
-            results.blocks.len,
+            receipt.blocks_loaded,
         },
     ) catch |err| {
         try writeInternalFailure(init.io, err);
@@ -352,55 +361,80 @@ fn runLoadBatch(
                 },
                 .outcome => |*outcome| switch (outcome.*) {
                     .results => |*results| {
-                        var loaded: usize = 0;
-                        var failed_blocks: usize = 0;
-                        var failed = false;
-                        for (results.blocks) |*block_result| {
-                            zmine.postgres.importBlockWithPolicy(
-                                &conn,
-                                block_result,
-                                block_ordinal,
-                                postgresPolicy(conflict_policy),
-                            ) catch |err| {
-                                try writeBatchDatabaseFailure(init, manifest_path, entry, err);
+                        const next_block_ordinal = std.math.add(
+                            usize,
+                            block_ordinal,
+                            results.blocks.len,
+                        ) catch {
+                            try writeBatchInternalFailure(
+                                init,
+                                manifest_path,
+                                entry,
+                                error.ValueOutOfRange,
+                            );
+                            summary.internal_failed += 1;
+                            continue;
+                        };
+                        const receipt = zmine.postgres.importResults(&conn, results, .{
+                            .provenance = .{
+                                .source = entry.path,
+                                .manifest_source = manifest_path,
+                                .profile_name = profile_name,
+                                .tool = "zmine",
+                                .tool_version = build_options.version,
+                            },
+                            .duplicate_policy = postgresPolicy(conflict_policy),
+                            .input_ordinal = entry.ordinal,
+                            .first_block_ordinal = block_ordinal,
+                        }) catch |err| {
+                            try writeBatchDatabaseFailure(init, manifest_path, entry, err);
+                            for (results.blocks) |*block_result| {
                                 try writeBatchBlockResult(
                                     init,
                                     entry,
                                     block_result.name,
                                     "failed",
+                                    null,
                                     profile_name,
                                     conflict_name,
                                 );
-                                failed = true;
-                                failed_blocks += 1;
-                                block_ordinal += 1;
-                                continue;
-                            };
+                            }
+                            summary.database_failed += 1;
+                            try writeBatchLoadResult(
+                                init,
+                                entry,
+                                null,
+                                0,
+                                results.blocks.len,
+                                profile_name,
+                                conflict_name,
+                            );
+                            block_ordinal = next_block_ordinal;
+                            continue;
+                        };
+                        for (results.blocks) |*block_result| {
                             try writeBatchBlockResult(
                                 init,
                                 entry,
                                 block_result.name,
                                 "loaded",
+                                receipt.run_id,
                                 profile_name,
                                 conflict_name,
                             );
-                            loaded += 1;
-                            summary.blocks_processed += 1;
-                            block_ordinal += 1;
                         }
-                        if (failed) {
-                            summary.database_failed += 1;
-                        } else {
-                            summary.succeeded += 1;
-                        }
+                        summary.blocks_processed += receipt.blocks_loaded;
+                        summary.succeeded += 1;
                         try writeBatchLoadResult(
                             init,
                             entry,
-                            loaded,
-                            failed_blocks,
+                            receipt.run_id,
+                            receipt.blocks_loaded,
+                            0,
                             profile_name,
                             conflict_name,
                         );
+                        block_ordinal = next_block_ordinal;
                     },
                     .parser_diagnostic => |diagnostic| {
                         try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
@@ -465,6 +499,7 @@ const LoadResult = struct {
     type: []const u8 = "load_result",
     ordinal: usize,
     source: []const u8,
+    run_id: ?i64,
     profile: []const u8,
     on_conflict: []const u8,
     blocks_loaded: usize,
@@ -474,6 +509,7 @@ const LoadResult = struct {
 fn writeBatchLoadResult(
     init: std.process.Init,
     entry: batch.Entry,
+    run_id: ?i64,
     loaded: usize,
     failed: usize,
     profile_name: []const u8,
@@ -482,6 +518,7 @@ fn writeBatchLoadResult(
     const json = try std.json.Stringify.valueAlloc(init.gpa, LoadResult{
         .ordinal = entry.ordinal,
         .source = entry.path,
+        .run_id = run_id,
         .profile = profile_name,
         .on_conflict = on_conflict,
         .blocks_loaded = loaded,
@@ -499,6 +536,7 @@ const BlockLoadResult = struct {
     source: []const u8,
     block: []const u8,
     status: []const u8,
+    run_id: ?i64,
     profile: []const u8,
     on_conflict: []const u8,
 };
@@ -508,6 +546,7 @@ fn writeBatchBlockResult(
     entry: batch.Entry,
     block_name: []const u8,
     status: []const u8,
+    run_id: ?i64,
     profile_name: []const u8,
     on_conflict: []const u8,
 ) !void {
@@ -516,6 +555,7 @@ fn writeBatchBlockResult(
         .source = entry.path,
         .block = block_name,
         .status = status,
+        .run_id = run_id,
         .profile = profile_name,
         .on_conflict = on_conflict,
     }, .{});

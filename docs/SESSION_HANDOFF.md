@@ -55,8 +55,8 @@ Implementation has started on branch `feature/initial-ingestion-core`.
   projection, and one-pass `atom_site` accumulator exist with unit tests.
 - The parser preserves present, not-applicable (`.`), and unknown (`?`) states.
 - A provisional five-table structural-data schema, lifecycle metadata tables,
-  and `pg.zig` binary COPY sink load database-free results atomically for a
-  single input, while manifest orchestration retains per-block transactions.
+  and `pg.zig` binary COPY sink load every parsed input atomically for both
+  single and manifest operation.
 - The Pixi-managed integration test verifies COPY results, CIF null states,
   rollback on a duplicate block, and connection reuse after rollback.
 - The same integration path loads all five real compressed fixtures and checks
@@ -74,19 +74,21 @@ Implementation has started on branch `feature/initial-ingestion-core`.
   all anchors passed with 539,531 total atom rows on 2026-08-19.
 - `core-summary-v0` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 1 now fails closed on unversioned/unknown layouts,
-  supports explicit transactional block replacement, and provides import-run
-  and typed-warning storage APIs.
+- PostgreSQL schema version 2 fails closed on version 1, unversioned,
+  incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
+  atomically persist canonical profile provenance, warnings, historical
+  run/block mappings, and the run producing each current block.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
 now executable for the initial profile. The repository does not yet have a
-stable public schema, ordered migrations, or CLI-coupled provenance status.
+stable public schema or ordered migrations.
 
 ## Recommended next work
 
-1. Couple import-run provenance/status atomically to CLI block commits.
-2. Add cooperative cancellation and optional live progress without weakening
+1. Add cooperative cancellation and optional live progress without weakening
    deterministic final diagnostics.
-3. Review database naming, warnings, duplicate/replacement policy,
+2. Review database naming, warnings, duplicate/replacement policy,
    and migration ownership before declaring the schema stable.
+3. Decide whether committed-run history needs retention/pruning controls before
+   mirror-scale incremental synchronization.

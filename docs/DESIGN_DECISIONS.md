@@ -11,10 +11,10 @@ The focused spike verified:
 - PostgreSQL 18 connection over the Pixi test cluster's Unix socket;
 - streaming binary `COPY FROM STDIN` for all five initial tables;
 - nullable values and the primitive types required by the first schema;
-- atomic transactions for all blocks in one single-file result, plus explicit
-  per-block transactions for manifest orchestration;
+- atomic transactions for all blocks in one parsed input, with manifest inputs
+  committed serially;
 - constraint-error rollback without losing an earlier committed manifest
-  block; and
+  input; and
 - reuse of the connection after rollback.
 
 This selects the initial implementation transport, not an irrevocable public
@@ -88,15 +88,20 @@ compatibility, while keeping profiles and category selection easy to audit.
 
 ## D5. Default schema
 
-The first provisional data schema contains five independent tables: block/atom
+The first provisional data schema contains five structural tables: block/atom
 summary, entry, struct, entity, and struct_asym, plus schema metadata and
-import-run/warning lifecycle tables. Every selected CIF field stores
+import-run/run-block/warning lifecycle tables. Every selected CIF field stores
 an explicit state (`absent`, `present`, `not_applicable`, or `unknown`) alongside
 its nullable text value. Record ordinals preserve deterministic source order.
 
 This schema is an integration surface, not the first stable public schema.
 Further fields and constraints remain open until real-corpus queries are
 reviewed.
+
+Schema version 2 makes a committed import run the provenance parent of every
+live block and retains historical run/block mappings across replacement.
+Version 1 is rejected rather than silently upgraded while ordered migrations
+remain undesigned.
 
 Define the minimum useful records before implementing broad schemas. Decide:
 

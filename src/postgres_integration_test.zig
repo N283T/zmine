@@ -87,7 +87,12 @@ test "synthetic ingest results round-trip through binary COPY" {
     };
     defer results.deinit();
 
-    try zmine.postgres.importResults(&conn, &results);
+    const initial_receipt = try zmine.postgres.importResults(
+        &conn,
+        &results,
+        testImportOptions("copy.cif", .@"error"),
+    );
+    try std.testing.expectEqual(@as(usize, 1), initial_receipt.blocks_loaded);
     try expectTableCounts(&conn);
     try expectAtomSummary(&conn);
     try expectNullStates(&conn);
@@ -95,7 +100,10 @@ test "synthetic ingest results round-trip through binary COPY" {
     // The primary-key error occurs inside the input transaction. The rollback
     // must leave the first successful import unchanged and the connection
     // usable for the following golden queries.
-    try std.testing.expectError(error.PG, zmine.postgres.importResults(&conn, &results));
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &results, testImportOptions("duplicate.cif", .@"error")),
+    );
     try expectTableCounts(&conn);
     try expectAtomSummary(&conn);
 
@@ -118,7 +126,10 @@ test "synthetic ingest results round-trip through binary COPY" {
     };
     defer partial.deinit();
     try std.testing.expectEqual(@as(usize, 2), partial.blocks.len);
-    try std.testing.expectError(error.PG, zmine.postgres.importResults(&conn, &partial));
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &partial, testImportOptions("partial.cif", .@"error")),
+    );
 
     var partial_count = try conn.query(
         "select count(*)::int8 from zmine_block where block_name = 'new_block'",
@@ -154,8 +165,27 @@ test "synthetic ingest results round-trip through binary COPY" {
     };
     defer replacement.deinit();
 
-    try zmine.postgres.importResultsWithPolicy(&conn, &replacement, .replace);
-    try expectReplacementState(&conn);
+    const warnings = [_]zmine.postgres.ImportWarning{
+        .{
+            .code = "missing_optional_item",
+            .message = "optional item was absent",
+            .location = .{ .line = 4, .column = 2 },
+        },
+        .{
+            .code = "source_notice",
+            .message = "source-level warning without a location",
+        },
+    };
+    var replacement_options = testImportOptions("replacement.cif", .replace);
+    replacement_options.provenance.manifest_source = "synthetic-manifest.txt";
+    replacement_options.input_ordinal = 7;
+    replacement_options.warnings = &warnings;
+    const replacement_receipt = try zmine.postgres.importResults(
+        &conn,
+        &replacement,
+        replacement_options,
+    );
+    try expectReplacementState(&conn, replacement_receipt.run_id);
 
     // Force a failure after the replacement transaction deletes the old block
     // and inserts the new parent row. PostgreSQL must restore the previous
@@ -179,61 +209,37 @@ test "synthetic ingest results round-trip through binary COPY" {
     }
     try std.testing.expectError(
         error.PG,
-        zmine.postgres.importResultsWithPolicy(&conn, &results, .replace),
+        zmine.postgres.importResults(
+            &conn,
+            &results,
+            testImportOptions("forced-failure.cif", .replace),
+        ),
     );
-    try expectReplacementState(&conn);
-
-    const warning_free_run = try zmine.postgres.recordImportRun(&conn, .{
-        .source = "replacement.cif",
-        .profile_name = "core-summary-v0",
-        .tool = "zmine-test",
-        .tool_version = "0.1.0-test",
-    }, &.{});
-    const warnings = [_]zmine.postgres.ImportWarning{
-        .{
-            .code = "missing_optional_item",
-            .message = "optional item was absent",
-            .location = .{ .line = 4, .column = 2 },
-        },
-        .{
-            .code = "source_notice",
-            .message = "source-level warning without a location",
-        },
-    };
-    const warning_run = try zmine.postgres.recordImportRun(&conn, .{
-        .source = "warning-source.cif",
-        .profile_name = "core-summary-v0",
-        .tool = "zmine-test",
-        .tool_version = "0.1.0-test",
-    }, &warnings);
+    try expectReplacementState(&conn, replacement_receipt.run_id);
 
     const invalid_warnings = [_]zmine.postgres.ImportWarning{.{
         .code = "invalid_location",
         .message = "location zero must violate the database constraint",
         .location = .{ .line = 0, .column = 1 },
     }};
+    var invalid_warning_options = testImportOptions("must-roll-back.cif", .replace);
+    invalid_warning_options.warnings = &invalid_warnings;
     try std.testing.expectError(
         error.PG,
-        zmine.postgres.recordImportRun(&conn, .{
-            .source = "must-roll-back.cif",
-            .profile_name = "core-summary-v0",
-            .tool = "zmine-test",
-            .tool_version = "0.1.0-test",
-        }, &invalid_warnings),
+        zmine.postgres.importResults(&conn, &results, invalid_warning_options),
     );
+    try expectReplacementState(&conn, replacement_receipt.run_id);
+
+    var unknown_profile_options = testImportOptions("unknown-profile.cif", .replace);
+    unknown_profile_options.provenance.profile_name = "not-the-resolved-name";
     try std.testing.expectError(
         error.UnknownProfile,
-        zmine.postgres.recordImportRun(&conn, .{
-            .source = "mismatched-profile.cif",
-            .profile_name = "not-the-resolved-name",
-            .tool = "zmine-test",
-            .tool_version = "0.1.0-test",
-        }, &.{}),
+        zmine.postgres.importResults(&conn, &results, unknown_profile_options),
     );
-    try expectImportRuns(&conn, warning_free_run, warning_run);
+    try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
 }
 
-test "unknown PostgreSQL schema version fails closed" {
+test "PostgreSQL schema version 1 fails closed under version 2 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -274,7 +280,7 @@ test "unknown PostgreSQL schema version fails closed" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 999 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 1 where schema_key = 'zmine'",
         .{},
     );
 
@@ -289,16 +295,11 @@ test "unknown PostgreSQL schema version fails closed" {
     try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn));
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,
-        zmine.postgres.importResults(&conn, &rejected),
-    );
-    try std.testing.expectError(
-        error.UnsupportedSchemaVersion,
-        zmine.postgres.recordImportRun(&conn, .{
-            .source = "must-not-be-recorded.cif",
-            .profile_name = "core-summary-v0",
-            .tool = "zmine-test",
-            .tool_version = "0.1.0-test",
-        }, &.{}),
+        zmine.postgres.importResults(
+            &conn,
+            &rejected,
+            testImportOptions("must-not-be-recorded.cif", .@"error"),
+        ),
     );
 
     var result = try conn.query(
@@ -309,7 +310,7 @@ test "unknown PostgreSQL schema version fails closed" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 999), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -500,7 +501,9 @@ fn expectTableCounts(conn: *pg.Conn) !void {
         \\    (select count(*) from zmine_entry)::int8,
         \\    (select count(*) from zmine_struct)::int8,
         \\    (select count(*) from zmine_entity)::int8,
-        \\    (select count(*) from zmine_struct_asym)::int8
+        \\    (select count(*) from zmine_struct_asym)::int8,
+        \\    (select count(*) from zmine_import_run)::int8,
+        \\    (select count(*) from zmine_import_run_block)::int8
     , .{});
     defer result.deinit();
 
@@ -510,6 +513,8 @@ fn expectTableCounts(conn: *pg.Conn) !void {
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
     try std.testing.expectEqual(@as(i64, 2), try row.get(i64, 3));
     try std.testing.expectEqual(@as(i64, 2), try row.get(i64, 4));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 5));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 6));
     try std.testing.expectEqual(null, try result.next());
 }
 
@@ -574,9 +579,10 @@ fn expectNullStates(conn: *pg.Conn) !void {
     try std.testing.expectEqual(null, try entity_result.next());
 }
 
-fn expectReplacementState(conn: *pg.Conn) !void {
+fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
     var result = try conn.query(
-        \\select b.block_ordinal, b.atom_row_count, b.model_count,
+        \\select b.block_ordinal, b.current_import_run_id,
+        \\       b.atom_row_count, b.model_count,
         \\       e.id_value, s.title_value,
         \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8
@@ -589,18 +595,20 @@ fn expectReplacementState(conn: *pg.Conn) !void {
 
     const row = (try result.next()) orelse return error.MissingReplacementRow;
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 0));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 1));
+    try std.testing.expectEqual(current_run_id, try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
-    try std.testing.expectEqualStrings("REPLACED", try row.get([]const u8, 3));
-    try std.testing.expectEqualStrings("Replacement title", try row.get([]const u8, 4));
-    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 5));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 3));
+    try std.testing.expectEqualStrings("REPLACED", try row.get([]const u8, 4));
+    try std.testing.expectEqualStrings("Replacement title", try row.get([]const u8, 5));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 6));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 7));
     try std.testing.expectEqual(null, try result.next());
 }
 
-fn expectImportRuns(conn: *pg.Conn, warning_free_run: i64, warning_run: i64) !void {
+fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !void {
     var runs = try conn.query(
-        \\select run_id, source, profile_name, resolved_profile ->> 'name',
+        \\select run_id, source, manifest_source, input_ordinal, conflict_policy, block_count,
+        \\       profile_name, resolved_profile ->> 'name',
         \\       jsonb_array_length(resolved_profile -> 'source_items')::int8,
         \\       jsonb_array_length(resolved_profile -> 'derived_fields')::int8,
         \\       tool, tool_version, schema_version,
@@ -610,30 +618,59 @@ fn expectImportRuns(conn: *pg.Conn, warning_free_run: i64, warning_run: i64) !vo
     , .{});
     defer runs.deinit();
 
-    const warning_free = (try runs.next()) orelse return error.MissingImportRun;
-    try std.testing.expectEqual(warning_free_run, try warning_free.get(i64, 0));
-    try std.testing.expectEqualStrings("replacement.cif", try warning_free.get([]const u8, 1));
-    try std.testing.expectEqualStrings("core-summary-v0", try warning_free.get([]const u8, 2));
-    try std.testing.expectEqualStrings("core-summary-v0", try warning_free.get([]const u8, 3));
-    try std.testing.expectEqual(@as(i64, 13), try warning_free.get(i64, 4));
-    try std.testing.expectEqual(@as(i64, 6), try warning_free.get(i64, 5));
-    try std.testing.expectEqualStrings("zmine-test", try warning_free.get([]const u8, 6));
-    try std.testing.expectEqualStrings("0.1.0-test", try warning_free.get([]const u8, 7));
-    try std.testing.expectEqual(zmine.postgres.schema_version, try warning_free.get(i64, 8));
-    try std.testing.expectEqual(@as(i64, 0), try warning_free.get(i64, 9));
+    const first = (try runs.next()) orelse return error.MissingImportRun;
+    try std.testing.expectEqual(initial_run, try first.get(i64, 0));
+    try std.testing.expectEqualStrings("copy.cif", try first.get([]const u8, 1));
+    try std.testing.expectEqual(null, try first.get(?[]const u8, 2));
+    try std.testing.expectEqual(null, try first.get(?i64, 3));
+    try std.testing.expectEqualStrings("error", try first.get([]const u8, 4));
+    try std.testing.expectEqual(@as(i64, 1), try first.get(i64, 5));
+    try std.testing.expectEqualStrings("core-summary-v0", try first.get([]const u8, 6));
+    try std.testing.expectEqualStrings("core-summary-v0", try first.get([]const u8, 7));
+    try std.testing.expectEqual(@as(i64, 13), try first.get(i64, 8));
+    try std.testing.expectEqual(@as(i64, 6), try first.get(i64, 9));
+    try std.testing.expectEqualStrings("zmine-test", try first.get([]const u8, 10));
+    try std.testing.expectEqualStrings("0.1.0-test", try first.get([]const u8, 11));
+    try std.testing.expectEqual(zmine.postgres.schema_version, try first.get(i64, 12));
+    try std.testing.expectEqual(@as(i64, 0), try first.get(i64, 13));
 
     const with_warnings = (try runs.next()) orelse return error.MissingImportRun;
-    try std.testing.expectEqual(warning_run, try with_warnings.get(i64, 0));
-    try std.testing.expectEqualStrings("warning-source.cif", try with_warnings.get([]const u8, 1));
-    try std.testing.expectEqual(@as(i64, 2), try with_warnings.get(i64, 9));
+    try std.testing.expectEqual(replacement_run, try with_warnings.get(i64, 0));
+    try std.testing.expectEqualStrings("replacement.cif", try with_warnings.get([]const u8, 1));
+    try std.testing.expectEqualStrings(
+        "synthetic-manifest.txt",
+        try with_warnings.get([]const u8, 2),
+    );
+    try std.testing.expectEqual(@as(i64, 7), try with_warnings.get(i64, 3));
+    try std.testing.expectEqualStrings("replace", try with_warnings.get([]const u8, 4));
+    try std.testing.expectEqual(@as(i64, 1), try with_warnings.get(i64, 5));
+    try std.testing.expectEqual(@as(i64, 2), try with_warnings.get(i64, 13));
     try std.testing.expectEqual(null, try runs.next());
+
+    var run_blocks = try conn.query(
+        \\select run_id, source_block_ordinal, database_block_ordinal, block_name
+        \\from zmine_import_run_block
+        \\order by run_id
+    , .{});
+    defer run_blocks.deinit();
+    const initial_block = (try run_blocks.next()) orelse return error.MissingImportRunBlock;
+    try std.testing.expectEqual(initial_run, try initial_block.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 0), try initial_block.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 0), try initial_block.get(i64, 2));
+    try std.testing.expectEqualStrings("copy", try initial_block.get([]const u8, 3));
+    const replacement_block = (try run_blocks.next()) orelse return error.MissingImportRunBlock;
+    try std.testing.expectEqual(replacement_run, try replacement_block.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 0), try replacement_block.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 0), try replacement_block.get(i64, 2));
+    try std.testing.expectEqualStrings("copy", try replacement_block.get([]const u8, 3));
+    try std.testing.expectEqual(null, try run_blocks.next());
 
     var warnings = try conn.query(
         \\select ordinal, code, message, line, column_number
         \\from zmine_import_warning
         \\where run_id = $1
         \\order by ordinal
-    , .{warning_run});
+    , .{replacement_run});
     defer warnings.deinit();
 
     const located = (try warnings.next()) orelse return error.MissingImportWarning;
@@ -649,6 +686,21 @@ fn expectImportRuns(conn: *pg.Conn, warning_free_run: i64, warning_run: i64) !vo
     try std.testing.expectEqual(null, try unlocated.get(?i64, 3));
     try std.testing.expectEqual(null, try unlocated.get(?i64, 4));
     try std.testing.expectEqual(null, try warnings.next());
+}
+
+fn testImportOptions(
+    source: []const u8,
+    duplicate_policy: zmine.postgres.DuplicatePolicy,
+) zmine.postgres.ImportOptions {
+    return .{
+        .provenance = .{
+            .source = source,
+            .profile_name = "core-summary-v0",
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        },
+        .duplicate_policy = duplicate_policy,
+    };
 }
 
 test {

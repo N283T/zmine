@@ -89,7 +89,7 @@ fixtures, and behavior for missing values.
 
 ## 5. Milestones
 
-### Implementation status (2026-08-19)
+### Implementation status (2026-08-20)
 
 - **M0:** complete for the initial five-entry and synthetic corpus.
 - **M1:** the streaming parser, projection, gzip input, diagnostics, and
@@ -97,16 +97,16 @@ fixtures, and behavior for missing values.
   provisional.
 - **M2:** selected typed records and the first one-pass `atom_site` summary are
   implemented.
-- **M3:** the provisional schema, binary COPY sink, atomic single-input and
-  per-block manifest transactions, rollback behavior, Pixi PostgreSQL harness,
-  and real-corpus golden queries are implemented.
+- **M3:** the provisional schema, binary COPY sink, atomic per-input
+  transactions for both single and manifest loading, rollback behavior, Pixi
+  PostgreSQL harness, and real-corpus golden queries are implemented.
 - **M4:** single-file and bounded manifest CLI operation, serialized database
   backpressure, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
   driver exist. Cooperative cancellation and live progress remain open.
-- **M5:** the first profile is executable and inspectable; schema version 1,
-  fail-closed compatibility checks, transactional replacement, and initial
-  provenance/warning storage APIs exist. Additional profiles and ordered
-  migrations remain open.
+- **M5:** the first profile is executable and inspectable; schema version 2,
+  fail-closed compatibility checks, transactional replacement, and
+  CLI-coupled provenance/warning/run-block history exist. Additional profiles
+  and ordered migrations remain open.
 
 ### M0 — Contracts and benchmark corpus
 

@@ -26,7 +26,8 @@ data block from one single-file input with binary COPY in one transaction. It
 reads
 the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`
 environment variables. Successful output is one compact JSON object containing
-the source path, profile, conflict policy, and number of loaded blocks.
+the committed import run ID, source path, profile, conflict policy, and number
+of loaded blocks.
 
 `profile show` emits the complete deterministic resolved record. The only
 implemented profile is `core-summary-v0`; it is also the default. Unknown names
@@ -83,9 +84,9 @@ conflict policy and replace in ordinal order under explicit `replace`.
 `--jobs` bounds the number of files parsed at once (default 4, range 1–32).
 The implementation parses one window concurrently, consumes its results in
 manifest order, and releases the whole window before starting the next. Load
-uses one PostgreSQL connection and serial per-block transactions, so the
-database sink supplies backpressure rather than accumulating every parsed
-entry.
+uses one PostgreSQL connection and one serial transaction per parsed input, so
+the database sink supplies backpressure rather than accumulating every parsed
+entry. All blocks from one input commit or roll back together.
 
 Batch standard output is JSON Lines:
 
@@ -93,14 +94,18 @@ Batch standard output is JSON Lines:
   `source`, and the same block payload as single-file inspect;
 - every attempted database block has `type: "load_block_result"`, `ordinal`,
   resolved `source`, block name, `loaded`/`failed` status, profile, and conflict
-  policy; each parsed input also has a `load_result` with `blocks_loaded` and
-  `blocks_failed`; and
+  policy; successful block rows also carry the shared committed `run_id`;
+  each parsed input also has a `load_result` with nullable `run_id`,
+  `blocks_loaded`, and `blocks_failed`; and
 - the final row always has `type: "batch_summary"` with input, failure, and
   successfully processed block counts, profile, and load conflict policy.
 
 Diagnostics are emitted in manifest order even when parsing completes out of
 order. Processing continues after individual input, data, or database errors.
-Each database block has its own transaction, so a failed batch can leave prior
-blocks committed; the summary makes that partial result explicit. The final
-exit uses the highest-priority observed class: internal (1), database (5), data
-(4), then input (3).
+Each parsed input has its own transaction, so a failed batch can leave prior
+inputs committed but never a partial input; the summary makes that partial
+batch result explicit. The final exit uses the highest-priority observed class:
+internal (1), database (5), data (4), then input (3).
+
+Committed batch provenance stores the supplied manifest path together with the
+input's zero-based manifest ordinal. Single-file provenance stores neither.
