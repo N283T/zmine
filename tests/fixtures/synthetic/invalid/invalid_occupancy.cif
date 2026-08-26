@@ -1,0 +1,5 @@
+data_invalid_occupancy
+loop_
+_atom_site.id
+_atom_site.occupancy
+1 NaN

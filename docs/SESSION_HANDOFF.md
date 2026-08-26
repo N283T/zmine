@@ -42,7 +42,8 @@ rename or incrementally rewrite the Python repository.
 
 ## Current repository state
 
-Implementation has started on branch `feature/initial-ingestion-core`.
+Implementation continues on `main`; the initial ingestion branch was
+fast-forwarded and pushed to the private `origin` repository.
 
 - M0 correctness, parser, and benchmark contracts are documented.
 - Five real PDBx/mmCIF fixtures (`1CRN`, `1UBQ`, `4HHB`, `5PTI`, and `1D3Z`)
@@ -72,9 +73,9 @@ Implementation has started on branch `feature/initial-ingestion-core`.
   claim.
 - An optional fixed 20-entry workflow validates the read-only local PDB mirror;
   all anchors passed with 539,531 total atom rows on 2026-08-19.
-- `core-summary-v0` resolves to a deterministic executable profile; unknown
+- `core-summary-v1` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 2 fails closed on version 1, unversioned,
+- PostgreSQL schema version 3 fails closed on version 2, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -82,6 +83,9 @@ Implementation has started on branch `feature/initial-ingestion-core`.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
   in-flight input transaction as an atomic unit, emit a cancellation summary,
   and return 130/143 respectively.
+- `core-summary-v1` additionally derives occupancy and `B_iso_or_equiv`
+  envelopes plus complete-point Cartesian bounds under the versioned contract
+  in `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is version 2.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are

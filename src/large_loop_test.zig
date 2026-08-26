@@ -10,7 +10,7 @@ const large_cif = @import("large_cif");
 
 // Budget derivation (requested bytes, not allocator implementation overhead):
 // - tokenizer's longest fixed-width token buffer: less than 64 bytes;
-// - four copied loop headers and projection/column arrays: less than 4 KiB;
+// - nine copied loop headers and projection/column arrays: less than 8 KiB;
 // - two fixed-cardinality model/altloc hash maps: less than 4 KiB;
 // - one block/result and bounded transient row fields: less than 4 KiB.
 // 64 KiB deliberately leaves substantial constant headroom while remaining
@@ -143,6 +143,13 @@ fn selectedSummary(row_count: u64) !Snapshot {
     try std.testing.expect(summary.has_altloc);
     try std.testing.expectEqual(2, summary.altloc_id_count);
     try std.testing.expectEqual(large_cif.expectedAltlocRows(row_count), summary.altloc_row_count);
+    try std.testing.expectEqual(row_count, summary.occupancy.value_count);
+    try std.testing.expectEqual(@as(f64, 1), summary.occupancy.minimum.?);
+    try std.testing.expectEqual(row_count, summary.b_iso_or_equiv.value_count);
+    try std.testing.expectEqual(@as(f64, 20), summary.b_iso_or_equiv.mean.?);
+    try std.testing.expectEqual(row_count, summary.cartn_bounds.point_count);
+    try std.testing.expectEqual(@as(f64, 1), summary.cartn_bounds.minimum.?.x);
+    try std.testing.expectEqual(@as(f64, 3), summary.cartn_bounds.maximum.?.z);
     try std.testing.expectEqual(try large_cif.byteCount(row_count), generated.bytes_emitted);
 
     results.deinit();
@@ -167,8 +174,8 @@ fn rejectedProjection(row_count: u64) !Snapshot {
     var values: u64 = 0;
     while (try parser.next()) |event| switch (event) {
         .loop_start => |loop| {
-            try std.testing.expectEqual(4, loop.headers.len);
-            try parser.setProjection(&.{ false, false, false, false });
+            try std.testing.expectEqual(9, loop.headers.len);
+            try parser.setProjection(&.{ false, false, false, false, false, false, false, false, false });
         },
         .loop_value => values += 1,
         .loop_row_end => rows += 1,

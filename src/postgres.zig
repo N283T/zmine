@@ -9,10 +9,11 @@ const std = @import("std");
 const pg = @import("pg");
 const ingest = @import("ingest.zig");
 const profile = @import("profile.zig");
+const atom_site = @import("summary/atom_site.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 2;
+pub const schema_version: i64 = 3;
 
 pub const DuplicatePolicy = enum {
     /// Preserve the existing PostgreSQL primary-key error on a duplicate block.
@@ -91,6 +92,25 @@ pub const create_schema_sql =
     \\    has_altloc boolean,
     \\    altloc_id_count bigint,
     \\    altloc_row_count bigint,
+    \\    occupancy_state text,
+    \\    occupancy_value_count bigint,
+    \\    occupancy_minimum double precision,
+    \\    occupancy_maximum double precision,
+    \\    occupancy_out_of_range_row_count bigint,
+    \\    b_iso_or_equiv_state text,
+    \\    b_iso_or_equiv_value_count bigint,
+    \\    b_iso_or_equiv_minimum double precision,
+    \\    b_iso_or_equiv_maximum double precision,
+    \\    b_iso_or_equiv_mean double precision,
+    \\    b_iso_or_equiv_negative_row_count bigint,
+    \\    cartn_bounds_state text,
+    \\    cartn_point_count bigint,
+    \\    cartn_x_minimum double precision,
+    \\    cartn_x_maximum double precision,
+    \\    cartn_y_minimum double precision,
+    \\    cartn_y_maximum double precision,
+    \\    cartn_z_minimum double precision,
+    \\    cartn_z_maximum double precision,
     \\    constraint zmine_block_atom_summary_check check (
     \\        (
     \\            not atom_summary_present
@@ -100,6 +120,25 @@ pub const create_schema_sql =
     \\            and has_altloc is null
     \\            and altloc_id_count is null
     \\            and altloc_row_count is null
+    \\            and occupancy_state is null
+    \\            and occupancy_value_count is null
+    \\            and occupancy_minimum is null
+    \\            and occupancy_maximum is null
+    \\            and occupancy_out_of_range_row_count is null
+    \\            and b_iso_or_equiv_state is null
+    \\            and b_iso_or_equiv_value_count is null
+    \\            and b_iso_or_equiv_minimum is null
+    \\            and b_iso_or_equiv_maximum is null
+    \\            and b_iso_or_equiv_mean is null
+    \\            and b_iso_or_equiv_negative_row_count is null
+    \\            and cartn_bounds_state is null
+    \\            and cartn_point_count is null
+    \\            and cartn_x_minimum is null
+    \\            and cartn_x_maximum is null
+    \\            and cartn_y_minimum is null
+    \\            and cartn_y_maximum is null
+    \\            and cartn_z_minimum is null
+    \\            and cartn_z_maximum is null
     \\        )
     \\        or
     \\        (
@@ -116,6 +155,69 @@ pub const create_schema_sql =
     \\            and altloc_id_count >= 0
     \\            and altloc_row_count is not null
     \\            and altloc_row_count >= 0
+    \\            and occupancy_state in ('present', 'unknown')
+    \\            and occupancy_value_count is not null and occupancy_value_count >= 0
+    \\            and occupancy_value_count <= atom_row_count
+    \\            and occupancy_out_of_range_row_count is not null
+    \\            and occupancy_out_of_range_row_count between 0 and occupancy_value_count
+    \\            and (
+    \\                (occupancy_state = 'unknown' and occupancy_value_count = 0
+    \\                    and occupancy_minimum is null and occupancy_maximum is null)
+    \\                or (occupancy_state = 'present' and occupancy_value_count > 0
+    \\                    and occupancy_minimum is not null and occupancy_maximum is not null
+    \\                    and occupancy_minimum > '-Infinity'::double precision
+    \\                    and occupancy_minimum < 'Infinity'::double precision
+    \\                    and occupancy_maximum > '-Infinity'::double precision
+    \\                    and occupancy_maximum < 'Infinity'::double precision
+    \\                    and occupancy_minimum <= occupancy_maximum)
+    \\            )
+    \\            and b_iso_or_equiv_state in ('present', 'unknown')
+    \\            and b_iso_or_equiv_value_count is not null and b_iso_or_equiv_value_count >= 0
+    \\            and b_iso_or_equiv_value_count <= atom_row_count
+    \\            and b_iso_or_equiv_negative_row_count is not null
+    \\            and b_iso_or_equiv_negative_row_count between 0 and b_iso_or_equiv_value_count
+    \\            and (
+    \\                (b_iso_or_equiv_state = 'unknown' and b_iso_or_equiv_value_count = 0
+    \\                    and b_iso_or_equiv_minimum is null and b_iso_or_equiv_maximum is null
+    \\                    and b_iso_or_equiv_mean is null)
+    \\                or (b_iso_or_equiv_state = 'present' and b_iso_or_equiv_value_count > 0
+    \\                    and b_iso_or_equiv_minimum is not null and b_iso_or_equiv_maximum is not null
+    \\                    and b_iso_or_equiv_mean is not null
+    \\                    and b_iso_or_equiv_minimum > '-Infinity'::double precision
+    \\                    and b_iso_or_equiv_minimum < 'Infinity'::double precision
+    \\                    and b_iso_or_equiv_maximum > '-Infinity'::double precision
+    \\                    and b_iso_or_equiv_maximum < 'Infinity'::double precision
+    \\                    and b_iso_or_equiv_mean >= b_iso_or_equiv_minimum
+    \\                    and b_iso_or_equiv_mean <= b_iso_or_equiv_maximum)
+    \\            )
+    \\            and cartn_bounds_state in ('present', 'unknown')
+    \\            and cartn_point_count is not null and cartn_point_count >= 0
+    \\            and cartn_point_count <= atom_row_count
+    \\            and (
+    \\                (cartn_bounds_state = 'unknown' and cartn_point_count = 0
+    \\                    and cartn_x_minimum is null and cartn_x_maximum is null
+    \\                    and cartn_y_minimum is null and cartn_y_maximum is null
+    \\                    and cartn_z_minimum is null and cartn_z_maximum is null)
+    \\                or (cartn_bounds_state = 'present' and cartn_point_count > 0
+    \\                    and cartn_x_minimum is not null and cartn_x_maximum is not null
+    \\                    and cartn_y_minimum is not null and cartn_y_maximum is not null
+    \\                    and cartn_z_minimum is not null and cartn_z_maximum is not null
+    \\                    and cartn_x_minimum > '-Infinity'::double precision
+    \\                    and cartn_x_minimum < 'Infinity'::double precision
+    \\                    and cartn_x_maximum > '-Infinity'::double precision
+    \\                    and cartn_x_maximum < 'Infinity'::double precision
+    \\                    and cartn_y_minimum > '-Infinity'::double precision
+    \\                    and cartn_y_minimum < 'Infinity'::double precision
+    \\                    and cartn_y_maximum > '-Infinity'::double precision
+    \\                    and cartn_y_maximum < 'Infinity'::double precision
+    \\                    and cartn_z_minimum > '-Infinity'::double precision
+    \\                    and cartn_z_minimum < 'Infinity'::double precision
+    \\                    and cartn_z_maximum > '-Infinity'::double precision
+    \\                    and cartn_z_maximum < 'Infinity'::double precision
+    \\                    and cartn_x_minimum <= cartn_x_maximum
+    \\                    and cartn_y_minimum <= cartn_y_maximum
+    \\                    and cartn_z_minimum <= cartn_z_maximum)
+    \\            )
     \\        )
     \\    )
     \\);
@@ -210,7 +312,16 @@ const copy_block_sql =
     \\    block_name, block_ordinal, current_import_run_id,
     \\    atom_summary_present, atom_row_count,
     \\    model_count_state, model_count, has_altloc, altloc_id_count,
-    \\    altloc_row_count
+    \\    altloc_row_count,
+    \\    occupancy_state, occupancy_value_count, occupancy_minimum,
+    \\    occupancy_maximum, occupancy_out_of_range_row_count,
+    \\    b_iso_or_equiv_state, b_iso_or_equiv_value_count,
+    \\    b_iso_or_equiv_minimum, b_iso_or_equiv_maximum,
+    \\    b_iso_or_equiv_mean, b_iso_or_equiv_negative_row_count,
+    \\    cartn_bounds_state, cartn_point_count,
+    \\    cartn_x_minimum, cartn_x_maximum,
+    \\    cartn_y_minimum, cartn_y_maximum,
+    \\    cartn_z_minimum, cartn_z_maximum
     \\) from stdin binary
 ;
 
@@ -568,6 +679,25 @@ fn copyBlock(
     var has_altloc: ?bool = null;
     var altloc_id_count: ?i64 = null;
     var altloc_row_count: ?i64 = null;
+    var occupancy_state: ?[]const u8 = null;
+    var occupancy_value_count: ?i64 = null;
+    var occupancy_minimum: ?f64 = null;
+    var occupancy_maximum: ?f64 = null;
+    var occupancy_out_of_range_row_count: ?i64 = null;
+    var b_iso_or_equiv_state: ?[]const u8 = null;
+    var b_iso_or_equiv_value_count: ?i64 = null;
+    var b_iso_or_equiv_minimum: ?f64 = null;
+    var b_iso_or_equiv_maximum: ?f64 = null;
+    var b_iso_or_equiv_mean: ?f64 = null;
+    var b_iso_or_equiv_negative_row_count: ?i64 = null;
+    var cartn_bounds_state: ?[]const u8 = null;
+    var cartn_point_count: ?i64 = null;
+    var cartn_x_minimum: ?f64 = null;
+    var cartn_x_maximum: ?f64 = null;
+    var cartn_y_minimum: ?f64 = null;
+    var cartn_y_maximum: ?f64 = null;
+    var cartn_z_minimum: ?f64 = null;
+    var cartn_z_maximum: ?f64 = null;
 
     if (block.atom_summary) |summary| {
         atom_row_count = try toI64(summary.row_count);
@@ -581,6 +711,29 @@ fn copyBlock(
         has_altloc = summary.has_altloc;
         altloc_id_count = try toI64(summary.altloc_id_count);
         altloc_row_count = try toI64(summary.altloc_row_count);
+        occupancy_state = numericStateName(summary.occupancy.state);
+        occupancy_value_count = try toI64(summary.occupancy.value_count);
+        occupancy_minimum = summary.occupancy.minimum;
+        occupancy_maximum = summary.occupancy.maximum;
+        occupancy_out_of_range_row_count = try toI64(summary.occupancy.out_of_range_row_count);
+        b_iso_or_equiv_state = numericStateName(summary.b_iso_or_equiv.state);
+        b_iso_or_equiv_value_count = try toI64(summary.b_iso_or_equiv.value_count);
+        b_iso_or_equiv_minimum = summary.b_iso_or_equiv.minimum;
+        b_iso_or_equiv_maximum = summary.b_iso_or_equiv.maximum;
+        b_iso_or_equiv_mean = summary.b_iso_or_equiv.mean;
+        b_iso_or_equiv_negative_row_count = try toI64(summary.b_iso_or_equiv.negative_row_count);
+        cartn_bounds_state = numericStateName(summary.cartn_bounds.state);
+        cartn_point_count = try toI64(summary.cartn_bounds.point_count);
+        if (summary.cartn_bounds.minimum) |point| {
+            cartn_x_minimum = point.x;
+            cartn_y_minimum = point.y;
+            cartn_z_minimum = point.z;
+        }
+        if (summary.cartn_bounds.maximum) |point| {
+            cartn_x_maximum = point.x;
+            cartn_y_maximum = point.y;
+            cartn_z_maximum = point.z;
+        }
     }
 
     var copy = try conn.copyIn(
@@ -596,6 +749,25 @@ fn copyBlock(
             ?bool,
             ?i64,
             ?i64,
+            ?[]const u8,
+            ?i64,
+            ?f64,
+            ?f64,
+            ?i64,
+            ?[]const u8,
+            ?i64,
+            ?f64,
+            ?f64,
+            ?f64,
+            ?i64,
+            ?[]const u8,
+            ?i64,
+            ?f64,
+            ?f64,
+            ?f64,
+            ?f64,
+            ?f64,
+            ?f64,
         },
     );
     defer copy.deinit();
@@ -610,6 +782,25 @@ fn copyBlock(
         has_altloc,
         altloc_id_count,
         altloc_row_count,
+        occupancy_state,
+        occupancy_value_count,
+        occupancy_minimum,
+        occupancy_maximum,
+        occupancy_out_of_range_row_count,
+        b_iso_or_equiv_state,
+        b_iso_or_equiv_value_count,
+        b_iso_or_equiv_minimum,
+        b_iso_or_equiv_maximum,
+        b_iso_or_equiv_mean,
+        b_iso_or_equiv_negative_row_count,
+        cartn_bounds_state,
+        cartn_point_count,
+        cartn_x_minimum,
+        cartn_x_maximum,
+        cartn_y_minimum,
+        cartn_y_maximum,
+        cartn_z_minimum,
+        cartn_z_maximum,
     });
     try expectCopied(1, try copy.finish());
 }
@@ -618,6 +809,13 @@ fn duplicatePolicyName(policy: DuplicatePolicy) []const u8 {
     return switch (policy) {
         .@"error" => "error",
         .replace => "replace",
+    };
+}
+
+fn numericStateName(state: atom_site.NumericState) []const u8 {
+    return switch (state) {
+        .unknown => "unknown",
+        .present => "present",
     };
 }
 

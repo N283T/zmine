@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from collections import Counter
 from pathlib import Path
 import sys
@@ -84,6 +85,17 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def online_mean(values: list[float]) -> float | None:
+    mean = 0.0
+    for count, item in enumerate(values, 1):
+        delta = item - mean
+        if math.isfinite(delta):
+            mean += delta / count
+        else:
+            mean = mean / count * (count - 1) + item / count
+    return mean if values else None
+
+
 def generate(entry: str) -> dict[str, object]:
     source = FIXTURE_DIR / f"{entry}.cif.gz"
     document = gemmi.cif.read(str(source))
@@ -96,12 +108,29 @@ def generate(entry: str) -> dict[str, object]:
             "_atom_site.id",
             "_atom_site.pdbx_PDB_model_num",
             "_atom_site.label_alt_id",
+            "_atom_site.occupancy",
+            "_atom_site.B_iso_or_equiv",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
         ]
     )
-    atom_rows = [(str(row[0]), str(row[1]), str(row[2])) for row in atom_table]
+    atom_rows = [tuple(str(item) for item in row) for row in atom_table]
     models: Counter[int] = Counter()
     altlocs: Counter[str] = Counter()
-    for _atom_id, model_raw, altloc_raw in atom_rows:
+    occupancies: list[float] = []
+    b_iso_values: list[float] = []
+    points: list[tuple[float, float, float]] = []
+    for (
+        _atom_id,
+        model_raw,
+        altloc_raw,
+        occupancy_raw,
+        b_iso_raw,
+        x_raw,
+        y_raw,
+        z_raw,
+    ) in atom_rows:
         if model_raw not in (".", "?"):
             model_text = gemmi.cif.as_string(model_raw)
             try:
@@ -116,6 +145,21 @@ def generate(entry: str) -> dict[str, object]:
             if not altloc:
                 raise RuntimeError(f"{source}: empty alternate-location identifier")
             altlocs[altloc] += 1
+        if occupancy_raw not in (".", "?"):
+            occupancy = float(gemmi.cif.as_string(occupancy_raw))
+            if not math.isfinite(occupancy):
+                raise RuntimeError(f"{source}: non-finite occupancy")
+            occupancies.append(occupancy)
+        if b_iso_raw not in (".", "?"):
+            b_iso = float(gemmi.cif.as_string(b_iso_raw))
+            if not math.isfinite(b_iso):
+                raise RuntimeError(f"{source}: non-finite B_iso_or_equiv")
+            b_iso_values.append(b_iso)
+        if all(raw not in (".", "?") for raw in (x_raw, y_raw, z_raw)):
+            point = tuple(float(gemmi.cif.as_string(raw)) for raw in (x_raw, y_raw, z_raw))
+            if not all(math.isfinite(value) for value in point):
+                raise RuntimeError(f"{source}: non-finite Cartesian coordinate")
+            points.append(point)
 
     expected_rows, expected_models, expected_altlocs = EXPECTED_ATOM_FACTS[entry]
     observed = (len(atom_rows), dict(models), dict(altlocs))
@@ -132,7 +176,7 @@ def generate(entry: str) -> dict[str, object]:
         model_count = {"state": "unknown"}
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "source": {
             "file": f"tests/fixtures/pdb/{source.name}",
             "sha256": sha256(source),
@@ -153,6 +197,37 @@ def generate(entry: str) -> dict[str, object]:
             "has_altloc": bool(altlocs),
             "altloc_id_count": len(altlocs),
             "altloc_row_count": sum(altlocs.values()),
+            "occupancy": {
+                "state": "present" if occupancies else "unknown",
+                "value_count": len(occupancies),
+                "minimum": min(occupancies) if occupancies else None,
+                "maximum": max(occupancies) if occupancies else None,
+                "out_of_range_row_count": sum(
+                    value < 0.0 or value > 1.0 for value in occupancies
+                ),
+            },
+            "b_iso_or_equiv": {
+                "state": "present" if b_iso_values else "unknown",
+                "value_count": len(b_iso_values),
+                "minimum": min(b_iso_values) if b_iso_values else None,
+                "maximum": max(b_iso_values) if b_iso_values else None,
+                "mean": online_mean(b_iso_values),
+                "negative_row_count": sum(value < 0.0 for value in b_iso_values),
+            },
+            "cartn_bounds": {
+                "state": "present" if points else "unknown",
+                "point_count": len(points),
+                "minimum": (
+                    {"x": min(p[0] for p in points), "y": min(p[1] for p in points), "z": min(p[2] for p in points)}
+                    if points
+                    else None
+                ),
+                "maximum": (
+                    {"x": max(p[0] for p in points), "y": max(p[1] for p in points), "z": max(p[2] for p in points)}
+                    if points
+                    else None
+                ),
+            },
         },
         "oracle_cross_checks": {
             "model_row_counts": {str(key): models[key] for key in sorted(models)},
@@ -181,7 +256,9 @@ def main() -> int:
     failed = False
     for entry in ENTRIES:
         output = OUTPUT_DIR / f"{entry}.json"
-        rendered = json.dumps(generate(entry), indent=2, ensure_ascii=False) + "\n"
+        rendered = json.dumps(
+            generate(entry), indent=2, ensure_ascii=False, allow_nan=False
+        ) + "\n"
         if args.check:
             if not output.exists() or output.read_text(encoding="utf-8") != rendered:
                 print(f"mismatch: {output.relative_to(ROOT)}", file=sys.stderr)

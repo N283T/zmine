@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "purpose": "API-independent semantic assertions for valid M0 CIF inputs",
+  "schema_version": 2,
+  "purpose": "API-independent semantic assertions for valid synthetic CIF inputs",
   "fixtures": [
     {
       "file": "valid/scalars.cif",
@@ -166,7 +166,28 @@
         },
         "has_altloc": true,
         "altloc_id_count": 3,
-        "altloc_row_count": 4
+        "altloc_row_count": 4,
+        "occupancy": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "out_of_range_row_count": 0
+        },
+        "b_iso_or_equiv": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "mean": null,
+          "negative_row_count": 0
+        },
+        "cartn_bounds": {
+          "state": "unknown",
+          "point_count": 0,
+          "minimum": null,
+          "maximum": null
+        }
       },
       "oracle_cross_checks": {
         "model_row_counts": {
@@ -193,7 +214,28 @@
         },
         "has_altloc": false,
         "altloc_id_count": 0,
-        "altloc_row_count": 0
+        "altloc_row_count": 0,
+        "occupancy": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "out_of_range_row_count": 0
+        },
+        "b_iso_or_equiv": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "mean": null,
+          "negative_row_count": 0
+        },
+        "cartn_bounds": {
+          "state": "unknown",
+          "point_count": 0,
+          "minimum": null,
+          "maximum": null
+        }
       }
     },
     {
@@ -208,11 +250,115 @@
         },
         "has_altloc": true,
         "altloc_id_count": 1,
-        "altloc_row_count": 1
+        "altloc_row_count": 1,
+        "occupancy": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "out_of_range_row_count": 0
+        },
+        "b_iso_or_equiv": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "mean": null,
+          "negative_row_count": 0
+        },
+        "cartn_bounds": {
+          "state": "unknown",
+          "point_count": 0,
+          "minimum": null,
+          "maximum": null
+        }
       },
       "oracle_cross_checks": {
         "altloc_row_counts": {
           "A": 1
+        }
+      }
+    },
+    {
+      "file": "valid/atom_numeric_summary.cif",
+      "covers": [
+        "occupancy envelope and out-of-range rows",
+        "B_iso_or_equiv envelope, mean, negative rows, and standard uncertainty",
+        "complete-point Cartesian bounds across models and altlocs"
+      ],
+      "atom_site_summary": {
+        "row_count": 6,
+        "model_count": {
+          "state": "present",
+          "value": 2
+        },
+        "has_altloc": true,
+        "altloc_id_count": 2,
+        "altloc_row_count": 2,
+        "occupancy": {
+          "state": "present",
+          "value_count": 4,
+          "minimum": -0.1,
+          "maximum": 1.2,
+          "out_of_range_row_count": 2
+        },
+        "b_iso_or_equiv": {
+          "state": "present",
+          "value_count": 4,
+          "minimum": -1.0,
+          "maximum": 80.0,
+          "mean": 27.25,
+          "negative_row_count": 1
+        },
+        "cartn_bounds": {
+          "state": "present",
+          "point_count": 4,
+          "minimum": {
+            "x": -4.0,
+            "y": -2.0,
+            "z": 3.0
+          },
+          "maximum": {
+            "x": 10.0,
+            "y": 5.0,
+            "z": 20.0
+          }
+        }
+      }
+    },
+    {
+      "file": "valid/atom_numeric_summary_nulls.cif",
+      "covers": [
+        "numeric columns present with only not-applicable/unknown values"
+      ],
+      "atom_site_summary": {
+        "row_count": 2,
+        "model_count": {
+          "state": "unknown"
+        },
+        "has_altloc": false,
+        "altloc_id_count": 0,
+        "altloc_row_count": 0,
+        "occupancy": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "out_of_range_row_count": 0
+        },
+        "b_iso_or_equiv": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "mean": null,
+          "negative_row_count": 0
+        },
+        "cartn_bounds": {
+          "state": "unknown",
+          "point_count": 0,
+          "minimum": null,
+          "maximum": null
         }
       }
     }

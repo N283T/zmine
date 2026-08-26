@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 2 implemented; still not a stable migration API**.
+Status: **schema version 3 implemented; still not a stable migration API**.
 
 ## Schema ownership and versioning
 
@@ -15,10 +15,16 @@ target schema and verifies that no resolved `zmine_*` relation comes from a
 different search-path or temporary namespace. A temporary, `pg_catalog`, or
 `information_schema` current target is rejected before DDL.
 
-Version 2 remains provisional. Version 1 databases are deliberately rejected;
+Version 3 remains provisional. Version 2 databases are deliberately rejected;
 there is currently no in-place upgrade command. Until an ordered migration
 system is designed, an incompatible development database must be rebuilt
 explicitly rather than silently patched.
+
+Version 3 adds the finite numeric `atom_site` bundle defined in
+[`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md) to
+`zmine_block`. Counts are `bigint`, measurements are `double precision`, and
+check constraints keep unknown-state values null and present-state envelopes
+complete and ordered.
 
 ## Duplicate blocks
 

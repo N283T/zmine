@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "source": {
     "file": "tests/fixtures/pdb/1ubq.cif.gz",
     "sha256": "b1a85fb2761c9d2e36734e48706645878036d6c848ebc386611a1957c697d6b3",
@@ -100,7 +100,36 @@
     },
     "has_altloc": false,
     "altloc_id_count": 0,
-    "altloc_row_count": 0
+    "altloc_row_count": 0,
+    "occupancy": {
+      "state": "present",
+      "value_count": 660,
+      "minimum": 0.25,
+      "maximum": 1.0,
+      "out_of_range_row_count": 0
+    },
+    "b_iso_or_equiv": {
+      "state": "present",
+      "value_count": 660,
+      "minimum": 2.0,
+      "maximum": 46.9,
+      "mean": 14.316651515151527,
+      "negative_row_count": 0
+    },
+    "cartn_bounds": {
+      "state": "present",
+      "point_count": 660,
+      "minimum": {
+        "x": 14.882,
+        "y": 13.048,
+        "z": -1.744
+      },
+      "maximum": {
+        "x": 45.747,
+        "y": 46.814,
+        "z": 36.251
+      }
+    }
   },
   "oracle_cross_checks": {
     "model_row_counts": {

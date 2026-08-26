@@ -129,6 +129,11 @@ const Column = enum {
     atom_id,
     atom_model_num,
     atom_altloc_id,
+    atom_occupancy,
+    atom_b_iso_or_equiv,
+    atom_cartn_x,
+    atom_cartn_y,
+    atom_cartn_z,
 };
 
 const LoopContext = struct {
@@ -147,6 +152,11 @@ const LoopContext = struct {
     atom_model_num_location: ?cif.Location = null,
     atom_altloc_id: Field = .absent,
     atom_altloc_id_location: ?cif.Location = null,
+    atom_occupancy: atom_site.ParsedNumeric = .absent,
+    atom_b_iso_or_equiv: atom_site.ParsedNumeric = .absent,
+    atom_cartn_x: atom_site.ParsedNumeric = .absent,
+    atom_cartn_y: atom_site.ParsedNumeric = .absent,
+    atom_cartn_z: atom_site.ParsedNumeric = .absent,
 
     fn init(allocator: std.mem.Allocator) LoopContext {
         return .{ .allocator = allocator };
@@ -173,7 +183,15 @@ const LoopContext = struct {
                 .struct_entry_id, .struct_title, .struct_pdbx_descriptor => self.has_struct = true,
                 .entity_id, .entity_type, .entity_pdbx_description => self.has_entity = true,
                 .struct_asym_id, .struct_asym_entity_id, .struct_asym_details => self.has_struct_asym = true,
-                .atom_id, .atom_model_num, .atom_altloc_id => self.has_atom_site = true,
+                .atom_id,
+                .atom_model_num,
+                .atom_altloc_id,
+                .atom_occupancy,
+                .atom_b_iso_or_equiv,
+                .atom_cartn_x,
+                .atom_cartn_y,
+                .atom_cartn_z,
+                => self.has_atom_site = true,
                 .skip => if (std.ascii.startsWithIgnoreCase(header.name, "_atom_site.")) {
                     self.has_atom_site = true;
                 },
@@ -221,6 +239,11 @@ const LoopContext = struct {
                 try replaceField(self.allocator, &self.atom_altloc_id, value.value);
                 self.atom_altloc_id_location = value.value.location;
             },
+            .atom_occupancy => self.atom_occupancy = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
+            .atom_b_iso_or_equiv => self.atom_b_iso_or_equiv = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
+            .atom_cartn_x => self.atom_cartn_x = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
+            .atom_cartn_y => self.atom_cartn_y = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
+            .atom_cartn_z => self.atom_cartn_z = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
         }
     }
 
@@ -243,6 +266,11 @@ const LoopContext = struct {
         self.atom_model_num_location = null;
         self.atom_altloc_id.deinit(self.allocator);
         self.atom_altloc_id_location = null;
+        self.atom_occupancy = .absent;
+        self.atom_b_iso_or_equiv = .absent;
+        self.atom_cartn_x = .absent;
+        self.atom_cartn_y = .absent;
+        self.atom_cartn_z = .absent;
         self.entry = .{};
         self.struct_record = .{};
         self.entity = .{};
@@ -268,6 +296,11 @@ const BlockBuilder = struct {
     scalar_atom_model_num_location: ?cif.Location = null,
     scalar_atom_altloc_id: Field = .absent,
     scalar_atom_altloc_id_location: ?cif.Location = null,
+    scalar_atom_occupancy: atom_site.ParsedNumeric = .absent,
+    scalar_atom_b_iso_or_equiv: atom_site.ParsedNumeric = .absent,
+    scalar_atom_cartn_x: atom_site.ParsedNumeric = .absent,
+    scalar_atom_cartn_y: atom_site.ParsedNumeric = .absent,
+    scalar_atom_cartn_z: atom_site.ParsedNumeric = .absent,
 
     fn init(allocator: std.mem.Allocator, name: []const u8) !BlockBuilder {
         return .{
@@ -353,6 +386,16 @@ const BlockBuilder = struct {
                 try replaceField(self.allocator, &self.scalar_atom_altloc_id, item.value);
                 self.scalar_atom_altloc_id_location = item.value.location;
             },
+            .atom_occupancy => self.scalar_atom_occupancy =
+                atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
+            .atom_b_iso_or_equiv => self.scalar_atom_b_iso_or_equiv =
+                atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
+            .atom_cartn_x => self.scalar_atom_cartn_x =
+                atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
+            .atom_cartn_y => self.scalar_atom_cartn_y =
+                atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
+            .atom_cartn_z => self.scalar_atom_cartn_z =
+                atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
             .skip, .atom_id => {},
         }
     }
@@ -369,11 +412,21 @@ const BlockBuilder = struct {
                 &self.scalar_atom_altloc_id,
                 self.scalar_atom_altloc_id_location,
             ),
+            .occupancy = self.scalar_atom_occupancy,
+            .b_iso_or_equiv = self.scalar_atom_b_iso_or_equiv,
+            .cartn_x = self.scalar_atom_cartn_x,
+            .cartn_y = self.scalar_atom_cartn_y,
+            .cartn_z = self.scalar_atom_cartn_z,
         });
         self.scalar_atom_model_num.deinit(self.allocator);
         self.scalar_atom_altloc_id.deinit(self.allocator);
         self.scalar_atom_model_num_location = null;
         self.scalar_atom_altloc_id_location = null;
+        self.scalar_atom_occupancy = .absent;
+        self.scalar_atom_b_iso_or_equiv = .absent;
+        self.scalar_atom_cartn_x = .absent;
+        self.scalar_atom_cartn_y = .absent;
+        self.scalar_atom_cartn_z = .absent;
         self.saw_scalar_atom_site = false;
     }
 
@@ -405,12 +458,22 @@ const BlockBuilder = struct {
                     &loop.atom_altloc_id,
                     loop.atom_altloc_id_location,
                 ),
+                .occupancy = loop.atom_occupancy,
+                .b_iso_or_equiv = loop.atom_b_iso_or_equiv,
+                .cartn_x = loop.atom_cartn_x,
+                .cartn_y = loop.atom_cartn_y,
+                .cartn_z = loop.atom_cartn_z,
             });
         }
         loop.atom_model_num.deinit(self.allocator);
         loop.atom_model_num_location = null;
         loop.atom_altloc_id.deinit(self.allocator);
         loop.atom_altloc_id_location = null;
+        loop.atom_occupancy = .absent;
+        loop.atom_b_iso_or_equiv = .absent;
+        loop.atom_cartn_x = .absent;
+        loop.atom_cartn_y = .absent;
+        loop.atom_cartn_z = .absent;
     }
 
     fn finish(self: *BlockBuilder) !BlockResult {
@@ -514,7 +577,7 @@ pub fn ingestReader(
             .loop_value => |value| try loop.acceptValue(value),
             .loop_row_end => current.?.finishRow(&loop) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.InvalidInteger, error.InvalidAltlocId => {
+                error.InvalidInteger, error.InvalidAltlocId, error.InvalidFloat => {
                     const diagnostic = current.?.atom_accumulator.diagnostic().?;
                     return .{ .summary_diagnostic = .{
                         .code = diagnostic.code,
@@ -528,7 +591,7 @@ pub fn ingestReader(
             .block_end => {
                 current.?.finishScalarAtom() catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
-                    error.InvalidInteger, error.InvalidAltlocId => {
+                    error.InvalidInteger, error.InvalidAltlocId, error.InvalidFloat => {
                         const diagnostic = current.?.atom_accumulator.diagnostic().?;
                         return .{ .summary_diagnostic = .{
                             .code = diagnostic.code,
@@ -573,11 +636,24 @@ fn classifyColumn(name: []const u8) Column {
         .{ "_atom_site.id", Column.atom_id },
         .{ "_atom_site.pdbx_PDB_model_num", Column.atom_model_num },
         .{ "_atom_site.label_alt_id", Column.atom_altloc_id },
+        .{ "_atom_site.occupancy", Column.atom_occupancy },
+        .{ "_atom_site.B_iso_or_equiv", Column.atom_b_iso_or_equiv },
+        .{ "_atom_site.Cartn_x", Column.atom_cartn_x },
+        .{ "_atom_site.Cartn_y", Column.atom_cartn_y },
+        .{ "_atom_site.Cartn_z", Column.atom_cartn_z },
     };
     inline for (fields) |field| {
         if (std.ascii.eqlIgnoreCase(name, field[0])) return field[1];
     }
     return .skip;
+}
+
+fn atomValue(value: cif.Value) atom_site.Value {
+    return .{
+        .state = value.state,
+        .text = value.text,
+        .location = value.location,
+    };
 }
 
 fn replaceField(allocator: std.mem.Allocator, destination: *Field, value: cif.Value) !void {
@@ -720,12 +796,41 @@ test "synthetic atom_site rows stream into the summary accumulator" {
     try std.testing.expectEqual(4, summary.altloc_row_count);
 }
 
+test "numeric atom_site fixture streams into finite envelopes" {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "tests/fixtures/synthetic/valid/atom_numeric_summary.cif",
+        std.testing.allocator,
+        .limited(64 * 1024),
+    );
+    defer std.testing.allocator.free(bytes);
+    var reader = std.Io.Reader.fixed(bytes);
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "atom_numeric_summary.cif"));
+    defer results.deinit();
+
+    const summary = results.blocks[0].atom_summary.?;
+    try std.testing.expectEqual(4, summary.occupancy.value_count);
+    try std.testing.expectEqual(@as(f64, -0.1), summary.occupancy.minimum.?);
+    try std.testing.expectEqual(@as(f64, 1.2), summary.occupancy.maximum.?);
+    try std.testing.expectEqual(2, summary.occupancy.out_of_range_row_count);
+    try std.testing.expectEqual(@as(f64, 27.25), summary.b_iso_or_equiv.mean.?);
+    try std.testing.expectEqual(1, summary.b_iso_or_equiv.negative_row_count);
+    try std.testing.expectEqual(4, summary.cartn_bounds.point_count);
+    try std.testing.expectEqual(@as(f64, -4), summary.cartn_bounds.minimum.?.x);
+    try std.testing.expectEqual(@as(f64, 20), summary.cartn_bounds.maximum.?.z);
+}
+
 test "scalar atom_site form contributes one summary row" {
     const input =
         \\data_scalar_atom
         \\_atom_site.id 1
         \\_atom_site.pdbx_PDB_model_num 7
         \\_atom_site.label_alt_id A
+        \\_atom_site.occupancy 0.75
+        \\_atom_site.B_iso_or_equiv 12.5
+        \\_atom_site.Cartn_x -1
+        \\_atom_site.Cartn_y 2
+        \\_atom_site.Cartn_z 3
         \\
     ;
     var reader = std.Io.Reader.fixed(input);
@@ -745,6 +850,9 @@ test "scalar atom_site form contributes one summary row" {
     try std.testing.expect(summary.has_altloc);
     try std.testing.expectEqual(1, summary.altloc_id_count);
     try std.testing.expectEqual(1, summary.altloc_row_count);
+    try std.testing.expectEqual(@as(f64, 0.75), summary.occupancy.minimum.?);
+    try std.testing.expectEqual(@as(f64, 12.5), summary.b_iso_or_equiv.mean.?);
+    try std.testing.expectEqual(atom_site.Point{ .x = -1, .y = 2, .z = 3 }, summary.cartn_bounds.minimum.?);
 }
 
 test "multiple blocks return independent owned results" {
@@ -790,5 +898,39 @@ test "parser and typed summary diagnostics have distinct outcome tags" {
             try std.testing.expectEqual(cif.Location{ .byte_offset = 85, .line = 6, .column = 3 }, diagnostic.location.?);
         },
         else => return error.TestUnexpectedResult,
+    }
+}
+
+test "numeric summary diagnostic fixtures preserve field and location" {
+    const Case = struct {
+        path: []const u8,
+        code: atom_site.DiagnosticCode,
+        line: usize,
+        column: usize,
+    };
+    const cases = [_]Case{
+        .{ .path = "tests/fixtures/synthetic/invalid/invalid_occupancy.cif", .code = .invalid_occupancy, .line = 5, .column = 3 },
+        .{ .path = "tests/fixtures/synthetic/invalid/invalid_b_iso_or_equiv.cif", .code = .invalid_b_iso_or_equiv, .line = 5, .column = 3 },
+        .{ .path = "tests/fixtures/synthetic/invalid/invalid_cartn_coordinate.cif", .code = .invalid_cartn_y, .line = 7, .column = 5 },
+    };
+    for (cases) |case| {
+        const input = try std.Io.Dir.cwd().readFileAlloc(
+            std.testing.io,
+            case.path,
+            std.testing.allocator,
+            .limited(16 * 1024),
+        );
+        defer std.testing.allocator.free(input);
+        var reader = std.Io.Reader.fixed(input);
+        const outcome = try ingestReader(std.testing.allocator, &reader, case.path);
+        switch (outcome) {
+            .summary_diagnostic => |diagnostic| {
+                try std.testing.expectEqual(case.code, diagnostic.code);
+                try std.testing.expectEqualStrings(case.path, diagnostic.source);
+                try std.testing.expectEqual(case.line, diagnostic.location.?.line);
+                try std.testing.expectEqual(case.column, diagnostic.location.?.column);
+            },
+            else => return error.TestUnexpectedResult,
+        }
     }
 }

@@ -38,19 +38,19 @@ same resolved record have the same selection semantics even if aliases differ.
 
 ## 3. Current implementation profile
 
-The current code has one explicit provisional profile, `core-summary-v0`:
+The current code has one explicit provisional profile, `core-summary-v1`:
 
 | Dimension | Resolved value |
 | --- | --- |
 | source records | `_entry.id`; `_struct.entry_id`, `.title`, `.pdbx_descriptor`; `_entity.id`, `.type`, `.pdbx_description`; `_struct_asym.id`, `.entity_id`, `.details` |
-| derived inputs | `_atom_site.id`, `.pdbx_PDB_model_num`, `.label_alt_id` |
-| derived records | M0 v1 `atom_site` row count, model count/state, altloc presence/id count/row count as defined in [`M0_CONTRACT.md` §5](M0_CONTRACT.md#5-first-atom_site-summary) |
+| derived inputs | `_atom_site.id`, `.pdbx_PDB_model_num`, `.label_alt_id`, `.occupancy`, `.B_iso_or_equiv`, `.Cartn_x`, `.Cartn_y`, `.Cartn_z` |
+| derived records | M0 v1 row/model/altloc facts plus definition-v1 occupancy envelope, `B_iso_or_equiv` envelope, and Cartesian bounds as defined in [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md) |
 | raw `atom_site` rows | omitted |
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
 
-The provisional CLI accepts `--profile core-summary-v0` and prints the fully
-resolved record with `zmine profile show core-summary-v0`. Unknown names fail
+The provisional CLI accepts `--profile core-summary-v1` and prints the fully
+resolved record with `zmine profile show core-summary-v1`. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
 correctness.

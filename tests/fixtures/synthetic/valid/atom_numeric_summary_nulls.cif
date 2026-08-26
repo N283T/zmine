@@ -1,0 +1,10 @@
+data_atom_numeric_summary_nulls
+loop_
+_atom_site.id
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+1 . ? . ? .
+2 ? . ? . ?

@@ -1,0 +1,5 @@
+data_invalid_b_iso
+loop_
+_atom_site.id
+_atom_site.B_iso_or_equiv
+1 nope

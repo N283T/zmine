@@ -33,10 +33,10 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]]
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]]
-grep -q '"schema_version":1' "$tmp_root/inspect.json"
+grep -q '"schema_version":2' "$tmp_root/inspect.json"
 
 "$zmine" profile show >"$tmp_root/profile.json"
-grep -q '"type":"resolved_profile","name":"core-summary-v0"' "$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v1"' "$tmp_root/profile.json"
 
 # Profile resolution must happen before trying to open an input or database.
 expect_profile_input="$tmp_root/does-not-exist.cif"

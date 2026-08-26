@@ -11,9 +11,14 @@ pub const header =
     "_atom_site.id\n" ++
     "_atom_site.type_symbol\n" ++
     "_atom_site.pdbx_PDB_model_num\n" ++
-    "_atom_site.label_alt_id\n";
+    "_atom_site.label_alt_id\n" ++
+    "_atom_site.occupancy\n" ++
+    "_atom_site.B_iso_or_equiv\n" ++
+    "_atom_site.Cartn_x\n" ++
+    "_atom_site.Cartn_y\n" ++
+    "_atom_site.Cartn_z\n";
 
-pub const row_byte_count: u64 = 20;
+pub const row_byte_count: u64 = 49;
 pub const max_row_count: u64 = 999_999_999_999;
 
 pub fn byteCount(row_count: u64) error{Overflow}!u64 {
@@ -104,7 +109,7 @@ pub const GeneratedReader = struct {
         };
         const rendered = std.fmt.bufPrint(
             &self.row,
-            "{d:0>12} C {d:0>2} {c}\n",
+            "{d:0>12} C {d:0>2} {c} 1.00 20.00 1.000 2.000 3.000\n",
             .{ self.row_index + 1, model, altloc },
         ) catch unreachable;
         std.debug.assert(rendered.len == row_byte_count);
@@ -119,8 +124,8 @@ test "generated reader streams a complete fixed-width CIF" {
     var output: [header.len + 2 * row_byte_count]u8 = undefined;
     try generated.interface.readSliceAll(&output);
     try std.testing.expectEqualStrings(header, output[0..header.len]);
-    try std.testing.expectEqualStrings("000000000001 C 01 A\n", output[header.len..][0..row_byte_count]);
-    try std.testing.expectEqualStrings("000000000002 C 02 .\n", output[header.len + row_byte_count ..]);
+    try std.testing.expectEqualStrings("000000000001 C 01 A 1.00 20.00 1.000 2.000 3.000\n", output[header.len..][0..row_byte_count]);
+    try std.testing.expectEqualStrings("000000000002 C 02 . 1.00 20.00 1.000 2.000 3.000\n", output[header.len + row_byte_count ..]);
     try std.testing.expectError(error.EndOfStream, generated.interface.peekByte());
     try std.testing.expectEqual(try byteCount(2), generated.bytes_emitted);
 }

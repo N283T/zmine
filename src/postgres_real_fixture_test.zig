@@ -14,14 +14,21 @@ const Expected = struct {
     has_altloc: bool = false,
     altloc_id_count: i64 = 0,
     altloc_rows: i64 = 0,
+    occupancy_minimum: f64,
+    occupancy_maximum: f64,
+    b_iso_minimum: f64,
+    b_iso_maximum: f64,
+    b_iso_mean: f64,
+    bounds_minimum: [3]f64,
+    bounds_maximum: [3]f64,
 };
 
 const expected = [_]Expected{
-    .{ .block_name = "1CRN", .fixture_name = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1 },
-    .{ .block_name = "1D3Z", .fixture_name = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10 },
-    .{ .block_name = "1UBQ", .fixture_name = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1 },
-    .{ .block_name = "4HHB", .fixture_name = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1 },
-    .{ .block_name = "5PTI", .fixture_name = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .has_altloc = true, .altloc_id_count = 2, .altloc_rows = 34 },
+    .{ .block_name = "1CRN", .fixture_name = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .b_iso_mean = 6.921559633027523, .bounds_minimum = .{ -3.097, -0.516, -7.422 }, .bounds_maximum = .{ 24.284, 20.937, 19.58 } },
+    .{ .block_name = "1D3Z", .fixture_name = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .b_iso_mean = 6.500641754671001, .bounds_minimum = .{ 35.63, -95.405, -29.806 }, .bounds_maximum = .{ 68.279, -64.988, 17.911 } },
+    .{ .block_name = "1UBQ", .fixture_name = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .b_iso_mean = 14.316651515151527, .bounds_minimum = .{ 14.882, 13.048, -1.744 }, .bounds_maximum = .{ 45.747, 46.814, 36.251 } },
+    .{ .block_name = "4HHB", .fixture_name = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .b_iso_mean = 24.796112157355036, .bounds_minimum = .{ -24.242, -15.297, 10.19 }, .bounds_maximum = .{ 46.081, 41.915, 70.977 } },
+    .{ .block_name = "5PTI", .fixture_name = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .has_altloc = true, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .b_iso_mean = 19.09660326086957, .bounds_minimum = .{ 15.833, -4.018, -15.922 }, .bounds_maximum = .{ 41.738, 24.661, 18.071 } },
 };
 
 test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
@@ -114,7 +121,7 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
     _ = try zmine.postgres.importResults(conn, &results, .{
         .provenance = .{
             .source = path,
-            .profile_name = "core-summary-v0",
+            .profile_name = "core-summary-v1",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },
@@ -131,7 +138,15 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
         \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8,
         \\       atom_summary_present, atom_row_count, model_count_state,
-        \\       model_count, has_altloc, altloc_id_count, altloc_row_count
+        \\       model_count, has_altloc, altloc_id_count, altloc_row_count,
+        \\       occupancy_state, occupancy_value_count, occupancy_minimum,
+        \\       occupancy_maximum, occupancy_out_of_range_row_count,
+        \\       b_iso_or_equiv_state, b_iso_or_equiv_value_count,
+        \\       b_iso_or_equiv_minimum, b_iso_or_equiv_maximum,
+        \\       b_iso_or_equiv_mean, b_iso_or_equiv_negative_row_count,
+        \\       cartn_bounds_state, cartn_point_count,
+        \\       cartn_x_minimum, cartn_y_minimum, cartn_z_minimum,
+        \\       cartn_x_maximum, cartn_y_maximum, cartn_z_maximum
         \\from zmine_block b
         \\order by block_name
     , .{});
@@ -151,6 +166,23 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
         try std.testing.expectEqual(want.has_altloc, try row.get(bool, 9));
         try std.testing.expectEqual(want.altloc_id_count, try row.get(i64, 10));
         try std.testing.expectEqual(want.altloc_rows, try row.get(i64, 11));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 12));
+        try std.testing.expectEqual(want.atom_rows, try row.get(i64, 13));
+        try std.testing.expectEqual(want.occupancy_minimum, try row.get(f64, 14));
+        try std.testing.expectEqual(want.occupancy_maximum, try row.get(f64, 15));
+        try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 16));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 17));
+        try std.testing.expectEqual(want.atom_rows, try row.get(i64, 18));
+        try std.testing.expectEqual(want.b_iso_minimum, try row.get(f64, 19));
+        try std.testing.expectEqual(want.b_iso_maximum, try row.get(f64, 20));
+        try std.testing.expectEqual(want.b_iso_mean, try row.get(f64, 21));
+        try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 22));
+        try std.testing.expectEqualStrings("present", try row.get([]const u8, 23));
+        try std.testing.expectEqual(want.atom_rows, try row.get(i64, 24));
+        inline for (0..3) |axis| {
+            try std.testing.expectEqual(want.bounds_minimum[axis], try row.get(f64, 25 + axis));
+            try std.testing.expectEqual(want.bounds_maximum[axis], try row.get(f64, 28 + axis));
+        }
     }
     try std.testing.expectEqual(null, try result.next());
 }

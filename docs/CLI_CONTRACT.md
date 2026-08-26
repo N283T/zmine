@@ -19,7 +19,9 @@ zmine profile show [NAME]
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
 JSON object to standard output. The object contains a schema version, source
 path, block name, selected record counts, and the `atom_site` summary. It does
-not emit raw atom rows.
+not emit raw atom rows. Inspect document schema version 2 includes the
+definition-v1 occupancy envelope, `B_iso_or_equiv` envelope, and complete-point
+Cartesian bounds from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
 
 `load` verifies/applies the provisional PostgreSQL schema and imports every
 data block from one single-file input with binary COPY in one transaction. It
@@ -30,7 +32,7 @@ the committed import run ID, source path, profile, conflict policy, and number
 of loaded blocks.
 
 `profile show` emits the complete deterministic resolved record. The only
-implemented profile is `core-summary-v0`; it is also the default. Unknown names
+implemented profile is `core-summary-v1`; it is also the default. Unknown names
 fail before input or database access.
 
 Duplicate block names fail by default. `--on-conflict replace` performs a

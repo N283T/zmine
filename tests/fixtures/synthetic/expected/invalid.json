@@ -116,6 +116,39 @@
         "column": 1,
         "message": "stop_ is not supported"
       }
+    },
+    {
+      "file": "invalid/invalid_occupancy.cif",
+      "diagnostic": {
+        "code": "invalid_occupancy",
+        "source": "tests/fixtures/synthetic/invalid/invalid_occupancy.cif",
+        "byte_offset": 66,
+        "line": 5,
+        "column": 3,
+        "message": "occupancy must be a finite number"
+      }
+    },
+    {
+      "file": "invalid/invalid_b_iso_or_equiv.cif",
+      "diagnostic": {
+        "code": "invalid_b_iso_or_equiv",
+        "source": "tests/fixtures/synthetic/invalid/invalid_b_iso_or_equiv.cif",
+        "byte_offset": 67,
+        "line": 5,
+        "column": 3,
+        "message": "B_iso_or_equiv must be a finite number"
+      }
+    },
+    {
+      "file": "invalid/invalid_cartn_coordinate.cif",
+      "diagnostic": {
+        "code": "invalid_cartn_y",
+        "source": "tests/fixtures/synthetic/invalid/invalid_cartn_coordinate.cif",
+        "byte_offset": 100,
+        "line": 7,
+        "column": 5,
+        "message": "Cartn_y must be a finite number"
+      }
     }
   ]
 }

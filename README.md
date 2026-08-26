@@ -77,6 +77,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 
 - [Project plan](docs/PROJECT_PLAN.md)
 - [M0 correctness contract](docs/M0_CONTRACT.md)
+- [`atom_site` derived-summary contract](docs/ATOM_SITE_SUMMARY_CONTRACT.md)
 - [Internal parser contract](docs/PARSER_CONTRACT.md)
 - [Provisional CLI contract](docs/CLI_CONTRACT.md)
 - [Provisional profile semantics](docs/PROFILE_CONTRACT.md)

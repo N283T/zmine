@@ -194,6 +194,35 @@ const AtomSummary = struct {
     has_altloc: bool,
     altloc_id_count: usize,
     altloc_row_count: u64,
+    occupancy: OccupancyEnvelope,
+    b_iso_or_equiv: BFactorEnvelope,
+    cartn_bounds: CoordinateBounds,
+};
+
+const OccupancyEnvelope = struct {
+    state: []const u8,
+    value_count: u64,
+    minimum: ?f64,
+    maximum: ?f64,
+    out_of_range_row_count: u64,
+};
+
+const BFactorEnvelope = struct {
+    state: []const u8,
+    value_count: u64,
+    minimum: ?f64,
+    maximum: ?f64,
+    mean: ?f64,
+    negative_row_count: u64,
+};
+
+const Point = struct { x: f64, y: f64, z: f64 };
+
+const CoordinateBounds = struct {
+    state: []const u8,
+    point_count: u64,
+    minimum: ?Point,
+    maximum: ?Point,
 };
 
 const InspectBlock = struct {
@@ -203,13 +232,13 @@ const InspectBlock = struct {
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 1,
+    schema_version: u8 = 2,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 1,
+    schema_version: u8 = 2,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -266,6 +295,35 @@ fn makeInspectBlocks(
             .has_altloc = atom.has_altloc,
             .altloc_id_count = atom.altloc_id_count,
             .altloc_row_count = atom.altloc_row_count,
+            .occupancy = .{
+                .state = numericStateName(atom.occupancy.state),
+                .value_count = atom.occupancy.value_count,
+                .minimum = atom.occupancy.minimum,
+                .maximum = atom.occupancy.maximum,
+                .out_of_range_row_count = atom.occupancy.out_of_range_row_count,
+            },
+            .b_iso_or_equiv = .{
+                .state = numericStateName(atom.b_iso_or_equiv.state),
+                .value_count = atom.b_iso_or_equiv.value_count,
+                .minimum = atom.b_iso_or_equiv.minimum,
+                .maximum = atom.b_iso_or_equiv.maximum,
+                .mean = atom.b_iso_or_equiv.mean,
+                .negative_row_count = atom.b_iso_or_equiv.negative_row_count,
+            },
+            .cartn_bounds = .{
+                .state = numericStateName(atom.cartn_bounds.state),
+                .point_count = atom.cartn_bounds.point_count,
+                .minimum = if (atom.cartn_bounds.minimum) |point| .{
+                    .x = point.x,
+                    .y = point.y,
+                    .z = point.z,
+                } else null,
+                .maximum = if (atom.cartn_bounds.maximum) |point| .{
+                    .x = point.x,
+                    .y = point.y,
+                    .z = point.z,
+                } else null,
+            },
         } else null;
         output.* = .{
             .name = result.name,
@@ -279,6 +337,13 @@ fn makeInspectBlocks(
         };
     }
     return blocks;
+}
+
+fn numericStateName(state: zmine.summary.atom_site.NumericState) []const u8 {
+    return switch (state) {
+        .unknown => "unknown",
+        .present => "present",
+    };
 }
 
 test "argument parser accepts operational commands" {
@@ -297,18 +362,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v0" };
-    try std.testing.expectEqualStrings("core-summary-v0", parse(&show_named).command.profile_show);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v1" };
+    try std.testing.expectEqualStrings("core-summary-v1", parse(&show_named).command.profile_show);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v0", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v1", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v0", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v1", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v0",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v1",
     };
-    try std.testing.expectEqualStrings("core-summary-v0", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v1", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -384,7 +449,7 @@ test "inspect JSON is compact and deterministic" {
     const json = try inspectJson(std.testing.allocator, "demo.cif", &results);
     defer std.testing.allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":1,\"source\":\"demo.cif\",\"blocks\":[{\"name\":\"demo\",\"record_counts\":{\"entry\":1,\"struct\":0,\"entity\":0,\"struct_asym\":0},\"atom_site_summary\":{\"row_count\":2,\"model_count\":{\"state\":\"present\",\"value\":2},\"has_altloc\":true,\"altloc_id_count\":1,\"altloc_row_count\":1}}]}",
+        "{\"schema_version\":2,\"source\":\"demo.cif\",\"blocks\":[{\"name\":\"demo\",\"record_counts\":{\"entry\":1,\"struct\":0,\"entity\":0,\"struct_asym\":0},\"atom_site_summary\":{\"row_count\":2,\"model_count\":{\"state\":\"present\",\"value\":2},\"has_altloc\":true,\"altloc_id_count\":1,\"altloc_row_count\":1,\"occupancy\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"out_of_range_row_count\":0},\"b_iso_or_equiv\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"mean\":null,\"negative_row_count\":0},\"cartn_bounds\":{\"state\":\"unknown\",\"point_count\":0,\"minimum\":null,\"maximum\":null}}}]}",
         json,
     );
 }
