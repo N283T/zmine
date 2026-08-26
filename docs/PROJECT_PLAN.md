@@ -104,14 +104,15 @@ fixtures, and behavior for missing values.
   backpressure, deterministic optional progress rows, cooperative input-boundary
   cancellation, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
   driver exist.
-- **M5:** the first profile is executable and inspectable; schema version 3,
+- **M5:** the first profile is executable and inspectable; schema version 4,
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Additional profiles
   and ordered migrations remain open.
 
-The next atom-derived slice is implemented in `core-summary-v1`: finite
-occupancy and `B_iso_or_equiv` envelopes plus complete-point Cartesian bounds.
-Its scientific and missing-value semantics are defined in
+The current atom-derived slices are implemented in `core-summary-v2`: finite
+numeric envelopes, complete-point Cartesian bounds/missingness, PDB insertion
+and group facts, coarse element buckets, and distinct asym identifier counts.
+Their scientific and missing-value semantics are defined in
 [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
 
 ### M0 — Contracts and benchmark corpus

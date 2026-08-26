@@ -33,10 +33,17 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]]
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]]
-grep -q '"schema_version":2' "$tmp_root/inspect.json"
+grep -q '"schema_version":3' "$tmp_root/inspect.json"
+
+"$zmine" inspect tests/fixtures/synthetic/valid/atom_identity_summary.cif \
+    >"$tmp_root/identity.json"
+grep -q '"has_pdb_ins_code":true,"pdb_ins_code_row_count":4' "$tmp_root/identity.json"
+grep -q '"group_pdb":{"atom_row_count":2,"hetatm_row_count":2,"unknown_row_count":2}' "$tmp_root/identity.json"
+grep -q '"element":{"hydrogen_row_count":1,"deuterium_row_count":1,"heavy_atom_row_count":2,"unknown_type_symbol_row_count":2}' "$tmp_root/identity.json"
+grep -q '"label_asym_id_count":{"state":"present","value":3},"auth_asym_id_count":{"state":"present","value":2}' "$tmp_root/identity.json"
 
 "$zmine" profile show >"$tmp_root/profile.json"
-grep -q '"type":"resolved_profile","name":"core-summary-v1"' "$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v2"' "$tmp_root/profile.json"
 
 # Profile resolution must happen before trying to open an input or database.
 expect_profile_input="$tmp_root/does-not-exist.cif"

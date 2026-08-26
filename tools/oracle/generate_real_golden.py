@@ -29,6 +29,10 @@ EXPECTED_ATOM_FACTS = {
     "4hhb": (4_779, {1: 4_779}, {}),
     "5pti": (1_104, {1: 1_104}, {"A": 17, "B": 17}),
 }
+HEAVY_ELEMENTS = {
+    symbol.upper()
+    for symbol in """He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og""".split()
+}
 
 
 def value(raw: str | None, *, item_present: bool) -> dict[str, object]:
@@ -113,6 +117,11 @@ def generate(entry: str) -> dict[str, object]:
             "_atom_site.Cartn_x",
             "_atom_site.Cartn_y",
             "_atom_site.Cartn_z",
+            "_atom_site.pdbx_PDB_ins_code",
+            "_atom_site.group_PDB",
+            "_atom_site.type_symbol",
+            "_atom_site.label_asym_id",
+            "_atom_site.auth_asym_id",
         ]
     )
     atom_rows = [tuple(str(item) for item in row) for row in atom_table]
@@ -121,6 +130,12 @@ def generate(entry: str) -> dict[str, object]:
     occupancies: list[float] = []
     b_iso_values: list[float] = []
     points: list[tuple[float, float, float]] = []
+    ins_code_rows = 0
+    ins_code_unreported_rows = 0
+    group_counts: Counter[str] = Counter()
+    element_counts: Counter[str] = Counter()
+    label_asym_ids: set[str] = set()
+    auth_asym_ids: set[str] = set()
     for (
         _atom_id,
         model_raw,
@@ -130,6 +145,11 @@ def generate(entry: str) -> dict[str, object]:
         x_raw,
         y_raw,
         z_raw,
+        ins_code_raw,
+        group_raw,
+        type_symbol_raw,
+        label_asym_raw,
+        auth_asym_raw,
     ) in atom_rows:
         if model_raw not in (".", "?"):
             model_text = gemmi.cif.as_string(model_raw)
@@ -160,6 +180,34 @@ def generate(entry: str) -> dict[str, object]:
             if not all(math.isfinite(value) for value in point):
                 raise RuntimeError(f"{source}: non-finite Cartesian coordinate")
             points.append(point)
+        if ins_code_raw == "?":
+            ins_code_unreported_rows += 1
+        elif ins_code_raw != ".":
+            if gemmi.cif.as_string(ins_code_raw):
+                ins_code_rows += 1
+            else:
+                ins_code_unreported_rows += 1
+        if group_raw not in (".", "?"):
+            group = gemmi.cif.as_string(group_raw)
+            group_counts[group if group in ("ATOM", "HETATM") else "unknown"] += 1
+        else:
+            group_counts["unknown"] += 1
+        if type_symbol_raw in (".", "?"):
+            element_counts["unknown"] += 1
+        else:
+            symbol = gemmi.cif.as_string(type_symbol_raw).upper()
+            if symbol == "H":
+                element_counts["hydrogen"] += 1
+            elif symbol == "D":
+                element_counts["deuterium"] += 1
+            elif symbol in HEAVY_ELEMENTS:
+                element_counts["heavy"] += 1
+            else:
+                element_counts["unknown"] += 1
+        if label_asym_raw not in (".", "?"):
+            label_asym_ids.add(gemmi.cif.as_string(label_asym_raw))
+        if auth_asym_raw not in (".", "?"):
+            auth_asym_ids.add(gemmi.cif.as_string(auth_asym_raw))
 
     expected_rows, expected_models, expected_altlocs = EXPECTED_ATOM_FACTS[entry]
     observed = (len(atom_rows), dict(models), dict(altlocs))
@@ -176,7 +224,7 @@ def generate(entry: str) -> dict[str, object]:
         model_count = {"state": "unknown"}
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "source": {
             "file": f"tests/fixtures/pdb/{source.name}",
             "sha256": sha256(source),
@@ -217,6 +265,7 @@ def generate(entry: str) -> dict[str, object]:
             "cartn_bounds": {
                 "state": "present" if points else "unknown",
                 "point_count": len(points),
+                "missing_row_count": len(atom_rows) - len(points),
                 "minimum": (
                     {"x": min(p[0] for p in points), "y": min(p[1] for p in points), "z": min(p[2] for p in points)}
                     if points
@@ -228,10 +277,41 @@ def generate(entry: str) -> dict[str, object]:
                     else None
                 ),
             },
+            "pdb_ins_code_state": (
+                "present"
+                if ins_code_rows
+                else "unknown"
+                if ins_code_unreported_rows or not atom_rows
+                else "none"
+            ),
+            "has_pdb_ins_code": ins_code_rows > 0,
+            "pdb_ins_code_row_count": ins_code_rows,
+            "pdb_ins_code_unreported_row_count": ins_code_unreported_rows,
+            "group_pdb": {
+                "atom_row_count": group_counts["ATOM"],
+                "hetatm_row_count": group_counts["HETATM"],
+                "unknown_row_count": group_counts["unknown"],
+            },
+            "element": {
+                "hydrogen_row_count": element_counts["hydrogen"],
+                "deuterium_row_count": element_counts["deuterium"],
+                "heavy_atom_row_count": element_counts["heavy"],
+                "unknown_type_symbol_row_count": element_counts["unknown"],
+            },
+            "label_asym_id_count": {
+                "state": "present" if label_asym_ids else "unknown",
+                **({"value": len(label_asym_ids)} if label_asym_ids else {}),
+            },
+            "auth_asym_id_count": {
+                "state": "present" if auth_asym_ids else "unknown",
+                **({"value": len(auth_asym_ids)} if auth_asym_ids else {}),
+            },
         },
         "oracle_cross_checks": {
             "model_row_counts": {str(key): models[key] for key in sorted(models)},
             "altloc_row_counts": {key: altlocs[key] for key in sorted(altlocs)},
+            "group_pdb_row_counts": dict(sorted(group_counts.items())),
+            "element_row_counts": dict(sorted(element_counts.items())),
         },
     }
 

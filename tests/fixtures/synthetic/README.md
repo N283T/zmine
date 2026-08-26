@@ -19,6 +19,9 @@ unambiguous.
 - `valid/atom_numeric_summary.cif` covers finite occupancy/B-factor envelopes,
   PDBx standard uncertainty, range/negative counters, and complete-point bounds.
 - `valid/atom_numeric_summary_nulls.cif` covers all-null numeric metrics.
+- `valid/atom_identity_summary.cif` covers insertion-code presence,
+  ATOM/HETATM/unknown and H/D/heavy/unknown row partitions, and distinct
+  label/auth asym identifiers.
 
 `expected/valid.json` contains semantic assertions rather than parser event
 objects so it does not freeze the eventual Zig API. Every CIF value in those

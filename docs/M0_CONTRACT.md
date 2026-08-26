@@ -90,7 +90,7 @@ not synthesize legacy Mine columns solely for schema compatibility.
 ## 5. First `atom_site` summary
 
 This section remains the definition of the original row/model/altloc fields.
-The later numeric bundle is defined separately in
+Later numeric, identity, and composition bundles are defined separately in
 [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
 
 The initial summary uses only `_atom_site.id`,

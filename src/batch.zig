@@ -261,7 +261,7 @@ test "batch summary JSON is deterministic" {
     const json = try summaryJson(std.testing.allocator, .{
         .command = "inspect",
         .manifest = "corpus.txt",
-        .profile = "core-summary-v1",
+        .profile = "core-summary-v2",
         .on_conflict = null,
         .jobs = 2,
         .total = 3,
@@ -278,7 +278,7 @@ test "batch summary JSON is deterministic" {
     });
     defer std.testing.allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"profile\":\"core-summary-v1\",\"on_conflict\":null,\"jobs\":2,\"total\":3,\"completed\":3,\"manifest_failed\":false,\"cancelled\":false,\"cancel_signal\":null,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
+        "{\"schema_version\":1,\"type\":\"batch_summary\",\"command\":\"inspect\",\"manifest\":\"corpus.txt\",\"profile\":\"core-summary-v2\",\"on_conflict\":null,\"jobs\":2,\"total\":3,\"completed\":3,\"manifest_failed\":false,\"cancelled\":false,\"cancel_signal\":null,\"succeeded\":2,\"input_failed\":1,\"data_failed\":0,\"database_failed\":0,\"internal_failed\":0,\"blocks_processed\":2}",
         json,
     );
 }
@@ -287,7 +287,7 @@ test "progress JSON is a deterministic summary snapshot" {
     const json = try progressJson(std.testing.allocator, .{
         .command = "load",
         .manifest = "corpus.txt",
-        .profile = "core-summary-v1",
+        .profile = "core-summary-v2",
         .on_conflict = "replace",
         .jobs = 4,
         .total = 9,

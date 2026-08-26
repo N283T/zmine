@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "purpose": "API-independent semantic assertions for valid synthetic CIF inputs",
   "fixtures": [
     {
@@ -185,8 +185,30 @@
         "cartn_bounds": {
           "state": "unknown",
           "point_count": 0,
+          "missing_row_count": 6,
           "minimum": null,
           "maximum": null
+        },
+        "pdb_ins_code_state": "unknown",
+        "has_pdb_ins_code": false,
+        "pdb_ins_code_row_count": 0,
+        "pdb_ins_code_unreported_row_count": 6,
+        "group_pdb": {
+          "atom_row_count": 0,
+          "hetatm_row_count": 0,
+          "unknown_row_count": 6
+        },
+        "element": {
+          "hydrogen_row_count": 0,
+          "deuterium_row_count": 0,
+          "heavy_atom_row_count": 0,
+          "unknown_type_symbol_row_count": 6
+        },
+        "label_asym_id_count": {
+          "state": "unknown"
+        },
+        "auth_asym_id_count": {
+          "state": "unknown"
         }
       },
       "oracle_cross_checks": {
@@ -233,8 +255,30 @@
         "cartn_bounds": {
           "state": "unknown",
           "point_count": 0,
+          "missing_row_count": 2,
           "minimum": null,
           "maximum": null
+        },
+        "pdb_ins_code_state": "unknown",
+        "has_pdb_ins_code": false,
+        "pdb_ins_code_row_count": 0,
+        "pdb_ins_code_unreported_row_count": 2,
+        "group_pdb": {
+          "atom_row_count": 0,
+          "hetatm_row_count": 0,
+          "unknown_row_count": 2
+        },
+        "element": {
+          "hydrogen_row_count": 0,
+          "deuterium_row_count": 0,
+          "heavy_atom_row_count": 0,
+          "unknown_type_symbol_row_count": 2
+        },
+        "label_asym_id_count": {
+          "state": "unknown"
+        },
+        "auth_asym_id_count": {
+          "state": "unknown"
         }
       }
     },
@@ -269,8 +313,30 @@
         "cartn_bounds": {
           "state": "unknown",
           "point_count": 0,
+          "missing_row_count": 2,
           "minimum": null,
           "maximum": null
+        },
+        "pdb_ins_code_state": "unknown",
+        "has_pdb_ins_code": false,
+        "pdb_ins_code_row_count": 0,
+        "pdb_ins_code_unreported_row_count": 2,
+        "group_pdb": {
+          "atom_row_count": 0,
+          "hetatm_row_count": 0,
+          "unknown_row_count": 2
+        },
+        "element": {
+          "hydrogen_row_count": 0,
+          "deuterium_row_count": 0,
+          "heavy_atom_row_count": 0,
+          "unknown_type_symbol_row_count": 2
+        },
+        "label_asym_id_count": {
+          "state": "unknown"
+        },
+        "auth_asym_id_count": {
+          "state": "unknown"
         }
       },
       "oracle_cross_checks": {
@@ -313,6 +379,7 @@
         "cartn_bounds": {
           "state": "present",
           "point_count": 4,
+          "missing_row_count": 2,
           "minimum": {
             "x": -4.0,
             "y": -2.0,
@@ -323,6 +390,27 @@
             "y": 5.0,
             "z": 20.0
           }
+        },
+        "pdb_ins_code_state": "unknown",
+        "has_pdb_ins_code": false,
+        "pdb_ins_code_row_count": 0,
+        "pdb_ins_code_unreported_row_count": 6,
+        "group_pdb": {
+          "atom_row_count": 0,
+          "hetatm_row_count": 0,
+          "unknown_row_count": 6
+        },
+        "element": {
+          "hydrogen_row_count": 0,
+          "deuterium_row_count": 0,
+          "heavy_atom_row_count": 0,
+          "unknown_type_symbol_row_count": 6
+        },
+        "label_asym_id_count": {
+          "state": "unknown"
+        },
+        "auth_asym_id_count": {
+          "state": "unknown"
         }
       }
     },
@@ -357,8 +445,94 @@
         "cartn_bounds": {
           "state": "unknown",
           "point_count": 0,
+          "missing_row_count": 2,
           "minimum": null,
           "maximum": null
+        },
+        "pdb_ins_code_state": "unknown",
+        "has_pdb_ins_code": false,
+        "pdb_ins_code_row_count": 0,
+        "pdb_ins_code_unreported_row_count": 2,
+        "group_pdb": {
+          "atom_row_count": 0,
+          "hetatm_row_count": 0,
+          "unknown_row_count": 2
+        },
+        "element": {
+          "hydrogen_row_count": 0,
+          "deuterium_row_count": 0,
+          "heavy_atom_row_count": 0,
+          "unknown_type_symbol_row_count": 2
+        },
+        "label_asym_id_count": {
+          "state": "unknown"
+        },
+        "auth_asym_id_count": {
+          "state": "unknown"
+        }
+      }
+    },
+    {
+      "file": "valid/atom_identity_summary.cif",
+      "covers": [
+        "PDB insertion-code row presence",
+        "ATOM/HETATM/unknown row partition",
+        "H/D/heavy/unknown type_symbol partition",
+        "distinct label/auth asym identifiers",
+        "row-local scratch reuse"
+      ],
+      "atom_site_summary": {
+        "row_count": 6,
+        "model_count": {
+          "state": "unknown"
+        },
+        "has_altloc": false,
+        "altloc_id_count": 0,
+        "altloc_row_count": 0,
+        "occupancy": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "out_of_range_row_count": 0
+        },
+        "b_iso_or_equiv": {
+          "state": "unknown",
+          "value_count": 0,
+          "minimum": null,
+          "maximum": null,
+          "mean": null,
+          "negative_row_count": 0
+        },
+        "cartn_bounds": {
+          "state": "unknown",
+          "point_count": 0,
+          "missing_row_count": 6,
+          "minimum": null,
+          "maximum": null
+        },
+        "pdb_ins_code_state": "present",
+        "has_pdb_ins_code": true,
+        "pdb_ins_code_row_count": 4,
+        "pdb_ins_code_unreported_row_count": 1,
+        "group_pdb": {
+          "atom_row_count": 2,
+          "hetatm_row_count": 2,
+          "unknown_row_count": 2
+        },
+        "element": {
+          "hydrogen_row_count": 1,
+          "deuterium_row_count": 1,
+          "heavy_atom_row_count": 2,
+          "unknown_type_symbol_row_count": 2
+        },
+        "label_asym_id_count": {
+          "state": "present",
+          "value": 3
+        },
+        "auth_asym_id_count": {
+          "state": "present",
+          "value": 2
         }
       }
     }

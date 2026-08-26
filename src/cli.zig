@@ -197,6 +197,14 @@ const AtomSummary = struct {
     occupancy: OccupancyEnvelope,
     b_iso_or_equiv: BFactorEnvelope,
     cartn_bounds: CoordinateBounds,
+    pdb_ins_code_state: []const u8,
+    has_pdb_ins_code: bool,
+    pdb_ins_code_row_count: u64,
+    pdb_ins_code_unreported_row_count: u64,
+    group_pdb: GroupPdbSummary,
+    element: ElementSummary,
+    label_asym_id_count: ModelCount,
+    auth_asym_id_count: ModelCount,
 };
 
 const OccupancyEnvelope = struct {
@@ -221,8 +229,22 @@ const Point = struct { x: f64, y: f64, z: f64 };
 const CoordinateBounds = struct {
     state: []const u8,
     point_count: u64,
+    missing_row_count: u64,
     minimum: ?Point,
     maximum: ?Point,
+};
+
+const GroupPdbSummary = struct {
+    atom_row_count: u64,
+    hetatm_row_count: u64,
+    unknown_row_count: u64,
+};
+
+const ElementSummary = struct {
+    hydrogen_row_count: u64,
+    deuterium_row_count: u64,
+    heavy_atom_row_count: u64,
+    unknown_type_symbol_row_count: u64,
 };
 
 const InspectBlock = struct {
@@ -232,13 +254,13 @@ const InspectBlock = struct {
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 2,
+    schema_version: u8 = 3,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 2,
+    schema_version: u8 = 3,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -313,6 +335,7 @@ fn makeInspectBlocks(
             .cartn_bounds = .{
                 .state = numericStateName(atom.cartn_bounds.state),
                 .point_count = atom.cartn_bounds.point_count,
+                .missing_row_count = atom.cartn_bounds.missing_row_count,
                 .minimum = if (atom.cartn_bounds.minimum) |point| .{
                     .x = point.x,
                     .y = point.y,
@@ -324,6 +347,23 @@ fn makeInspectBlocks(
                     .z = point.z,
                 } else null,
             },
+            .pdb_ins_code_state = insertionCodeStateName(atom.insertion_code.state),
+            .has_pdb_ins_code = atom.insertion_code.has_pdb_ins_code,
+            .pdb_ins_code_row_count = atom.insertion_code.pdb_ins_code_row_count,
+            .pdb_ins_code_unreported_row_count = atom.insertion_code.unreported_row_count,
+            .group_pdb = .{
+                .atom_row_count = atom.group_pdb.atom_row_count,
+                .hetatm_row_count = atom.group_pdb.hetatm_row_count,
+                .unknown_row_count = atom.group_pdb.unknown_row_count,
+            },
+            .element = .{
+                .hydrogen_row_count = atom.element.hydrogen_row_count,
+                .deuterium_row_count = atom.element.deuterium_row_count,
+                .heavy_atom_row_count = atom.element.heavy_atom_row_count,
+                .unknown_type_symbol_row_count = atom.element.unknown_type_symbol_row_count,
+            },
+            .label_asym_id_count = modelCount(atom.label_asym_id_count),
+            .auth_asym_id_count = modelCount(atom.auth_asym_id_count),
         } else null;
         output.* = .{
             .name = result.name,
@@ -346,6 +386,21 @@ fn numericStateName(state: zmine.summary.atom_site.NumericState) []const u8 {
     };
 }
 
+fn modelCount(count: zmine.summary.atom_site.ModelCount) ModelCount {
+    return switch (count) {
+        .present => |value| .{ .state = "present", .value = value },
+        .unknown => .{ .state = "unknown", .value = null },
+    };
+}
+
+fn insertionCodeStateName(state: zmine.summary.atom_site.InsertionCodeState) []const u8 {
+    return switch (state) {
+        .unknown => "unknown",
+        .none => "none",
+        .present => "present",
+    };
+}
+
 test "argument parser accepts operational commands" {
     const inspect_args = [_][]const u8{ "inspect", "entry.cif.gz" };
     const inspect = parse(&inspect_args);
@@ -362,18 +417,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v1" };
-    try std.testing.expectEqualStrings("core-summary-v1", parse(&show_named).command.profile_show);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v2" };
+    try std.testing.expectEqualStrings("core-summary-v2", parse(&show_named).command.profile_show);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v1", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v2", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v1", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v2", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v1",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v2",
     };
-    try std.testing.expectEqualStrings("core-summary-v1", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v2", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -449,7 +504,7 @@ test "inspect JSON is compact and deterministic" {
     const json = try inspectJson(std.testing.allocator, "demo.cif", &results);
     defer std.testing.allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":2,\"source\":\"demo.cif\",\"blocks\":[{\"name\":\"demo\",\"record_counts\":{\"entry\":1,\"struct\":0,\"entity\":0,\"struct_asym\":0},\"atom_site_summary\":{\"row_count\":2,\"model_count\":{\"state\":\"present\",\"value\":2},\"has_altloc\":true,\"altloc_id_count\":1,\"altloc_row_count\":1,\"occupancy\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"out_of_range_row_count\":0},\"b_iso_or_equiv\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"mean\":null,\"negative_row_count\":0},\"cartn_bounds\":{\"state\":\"unknown\",\"point_count\":0,\"minimum\":null,\"maximum\":null}}}]}",
+        "{\"schema_version\":3,\"source\":\"demo.cif\",\"blocks\":[{\"name\":\"demo\",\"record_counts\":{\"entry\":1,\"struct\":0,\"entity\":0,\"struct_asym\":0},\"atom_site_summary\":{\"row_count\":2,\"model_count\":{\"state\":\"present\",\"value\":2},\"has_altloc\":true,\"altloc_id_count\":1,\"altloc_row_count\":1,\"occupancy\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"out_of_range_row_count\":0},\"b_iso_or_equiv\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"mean\":null,\"negative_row_count\":0},\"cartn_bounds\":{\"state\":\"unknown\",\"point_count\":0,\"missing_row_count\":2,\"minimum\":null,\"maximum\":null},\"pdb_ins_code_state\":\"unknown\",\"has_pdb_ins_code\":false,\"pdb_ins_code_row_count\":0,\"pdb_ins_code_unreported_row_count\":2,\"group_pdb\":{\"atom_row_count\":0,\"hetatm_row_count\":0,\"unknown_row_count\":2},\"element\":{\"hydrogen_row_count\":0,\"deuterium_row_count\":0,\"heavy_atom_row_count\":0,\"unknown_type_symbol_row_count\":2},\"label_asym_id_count\":{\"state\":\"unknown\",\"value\":null},\"auth_asym_id_count\":{\"state\":\"unknown\",\"value\":null}}}]}",
         json,
     );
 }

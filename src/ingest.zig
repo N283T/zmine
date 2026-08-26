@@ -23,6 +23,47 @@ pub const Field = union(enum) {
     }
 };
 
+/// Reusable row-local storage for projected code values. Capacity is retained
+/// across rows so exact distinct summaries do not allocate once per atom row.
+const ScratchValue = struct {
+    state: enum { absent, present, not_applicable, unknown } = .absent,
+    text: std.ArrayListUnmanaged(u8) = .empty,
+    location: ?cif.Location = null,
+
+    fn set(self: *ScratchValue, allocator: std.mem.Allocator, input: cif.Value) !void {
+        self.text.clearRetainingCapacity();
+        self.location = input.location;
+        self.state = switch (input.state) {
+            .present => blk: {
+                try self.text.appendSlice(allocator, input.text);
+                break :blk .present;
+            },
+            .not_applicable => .not_applicable,
+            .unknown => .unknown,
+        };
+    }
+
+    fn value(self: *const ScratchValue) ?atom_site.Value {
+        return switch (self.state) {
+            .absent => null,
+            .present => .{ .state = .present, .text = self.text.items, .location = self.location },
+            .not_applicable => .{ .state = .not_applicable, .text = ".", .location = self.location },
+            .unknown => .{ .state = .unknown, .text = "?", .location = self.location },
+        };
+    }
+
+    fn reset(self: *ScratchValue) void {
+        self.state = .absent;
+        self.text.clearRetainingCapacity();
+        self.location = null;
+    }
+
+    fn deinit(self: *ScratchValue, allocator: std.mem.Allocator) void {
+        self.text.deinit(allocator);
+        self.* = .{};
+    }
+};
+
 pub const EntryRecord = struct {
     id: Field = .absent,
 
@@ -134,6 +175,11 @@ const Column = enum {
     atom_cartn_x,
     atom_cartn_y,
     atom_cartn_z,
+    atom_insertion_code,
+    atom_group_pdb,
+    atom_type_symbol,
+    atom_label_asym_id,
+    atom_auth_asym_id,
 };
 
 const LoopContext = struct {
@@ -157,6 +203,11 @@ const LoopContext = struct {
     atom_cartn_x: atom_site.ParsedNumeric = .absent,
     atom_cartn_y: atom_site.ParsedNumeric = .absent,
     atom_cartn_z: atom_site.ParsedNumeric = .absent,
+    atom_insertion_code: atom_site.InsertionCodeValue = .absent,
+    atom_group_pdb: atom_site.GroupPdbValue = .absent,
+    atom_type_symbol: atom_site.ElementValue = .absent,
+    atom_label_asym_id: ScratchValue = .{},
+    atom_auth_asym_id: ScratchValue = .{},
 
     fn init(allocator: std.mem.Allocator) LoopContext {
         return .{ .allocator = allocator };
@@ -164,6 +215,8 @@ const LoopContext = struct {
 
     fn deinit(self: *LoopContext) void {
         self.clearRow();
+        self.atom_label_asym_id.deinit(self.allocator);
+        self.atom_auth_asym_id.deinit(self.allocator);
         self.columns.deinit(self.allocator);
         self.* = undefined;
     }
@@ -191,6 +244,11 @@ const LoopContext = struct {
                 .atom_cartn_x,
                 .atom_cartn_y,
                 .atom_cartn_z,
+                .atom_insertion_code,
+                .atom_group_pdb,
+                .atom_type_symbol,
+                .atom_label_asym_id,
+                .atom_auth_asym_id,
                 => self.has_atom_site = true,
                 .skip => if (std.ascii.startsWithIgnoreCase(header.name, "_atom_site.")) {
                     self.has_atom_site = true;
@@ -244,6 +302,11 @@ const LoopContext = struct {
             .atom_cartn_x => self.atom_cartn_x = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
             .atom_cartn_y => self.atom_cartn_y = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
             .atom_cartn_z => self.atom_cartn_z = atom_site.ParsedNumeric.fromValue(atomValue(value.value)),
+            .atom_insertion_code => self.atom_insertion_code = atom_site.InsertionCodeValue.fromValue(atomValue(value.value)),
+            .atom_group_pdb => self.atom_group_pdb = atom_site.GroupPdbValue.fromValue(atomValue(value.value)),
+            .atom_type_symbol => self.atom_type_symbol = atom_site.ElementValue.fromValue(atomValue(value.value)),
+            .atom_label_asym_id => try self.atom_label_asym_id.set(self.allocator, value.value),
+            .atom_auth_asym_id => try self.atom_auth_asym_id.set(self.allocator, value.value),
         }
     }
 
@@ -271,6 +334,11 @@ const LoopContext = struct {
         self.atom_cartn_x = .absent;
         self.atom_cartn_y = .absent;
         self.atom_cartn_z = .absent;
+        self.atom_insertion_code = .absent;
+        self.atom_group_pdb = .absent;
+        self.atom_type_symbol = .absent;
+        self.atom_label_asym_id.reset();
+        self.atom_auth_asym_id.reset();
         self.entry = .{};
         self.struct_record = .{};
         self.entity = .{};
@@ -301,6 +369,13 @@ const BlockBuilder = struct {
     scalar_atom_cartn_x: atom_site.ParsedNumeric = .absent,
     scalar_atom_cartn_y: atom_site.ParsedNumeric = .absent,
     scalar_atom_cartn_z: atom_site.ParsedNumeric = .absent,
+    scalar_atom_insertion_code: atom_site.InsertionCodeValue = .absent,
+    scalar_atom_group_pdb: atom_site.GroupPdbValue = .absent,
+    scalar_atom_type_symbol: atom_site.ElementValue = .absent,
+    scalar_atom_label_asym_id: Field = .absent,
+    scalar_atom_label_asym_id_location: ?cif.Location = null,
+    scalar_atom_auth_asym_id: Field = .absent,
+    scalar_atom_auth_asym_id_location: ?cif.Location = null,
 
     fn init(allocator: std.mem.Allocator, name: []const u8) !BlockBuilder {
         return .{
@@ -318,6 +393,8 @@ const BlockBuilder = struct {
         deinitUnmanagedRecords(StructAsymRecord, self.allocator, &self.struct_asym);
         self.scalar_atom_model_num.deinit(self.allocator);
         self.scalar_atom_altloc_id.deinit(self.allocator);
+        self.scalar_atom_label_asym_id.deinit(self.allocator);
+        self.scalar_atom_auth_asym_id.deinit(self.allocator);
         self.atom_accumulator.deinit();
         self.* = undefined;
     }
@@ -396,6 +473,20 @@ const BlockBuilder = struct {
                 atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
             .atom_cartn_z => self.scalar_atom_cartn_z =
                 atom_site.ParsedNumeric.fromValue(atomValue(item.value)),
+            .atom_insertion_code => self.scalar_atom_insertion_code =
+                atom_site.InsertionCodeValue.fromValue(atomValue(item.value)),
+            .atom_group_pdb => self.scalar_atom_group_pdb =
+                atom_site.GroupPdbValue.fromValue(atomValue(item.value)),
+            .atom_type_symbol => self.scalar_atom_type_symbol =
+                atom_site.ElementValue.fromValue(atomValue(item.value)),
+            .atom_label_asym_id => {
+                try replaceField(self.allocator, &self.scalar_atom_label_asym_id, item.value);
+                self.scalar_atom_label_asym_id_location = item.value.location;
+            },
+            .atom_auth_asym_id => {
+                try replaceField(self.allocator, &self.scalar_atom_auth_asym_id, item.value);
+                self.scalar_atom_auth_asym_id_location = item.value.location;
+            },
             .skip, .atom_id => {},
         }
     }
@@ -417,6 +508,17 @@ const BlockBuilder = struct {
             .cartn_x = self.scalar_atom_cartn_x,
             .cartn_y = self.scalar_atom_cartn_y,
             .cartn_z = self.scalar_atom_cartn_z,
+            .insertion_code = self.scalar_atom_insertion_code,
+            .group_pdb = self.scalar_atom_group_pdb,
+            .type_symbol = self.scalar_atom_type_symbol,
+            .label_asym_id = summaryValue(
+                &self.scalar_atom_label_asym_id,
+                self.scalar_atom_label_asym_id_location,
+            ),
+            .auth_asym_id = summaryValue(
+                &self.scalar_atom_auth_asym_id,
+                self.scalar_atom_auth_asym_id_location,
+            ),
         });
         self.scalar_atom_model_num.deinit(self.allocator);
         self.scalar_atom_altloc_id.deinit(self.allocator);
@@ -427,6 +529,13 @@ const BlockBuilder = struct {
         self.scalar_atom_cartn_x = .absent;
         self.scalar_atom_cartn_y = .absent;
         self.scalar_atom_cartn_z = .absent;
+        self.scalar_atom_insertion_code = .absent;
+        self.scalar_atom_group_pdb = .absent;
+        self.scalar_atom_type_symbol = .absent;
+        self.scalar_atom_label_asym_id.deinit(self.allocator);
+        self.scalar_atom_label_asym_id_location = null;
+        self.scalar_atom_auth_asym_id.deinit(self.allocator);
+        self.scalar_atom_auth_asym_id_location = null;
         self.saw_scalar_atom_site = false;
     }
 
@@ -463,6 +572,11 @@ const BlockBuilder = struct {
                 .cartn_x = loop.atom_cartn_x,
                 .cartn_y = loop.atom_cartn_y,
                 .cartn_z = loop.atom_cartn_z,
+                .insertion_code = loop.atom_insertion_code,
+                .group_pdb = loop.atom_group_pdb,
+                .type_symbol = loop.atom_type_symbol,
+                .label_asym_id = loop.atom_label_asym_id.value(),
+                .auth_asym_id = loop.atom_auth_asym_id.value(),
             });
         }
         loop.atom_model_num.deinit(self.allocator);
@@ -474,6 +588,11 @@ const BlockBuilder = struct {
         loop.atom_cartn_x = .absent;
         loop.atom_cartn_y = .absent;
         loop.atom_cartn_z = .absent;
+        loop.atom_insertion_code = .absent;
+        loop.atom_group_pdb = .absent;
+        loop.atom_type_symbol = .absent;
+        loop.atom_label_asym_id.reset();
+        loop.atom_auth_asym_id.reset();
     }
 
     fn finish(self: *BlockBuilder) !BlockResult {
@@ -577,7 +696,7 @@ pub fn ingestReader(
             .loop_value => |value| try loop.acceptValue(value),
             .loop_row_end => current.?.finishRow(&loop) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.InvalidInteger, error.InvalidAltlocId, error.InvalidFloat => {
+                error.InvalidInteger, error.InvalidAltlocId, error.InvalidAsymId, error.InvalidFloat => {
                     const diagnostic = current.?.atom_accumulator.diagnostic().?;
                     return .{ .summary_diagnostic = .{
                         .code = diagnostic.code,
@@ -591,7 +710,7 @@ pub fn ingestReader(
             .block_end => {
                 current.?.finishScalarAtom() catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
-                    error.InvalidInteger, error.InvalidAltlocId, error.InvalidFloat => {
+                    error.InvalidInteger, error.InvalidAltlocId, error.InvalidAsymId, error.InvalidFloat => {
                         const diagnostic = current.?.atom_accumulator.diagnostic().?;
                         return .{ .summary_diagnostic = .{
                             .code = diagnostic.code,
@@ -641,6 +760,11 @@ fn classifyColumn(name: []const u8) Column {
         .{ "_atom_site.Cartn_x", Column.atom_cartn_x },
         .{ "_atom_site.Cartn_y", Column.atom_cartn_y },
         .{ "_atom_site.Cartn_z", Column.atom_cartn_z },
+        .{ "_atom_site.pdbx_PDB_ins_code", Column.atom_insertion_code },
+        .{ "_atom_site.group_PDB", Column.atom_group_pdb },
+        .{ "_atom_site.type_symbol", Column.atom_type_symbol },
+        .{ "_atom_site.label_asym_id", Column.atom_label_asym_id },
+        .{ "_atom_site.auth_asym_id", Column.atom_auth_asym_id },
     };
     inline for (fields) |field| {
         if (std.ascii.eqlIgnoreCase(name, field[0])) return field[1];
@@ -820,6 +944,41 @@ test "numeric atom_site fixture streams into finite envelopes" {
     try std.testing.expectEqual(@as(f64, 20), summary.cartn_bounds.maximum.?.z);
 }
 
+test "identity atom_site fixture streams into fixed buckets and distinct asym sets" {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "tests/fixtures/synthetic/valid/atom_identity_summary.cif",
+        std.testing.allocator,
+        .limited(64 * 1024),
+    );
+    defer std.testing.allocator.free(bytes);
+    var reader = std.Io.Reader.fixed(bytes);
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "atom_identity_summary.cif"));
+    defer results.deinit();
+
+    const summary = results.blocks[0].atom_summary.?;
+    try std.testing.expectEqual(atom_site.InsertionCodeState.present, summary.insertion_code.state);
+    try std.testing.expect(summary.insertion_code.has_pdb_ins_code);
+    try std.testing.expectEqual(4, summary.insertion_code.pdb_ins_code_row_count);
+    try std.testing.expectEqual(1, summary.insertion_code.unreported_row_count);
+    try std.testing.expectEqual(2, summary.group_pdb.atom_row_count);
+    try std.testing.expectEqual(2, summary.group_pdb.hetatm_row_count);
+    try std.testing.expectEqual(2, summary.group_pdb.unknown_row_count);
+    try std.testing.expectEqual(1, summary.element.hydrogen_row_count);
+    try std.testing.expectEqual(1, summary.element.deuterium_row_count);
+    try std.testing.expectEqual(2, summary.element.heavy_atom_row_count);
+    try std.testing.expectEqual(2, summary.element.unknown_type_symbol_row_count);
+    try std.testing.expectEqual(6, summary.cartn_bounds.missing_row_count);
+    switch (summary.label_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(3, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
+    switch (summary.auth_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(2, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
+}
+
 test "scalar atom_site form contributes one summary row" {
     const input =
         \\data_scalar_atom
@@ -831,6 +990,11 @@ test "scalar atom_site form contributes one summary row" {
         \\_atom_site.Cartn_x -1
         \\_atom_site.Cartn_y 2
         \\_atom_site.Cartn_z 3
+        \\_atom_site.pdbx_PDB_ins_code B
+        \\_atom_site.group_PDB HETATM
+        \\_atom_site.type_symbol D
+        \\_atom_site.label_asym_id L
+        \\_atom_site.auth_asym_id A
         \\
     ;
     var reader = std.Io.Reader.fixed(input);
@@ -853,6 +1017,18 @@ test "scalar atom_site form contributes one summary row" {
     try std.testing.expectEqual(@as(f64, 0.75), summary.occupancy.minimum.?);
     try std.testing.expectEqual(@as(f64, 12.5), summary.b_iso_or_equiv.mean.?);
     try std.testing.expectEqual(atom_site.Point{ .x = -1, .y = 2, .z = 3 }, summary.cartn_bounds.minimum.?);
+    try std.testing.expect(summary.insertion_code.has_pdb_ins_code);
+    try std.testing.expectEqual(atom_site.InsertionCodeState.present, summary.insertion_code.state);
+    try std.testing.expectEqual(1, summary.group_pdb.hetatm_row_count);
+    try std.testing.expectEqual(1, summary.element.deuterium_row_count);
+    switch (summary.label_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(1, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
+    switch (summary.auth_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(1, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
 }
 
 test "multiple blocks return independent owned results" {

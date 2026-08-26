@@ -19,15 +19,23 @@ const Expected = struct {
     b_iso_maximum: f64,
     bounds_minimum: atom_site.Point,
     bounds_maximum: atom_site.Point,
+    group_atom_rows: u64,
+    group_hetatm_rows: u64 = 0,
+    hydrogen_rows: u64 = 0,
+    deuterium_rows: u64 = 0,
+    heavy_atom_rows: u64,
+    unknown_element_rows: u64 = 0,
+    label_asym_count: usize,
+    auth_asym_count: usize,
 };
 
 test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
     const cases = [_]Expected{
-        .{ .entry = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .bounds_minimum = .{ .x = -3.097, .y = -0.516, .z = -7.422 }, .bounds_maximum = .{ .x = 24.284, .y = 20.937, .z = 19.58 } },
-        .{ .entry = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .bounds_minimum = .{ .x = 35.63, .y = -95.405, .z = -29.806 }, .bounds_maximum = .{ .x = 68.279, .y = -64.988, .z = 17.911 } },
-        .{ .entry = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .bounds_minimum = .{ .x = 14.882, .y = 13.048, .z = -1.744 }, .bounds_maximum = .{ .x = 45.747, .y = 46.814, .z = 36.251 } },
-        .{ .entry = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .bounds_minimum = .{ .x = -24.242, .y = -15.297, .z = 10.19 }, .bounds_maximum = .{ .x = 46.081, .y = 41.915, .z = 70.977 } },
-        .{ .entry = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .bounds_minimum = .{ .x = 15.833, .y = -4.018, .z = -15.922 }, .bounds_maximum = .{ .x = 41.738, .y = 24.661, .z = 18.071 } },
+        .{ .entry = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .bounds_minimum = .{ .x = -3.097, .y = -0.516, .z = -7.422 }, .bounds_maximum = .{ .x = 24.284, .y = 20.937, .z = 19.58 }, .group_atom_rows = 327, .heavy_atom_rows = 327, .label_asym_count = 1, .auth_asym_count = 1 },
+        .{ .entry = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .bounds_minimum = .{ .x = 35.63, .y = -95.405, .z = -29.806 }, .bounds_maximum = .{ .x = 68.279, .y = -64.988, .z = 17.911 }, .group_atom_rows = 12_310, .hydrogen_rows = 6_290, .heavy_atom_rows = 6_020, .label_asym_count = 1, .auth_asym_count = 1 },
+        .{ .entry = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .bounds_minimum = .{ .x = 14.882, .y = 13.048, .z = -1.744 }, .bounds_maximum = .{ .x = 45.747, .y = 46.814, .z = 36.251 }, .group_atom_rows = 602, .group_hetatm_rows = 58, .heavy_atom_rows = 660, .label_asym_count = 2, .auth_asym_count = 1 },
+        .{ .entry = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .bounds_minimum = .{ .x = -24.242, .y = -15.297, .z = 10.19 }, .bounds_maximum = .{ .x = 46.081, .y = 41.915, .z = 70.977 }, .group_atom_rows = 4_384, .group_hetatm_rows = 395, .heavy_atom_rows = 4_779, .label_asym_count = 14, .auth_asym_count = 4 },
+        .{ .entry = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .bounds_minimum = .{ .x = 15.833, .y = -4.018, .z = -15.922 }, .bounds_maximum = .{ .x = 41.738, .y = 24.661, .z = 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1 },
     };
 
     for (cases) |expected| {
@@ -90,6 +98,26 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         try std.testing.expectEqual(expected.atom_rows, summary.cartn_bounds.point_count);
         try std.testing.expectEqual(expected.bounds_minimum, summary.cartn_bounds.minimum.?);
         try std.testing.expectEqual(expected.bounds_maximum, summary.cartn_bounds.maximum.?);
+        try std.testing.expectEqual(0, summary.cartn_bounds.missing_row_count);
+        try std.testing.expect(!summary.insertion_code.has_pdb_ins_code);
+        try std.testing.expectEqual(atom_site.InsertionCodeState.unknown, summary.insertion_code.state);
+        try std.testing.expectEqual(0, summary.insertion_code.pdb_ins_code_row_count);
+        try std.testing.expectEqual(expected.atom_rows, summary.insertion_code.unreported_row_count);
+        try std.testing.expectEqual(expected.group_atom_rows, summary.group_pdb.atom_row_count);
+        try std.testing.expectEqual(expected.group_hetatm_rows, summary.group_pdb.hetatm_row_count);
+        try std.testing.expectEqual(0, summary.group_pdb.unknown_row_count);
+        try std.testing.expectEqual(expected.hydrogen_rows, summary.element.hydrogen_row_count);
+        try std.testing.expectEqual(expected.deuterium_rows, summary.element.deuterium_row_count);
+        try std.testing.expectEqual(expected.heavy_atom_rows, summary.element.heavy_atom_row_count);
+        try std.testing.expectEqual(expected.unknown_element_rows, summary.element.unknown_type_symbol_row_count);
+        switch (summary.label_asym_id_count) {
+            .present => |count| try std.testing.expectEqual(expected.label_asym_count, count),
+            .unknown => return error.TestUnexpectedResult,
+        }
+        switch (summary.auth_asym_id_count) {
+            .present => |count| try std.testing.expectEqual(expected.auth_asym_count, count),
+            .unknown => return error.TestUnexpectedResult,
+        }
 
         try gzip.finish();
         try std.testing.expectEqual(null, gzip.failure());

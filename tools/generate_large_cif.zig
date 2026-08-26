@@ -16,9 +16,11 @@ pub const header =
     "_atom_site.B_iso_or_equiv\n" ++
     "_atom_site.Cartn_x\n" ++
     "_atom_site.Cartn_y\n" ++
-    "_atom_site.Cartn_z\n";
+    "_atom_site.Cartn_z\n" ++
+    "_atom_site.label_asym_id\n" ++
+    "_atom_site.auth_asym_id\n";
 
-pub const row_byte_count: u64 = 49;
+pub const row_byte_count: u64 = 53;
 pub const max_row_count: u64 = 999_999_999_999;
 
 pub fn byteCount(row_count: u64) error{Overflow}!u64 {
@@ -109,7 +111,7 @@ pub const GeneratedReader = struct {
         };
         const rendered = std.fmt.bufPrint(
             &self.row,
-            "{d:0>12} C {d:0>2} {c} 1.00 20.00 1.000 2.000 3.000\n",
+            "{d:0>12} C {d:0>2} {c} 1.00 20.00 1.000 2.000 3.000 A X\n",
             .{ self.row_index + 1, model, altloc },
         ) catch unreachable;
         std.debug.assert(rendered.len == row_byte_count);

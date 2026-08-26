@@ -13,7 +13,7 @@ const atom_site = @import("summary/atom_site.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 3;
+pub const schema_version: i64 = 4;
 
 pub const DuplicatePolicy = enum {
     /// Preserve the existing PostgreSQL primary-key error on a duplicate block.
@@ -111,6 +111,22 @@ pub const create_schema_sql =
     \\    cartn_y_maximum double precision,
     \\    cartn_z_minimum double precision,
     \\    cartn_z_maximum double precision,
+    \\    cartn_missing_row_count bigint,
+    \\    pdb_ins_code_state text,
+    \\    has_pdb_ins_code boolean,
+    \\    pdb_ins_code_row_count bigint,
+    \\    pdb_ins_code_unreported_row_count bigint,
+    \\    group_pdb_atom_row_count bigint,
+    \\    group_pdb_hetatm_row_count bigint,
+    \\    group_pdb_unknown_row_count bigint,
+    \\    element_hydrogen_row_count bigint,
+    \\    element_deuterium_row_count bigint,
+    \\    element_heavy_atom_row_count bigint,
+    \\    element_unknown_type_symbol_row_count bigint,
+    \\    label_asym_id_count_state text,
+    \\    label_asym_id_count bigint,
+    \\    auth_asym_id_count_state text,
+    \\    auth_asym_id_count bigint,
     \\    constraint zmine_block_atom_summary_check check (
     \\        (
     \\            not atom_summary_present
@@ -139,6 +155,22 @@ pub const create_schema_sql =
     \\            and cartn_y_maximum is null
     \\            and cartn_z_minimum is null
     \\            and cartn_z_maximum is null
+    \\            and cartn_missing_row_count is null
+    \\            and pdb_ins_code_state is null
+    \\            and has_pdb_ins_code is null
+    \\            and pdb_ins_code_row_count is null
+    \\            and pdb_ins_code_unreported_row_count is null
+    \\            and group_pdb_atom_row_count is null
+    \\            and group_pdb_hetatm_row_count is null
+    \\            and group_pdb_unknown_row_count is null
+    \\            and element_hydrogen_row_count is null
+    \\            and element_deuterium_row_count is null
+    \\            and element_heavy_atom_row_count is null
+    \\            and element_unknown_type_symbol_row_count is null
+    \\            and label_asym_id_count_state is null
+    \\            and label_asym_id_count is null
+    \\            and auth_asym_id_count_state is null
+    \\            and auth_asym_id_count is null
     \\        )
     \\        or
     \\        (
@@ -193,6 +225,8 @@ pub const create_schema_sql =
     \\            and cartn_bounds_state in ('present', 'unknown')
     \\            and cartn_point_count is not null and cartn_point_count >= 0
     \\            and cartn_point_count <= atom_row_count
+    \\            and cartn_missing_row_count is not null and cartn_missing_row_count >= 0
+    \\            and cartn_point_count + cartn_missing_row_count = atom_row_count
     \\            and (
     \\                (cartn_bounds_state = 'unknown' and cartn_point_count = 0
     \\                    and cartn_x_minimum is null and cartn_x_maximum is null
@@ -217,6 +251,46 @@ pub const create_schema_sql =
     \\                    and cartn_x_minimum <= cartn_x_maximum
     \\                    and cartn_y_minimum <= cartn_y_maximum
     \\                    and cartn_z_minimum <= cartn_z_maximum)
+    \\            )
+    \\            and pdb_ins_code_state in ('present', 'none', 'unknown')
+    \\            and has_pdb_ins_code is not null
+    \\            and pdb_ins_code_row_count is not null
+    \\            and pdb_ins_code_row_count between 0 and atom_row_count
+    \\            and pdb_ins_code_unreported_row_count is not null
+    \\            and pdb_ins_code_unreported_row_count between 0 and atom_row_count
+    \\            and pdb_ins_code_row_count + pdb_ins_code_unreported_row_count <= atom_row_count
+    \\            and has_pdb_ins_code = (pdb_ins_code_row_count > 0)
+    \\            and (
+    \\                (pdb_ins_code_state = 'present' and pdb_ins_code_row_count > 0)
+    \\                or (pdb_ins_code_state = 'none' and pdb_ins_code_row_count = 0
+    \\                    and pdb_ins_code_unreported_row_count = 0 and atom_row_count > 0)
+    \\                or (pdb_ins_code_state = 'unknown' and pdb_ins_code_row_count = 0
+    \\                    and (pdb_ins_code_unreported_row_count > 0 or atom_row_count = 0))
+    \\            )
+    \\            and group_pdb_atom_row_count is not null and group_pdb_atom_row_count >= 0
+    \\            and group_pdb_hetatm_row_count is not null and group_pdb_hetatm_row_count >= 0
+    \\            and group_pdb_unknown_row_count is not null and group_pdb_unknown_row_count >= 0
+    \\            and group_pdb_atom_row_count + group_pdb_hetatm_row_count
+    \\                + group_pdb_unknown_row_count = atom_row_count
+    \\            and element_hydrogen_row_count is not null and element_hydrogen_row_count >= 0
+    \\            and element_deuterium_row_count is not null and element_deuterium_row_count >= 0
+    \\            and element_heavy_atom_row_count is not null and element_heavy_atom_row_count >= 0
+    \\            and element_unknown_type_symbol_row_count is not null
+    \\            and element_unknown_type_symbol_row_count >= 0
+    \\            and element_hydrogen_row_count + element_deuterium_row_count
+    \\                + element_heavy_atom_row_count + element_unknown_type_symbol_row_count
+    \\                = atom_row_count
+    \\            and label_asym_id_count_state in ('present', 'unknown')
+    \\            and (
+    \\                (label_asym_id_count_state = 'present' and label_asym_id_count is not null
+    \\                    and label_asym_id_count > 0 and label_asym_id_count <= atom_row_count)
+    \\                or (label_asym_id_count_state = 'unknown' and label_asym_id_count is null)
+    \\            )
+    \\            and auth_asym_id_count_state in ('present', 'unknown')
+    \\            and (
+    \\                (auth_asym_id_count_state = 'present' and auth_asym_id_count is not null
+    \\                    and auth_asym_id_count > 0 and auth_asym_id_count <= atom_row_count)
+    \\                or (auth_asym_id_count_state = 'unknown' and auth_asym_id_count is null)
     \\            )
     \\        )
     \\    )
@@ -321,7 +395,15 @@ const copy_block_sql =
     \\    cartn_bounds_state, cartn_point_count,
     \\    cartn_x_minimum, cartn_x_maximum,
     \\    cartn_y_minimum, cartn_y_maximum,
-    \\    cartn_z_minimum, cartn_z_maximum
+    \\    cartn_z_minimum, cartn_z_maximum, cartn_missing_row_count,
+    \\    pdb_ins_code_state, has_pdb_ins_code, pdb_ins_code_row_count,
+    \\    pdb_ins_code_unreported_row_count,
+    \\    group_pdb_atom_row_count, group_pdb_hetatm_row_count,
+    \\    group_pdb_unknown_row_count,
+    \\    element_hydrogen_row_count, element_deuterium_row_count,
+    \\    element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
+    \\    label_asym_id_count_state, label_asym_id_count,
+    \\    auth_asym_id_count_state, auth_asym_id_count
     \\) from stdin binary
 ;
 
@@ -698,6 +780,22 @@ fn copyBlock(
     var cartn_y_maximum: ?f64 = null;
     var cartn_z_minimum: ?f64 = null;
     var cartn_z_maximum: ?f64 = null;
+    var cartn_missing_row_count: ?i64 = null;
+    var pdb_ins_code_state: ?[]const u8 = null;
+    var has_pdb_ins_code: ?bool = null;
+    var pdb_ins_code_row_count: ?i64 = null;
+    var pdb_ins_code_unreported_row_count: ?i64 = null;
+    var group_pdb_atom_row_count: ?i64 = null;
+    var group_pdb_hetatm_row_count: ?i64 = null;
+    var group_pdb_unknown_row_count: ?i64 = null;
+    var element_hydrogen_row_count: ?i64 = null;
+    var element_deuterium_row_count: ?i64 = null;
+    var element_heavy_atom_row_count: ?i64 = null;
+    var element_unknown_type_symbol_row_count: ?i64 = null;
+    var label_asym_id_count_state: ?[]const u8 = null;
+    var label_asym_id_count: ?i64 = null;
+    var auth_asym_id_count_state: ?[]const u8 = null;
+    var auth_asym_id_count: ?i64 = null;
 
     if (block.atom_summary) |summary| {
         atom_row_count = try toI64(summary.row_count);
@@ -724,6 +822,7 @@ fn copyBlock(
         b_iso_or_equiv_negative_row_count = try toI64(summary.b_iso_or_equiv.negative_row_count);
         cartn_bounds_state = numericStateName(summary.cartn_bounds.state);
         cartn_point_count = try toI64(summary.cartn_bounds.point_count);
+        cartn_missing_row_count = try toI64(summary.cartn_bounds.missing_row_count);
         if (summary.cartn_bounds.minimum) |point| {
             cartn_x_minimum = point.x;
             cartn_y_minimum = point.y;
@@ -733,6 +832,31 @@ fn copyBlock(
             cartn_x_maximum = point.x;
             cartn_y_maximum = point.y;
             cartn_z_maximum = point.z;
+        }
+        has_pdb_ins_code = summary.insertion_code.has_pdb_ins_code;
+        pdb_ins_code_state = insertionCodeStateName(summary.insertion_code.state);
+        pdb_ins_code_row_count = try toI64(summary.insertion_code.pdb_ins_code_row_count);
+        pdb_ins_code_unreported_row_count = try toI64(summary.insertion_code.unreported_row_count);
+        group_pdb_atom_row_count = try toI64(summary.group_pdb.atom_row_count);
+        group_pdb_hetatm_row_count = try toI64(summary.group_pdb.hetatm_row_count);
+        group_pdb_unknown_row_count = try toI64(summary.group_pdb.unknown_row_count);
+        element_hydrogen_row_count = try toI64(summary.element.hydrogen_row_count);
+        element_deuterium_row_count = try toI64(summary.element.deuterium_row_count);
+        element_heavy_atom_row_count = try toI64(summary.element.heavy_atom_row_count);
+        element_unknown_type_symbol_row_count = try toI64(summary.element.unknown_type_symbol_row_count);
+        switch (summary.label_asym_id_count) {
+            .unknown => label_asym_id_count_state = "unknown",
+            .present => |count| {
+                label_asym_id_count_state = "present";
+                label_asym_id_count = try toI64(count);
+            },
+        }
+        switch (summary.auth_asym_id_count) {
+            .unknown => auth_asym_id_count_state = "unknown",
+            .present => |count| {
+                auth_asym_id_count_state = "present";
+                auth_asym_id_count = try toI64(count);
+            },
         }
     }
 
@@ -768,6 +892,22 @@ fn copyBlock(
             ?f64,
             ?f64,
             ?f64,
+            ?i64,
+            ?[]const u8,
+            ?bool,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?i64,
+            ?[]const u8,
+            ?i64,
+            ?[]const u8,
+            ?i64,
         },
     );
     defer copy.deinit();
@@ -801,6 +941,22 @@ fn copyBlock(
         cartn_y_maximum,
         cartn_z_minimum,
         cartn_z_maximum,
+        cartn_missing_row_count,
+        pdb_ins_code_state,
+        has_pdb_ins_code,
+        pdb_ins_code_row_count,
+        pdb_ins_code_unreported_row_count,
+        group_pdb_atom_row_count,
+        group_pdb_hetatm_row_count,
+        group_pdb_unknown_row_count,
+        element_hydrogen_row_count,
+        element_deuterium_row_count,
+        element_heavy_atom_row_count,
+        element_unknown_type_symbol_row_count,
+        label_asym_id_count_state,
+        label_asym_id_count,
+        auth_asym_id_count_state,
+        auth_asym_id_count,
     });
     try expectCopied(1, try copy.finish());
 }
@@ -815,6 +971,14 @@ fn duplicatePolicyName(policy: DuplicatePolicy) []const u8 {
 fn numericStateName(state: atom_site.NumericState) []const u8 {
     return switch (state) {
         .unknown => "unknown",
+        .present => "present",
+    };
+}
+
+fn insertionCodeStateName(state: atom_site.InsertionCodeState) []const u8 {
+    return switch (state) {
+        .unknown => "unknown",
+        .none => "none",
         .present => "present",
     };
 }

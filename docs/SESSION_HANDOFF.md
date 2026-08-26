@@ -73,9 +73,12 @@ fast-forwarded and pushed to the private `origin` repository.
   claim.
 - An optional fixed 20-entry workflow validates the read-only local PDB mirror;
   all anchors passed with 539,531 total atom rows on 2026-08-19.
-- `core-summary-v1` resolves to a deterministic executable profile; unknown
+- The stratified 100-entry mirror batch passed again on 2026-08-26 with
+  1,000,029 atom rows and identical semantic fingerprints for jobs 1, 4, and 8
+  after the identity/composition summary expansion.
+- `core-summary-v2` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 3 fails closed on version 2, unversioned,
+- PostgreSQL schema version 4 fails closed on version 3, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -83,9 +86,10 @@ fast-forwarded and pushed to the private `origin` repository.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
   in-flight input transaction as an atomic unit, emit a cancellation summary,
   and return 130/143 respectively.
-- `core-summary-v1` additionally derives occupancy and `B_iso_or_equiv`
-  envelopes plus complete-point Cartesian bounds under the versioned contract
-  in `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is version 2.
+- `core-summary-v2` derives numeric envelopes, Cartesian bounds/missingness,
+  insertion-code and PDB-group facts, coarse element buckets, and distinct
+  asym counts under `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is
+  version 3.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are

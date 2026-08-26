@@ -1,0 +1,14 @@
+data_identity
+loop_
+_atom_site.id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.group_PDB
+_atom_site.type_symbol
+_atom_site.label_asym_id
+_atom_site.auth_asym_id
+1 . ATOM C A X
+2 ? ATOM H A X
+3 A HETATM D B X
+4 A HETATM FE C Y
+5 B OTHER X C Y
+6 C ? ? ? ?

@@ -68,7 +68,7 @@ set -e
 grep -q '"type":"load_result".*"run_id":null.*"blocks_loaded":0,"blocks_failed":2' "$work/atomic.ndjson"
 
 ./zig-out/bin/zmine load --manifest "$work/manifest.txt" --jobs 2 \
-    --profile core-summary-v1 --on-conflict replace \
+    --profile core-summary-v2 --on-conflict replace \
     >"$work/replace.ndjson" 2>"$work/replace.error"
 [[ ! -s "$work/replace.error" ]]
 [[ $(psql -X -Atqc 'select count(*) from zmine_block') == 2 ]]
@@ -77,8 +77,8 @@ grep -q '"type":"load_result".*"run_id":null.*"blocks_loaded":0,"blocks_failed":
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run_block where block_name = '1CRN'") == 3 ]]
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run_block where block_name = '1UBQ'") == 2 ]]
 [[ $(psql -X -Atqc 'select count(*) from zmine_block b join zmine_import_run_block rb on rb.run_id = b.current_import_run_id and rb.block_name = b.block_name') == 2 ]]
-[[ $(grep -c '"type":"load_block_result".*"status":"loaded".*"profile":"core-summary-v1".*"on_conflict":"replace"' "$work/replace.ndjson") == 3 ]]
-tail -n 1 "$work/replace.ndjson" | grep -q '"type":"batch_summary".*"profile":"core-summary-v1".*"on_conflict":"replace".*"succeeded":3.*"database_failed":0.*"blocks_processed":3'
+[[ $(grep -c '"type":"load_block_result".*"status":"loaded".*"profile":"core-summary-v2".*"on_conflict":"replace"' "$work/replace.ndjson") == 3 ]]
+tail -n 1 "$work/replace.ndjson" | grep -q '"type":"batch_summary".*"profile":"core-summary-v2".*"on_conflict":"replace".*"succeeded":3.*"database_failed":0.*"blocks_processed":3'
 
 single_fixture=tests/fixtures/pdb/5pti.cif.gz
 ./zig-out/bin/zmine load "$single_fixture" >"$work/single.json" 2>"$work/single.error"
@@ -86,11 +86,11 @@ single_fixture=tests/fixtures/pdb/5pti.cif.gz
 single_run=$(psql -X -Atqc "select current_import_run_id from zmine_block where block_name = '5PTI'")
 [[ -n "$single_run" ]]
 grep -q "\"run_id\":$single_run" "$work/single.json"
-grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v1".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
+grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v2".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]]
 [[ $(psql -X -Atqc "select source || '|' || conflict_policy || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]]
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|3' ]]
-[[ $(psql -X -Atqc "select tool || '|' || tool_version || '|' || profile_name || '|' || jsonb_array_length(resolved_profile -> 'source_items') from zmine_import_run where run_id = $single_run") == 'zmine|0.1.0|core-summary-v1|18' ]]
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|4' ]]
+[[ $(psql -X -Atqc "select tool || '|' || tool_version || '|' || profile_name || '|' || jsonb_array_length(resolved_profile -> 'source_items') from zmine_import_run where run_id = $single_run") == 'zmine|0.1.0|core-summary-v2|23' ]]
 [[ $(psql -X -Atqc "select block_name from zmine_import_run_block where run_id = $single_run") == '5PTI' ]]
 
 # Cancellation is observed only between input transactions. Every reported

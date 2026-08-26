@@ -74,9 +74,10 @@ test "synthetic ingest results round-trip through binary COPY" {
         \\_atom_site.id
         \\_atom_site.pdbx_PDB_model_num
         \\_atom_site.label_alt_id
-        \\1 1 .
-        \\2 1 ?
-        \\3 2 A
+        \\_atom_site.pdbx_PDB_ins_code
+        \\1 1 . .
+        \\2 1 ? .
+        \\3 2 A .
         \\
     ;
     var reader = std.Io.Reader.fixed(cif);
@@ -240,7 +241,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
 }
 
-test "PostgreSQL schema version 2 fails closed under version 3 binary" {
+test "PostgreSQL schema version 3 fails closed under version 4 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -281,7 +282,7 @@ test "PostgreSQL schema version 2 fails closed under version 3 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 2 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 3 where schema_key = 'zmine'",
         .{},
     );
 
@@ -311,7 +312,7 @@ test "PostgreSQL schema version 2 fails closed under version 3 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 2), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 3), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -532,7 +533,15 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
         \\       cartn_bounds_state, cartn_point_count,
         \\       cartn_x_minimum, cartn_x_maximum,
         \\       cartn_y_minimum, cartn_y_maximum,
-        \\       cartn_z_minimum, cartn_z_maximum
+        \\       cartn_z_minimum, cartn_z_maximum, cartn_missing_row_count,
+        \\       pdb_ins_code_state, has_pdb_ins_code, pdb_ins_code_row_count,
+        \\       pdb_ins_code_unreported_row_count,
+        \\       group_pdb_atom_row_count, group_pdb_hetatm_row_count,
+        \\       group_pdb_unknown_row_count,
+        \\       element_hydrogen_row_count, element_deuterium_row_count,
+        \\       element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
+        \\       label_asym_id_count_state, label_asym_id_count,
+        \\       auth_asym_id_count_state, auth_asym_id_count
         \\from zmine_block
         \\order by block_ordinal
     , .{});
@@ -562,6 +571,22 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
     try std.testing.expectEqualStrings("unknown", try row.get([]const u8, 20));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 21));
     inline for (22..28) |column| try std.testing.expectEqual(null, try row.get(?f64, column));
+    try std.testing.expectEqual(@as(i64, 3), try row.get(i64, 28));
+    try std.testing.expectEqualStrings("none", try row.get([]const u8, 29));
+    try std.testing.expect(!(try row.get(bool, 30)));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 31));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 32));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 33));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 34));
+    try std.testing.expectEqual(@as(i64, 3), try row.get(i64, 35));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 36));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 37));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 38));
+    try std.testing.expectEqual(@as(i64, 3), try row.get(i64, 39));
+    try std.testing.expectEqualStrings("unknown", try row.get([]const u8, 40));
+    try std.testing.expectEqual(null, try row.get(?i64, 41));
+    try std.testing.expectEqualStrings("unknown", try row.get([]const u8, 42));
+    try std.testing.expectEqual(null, try row.get(?i64, 43));
     try std.testing.expectEqual(null, try result.next());
 }
 
@@ -620,6 +645,18 @@ fn expectNumericSummaryConstraints(conn: *pg.Conn) !void {
         "update zmine_block set cartn_bounds_state = 'present', cartn_point_count = 1, cartn_x_minimum = '-Infinity', cartn_x_maximum = 1, cartn_y_minimum = 0, cartn_y_maximum = 1, cartn_z_minimum = 0, cartn_z_maximum = 1 where block_name = 'copy'",
         .{},
     ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_block set has_pdb_ins_code = true where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_block set group_pdb_unknown_row_count = atom_row_count + 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_block set label_asym_id_count_state = 'present', label_asym_id_count = null where block_name = 'copy'",
+        .{},
+    ));
     try expectAtomSummary(conn);
 }
 
@@ -669,10 +706,10 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
     try std.testing.expectEqual(null, try first.get(?i64, 3));
     try std.testing.expectEqualStrings("error", try first.get([]const u8, 4));
     try std.testing.expectEqual(@as(i64, 1), try first.get(i64, 5));
-    try std.testing.expectEqualStrings("core-summary-v1", try first.get([]const u8, 6));
-    try std.testing.expectEqualStrings("core-summary-v1", try first.get([]const u8, 7));
-    try std.testing.expectEqual(@as(i64, 18), try first.get(i64, 8));
-    try std.testing.expectEqual(@as(i64, 25), try first.get(i64, 9));
+    try std.testing.expectEqualStrings("core-summary-v2", try first.get([]const u8, 6));
+    try std.testing.expectEqualStrings("core-summary-v2", try first.get([]const u8, 7));
+    try std.testing.expectEqual(@as(i64, 23), try first.get(i64, 8));
+    try std.testing.expectEqual(@as(i64, 41), try first.get(i64, 9));
     try std.testing.expectEqualStrings("zmine-test", try first.get([]const u8, 10));
     try std.testing.expectEqualStrings("0.1.0-test", try first.get([]const u8, 11));
     try std.testing.expectEqual(zmine.postgres.schema_version, try first.get(i64, 12));
@@ -739,7 +776,7 @@ fn testImportOptions(
     return .{
         .provenance = .{
             .source = source,
-            .profile_name = "core-summary-v1",
+            .profile_name = "core-summary-v2",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },

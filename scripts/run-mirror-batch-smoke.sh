@@ -204,7 +204,7 @@ for jobs, output_path in zip((1, 4, 8), output_paths):
         "type": "batch_summary",
         "command": "inspect",
         "manifest": manifest_path,
-        "profile": "core-summary-v1",
+        "profile": "core-summary-v2",
         "on_conflict": None,
         "jobs": jobs,
         "total": len(sources),

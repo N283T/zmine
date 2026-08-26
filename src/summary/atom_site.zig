@@ -71,6 +71,65 @@ pub const ParsedNumeric = union(enum) {
     }
 };
 
+pub const InsertionCodeValue = enum {
+    absent,
+    not_applicable,
+    unknown,
+    present,
+    invalid,
+
+    pub fn fromValue(input: ?Value) InsertionCodeValue {
+        const value = input orelse return .absent;
+        return switch (value.state) {
+            .not_applicable => .not_applicable,
+            .unknown => .unknown,
+            .present => if (value.text.len == 0) .invalid else .present,
+        };
+    }
+};
+
+pub const GroupPdbValue = enum {
+    absent,
+    not_applicable,
+    unknown,
+    atom,
+    hetatm,
+    other,
+
+    pub fn fromValue(input: ?Value) GroupPdbValue {
+        const value = input orelse return .absent;
+        return switch (value.state) {
+            .not_applicable => .not_applicable,
+            .unknown => .unknown,
+            .present => if (std.mem.eql(u8, value.text, "ATOM"))
+                .atom
+            else if (std.mem.eql(u8, value.text, "HETATM"))
+                .hetatm
+            else
+                .other,
+        };
+    }
+};
+
+pub const ElementValue = enum {
+    absent,
+    not_applicable,
+    unknown,
+    hydrogen,
+    deuterium,
+    heavy,
+    other,
+
+    pub fn fromValue(input: ?Value) ElementValue {
+        const value = input orelse return .absent;
+        return switch (value.state) {
+            .not_applicable => .not_applicable,
+            .unknown => .unknown,
+            .present => classifyElement(value.text),
+        };
+    }
+};
+
 /// A null text field means that the corresponding column is absent from the
 /// loop. Numeric fields use fixed-size parsed state instead of retained text.
 pub const Row = struct {
@@ -81,6 +140,11 @@ pub const Row = struct {
     cartn_x: ParsedNumeric = .absent,
     cartn_y: ParsedNumeric = .absent,
     cartn_z: ParsedNumeric = .absent,
+    insertion_code: InsertionCodeValue = .absent,
+    group_pdb: GroupPdbValue = .absent,
+    type_symbol: ElementValue = .absent,
+    label_asym_id: ?Value = null,
+    auth_asym_id: ?Value = null,
 };
 
 pub const DiagnosticCode = enum {
@@ -91,6 +155,8 @@ pub const DiagnosticCode = enum {
     invalid_cartn_x,
     invalid_cartn_y,
     invalid_cartn_z,
+    invalid_label_asym_id,
+    invalid_auth_asym_id,
 };
 
 pub const Diagnostic = struct {
@@ -106,6 +172,8 @@ pub const Diagnostic = struct {
             .invalid_cartn_x => "Cartn_x must be a finite number",
             .invalid_cartn_y => "Cartn_y must be a finite number",
             .invalid_cartn_z => "Cartn_z must be a finite number",
+            .invalid_label_asym_id => "label_asym_id must not be empty",
+            .invalid_auth_asym_id => "auth_asym_id must not be empty",
         };
     }
 };
@@ -114,6 +182,7 @@ pub const Error = error{
     OutOfMemory,
     InvalidInteger,
     InvalidAltlocId,
+    InvalidAsymId,
     InvalidFloat,
 };
 
@@ -146,8 +215,31 @@ pub const Point = struct { x: f64, y: f64, z: f64 };
 pub const CoordinateBounds = struct {
     state: NumericState,
     point_count: u64,
+    missing_row_count: u64,
     minimum: ?Point,
     maximum: ?Point,
+};
+
+pub const InsertionCodeSummary = struct {
+    state: InsertionCodeState,
+    has_pdb_ins_code: bool,
+    pdb_ins_code_row_count: u64,
+    unreported_row_count: u64,
+};
+
+pub const InsertionCodeState = enum { unknown, none, present };
+
+pub const GroupPdbSummary = struct {
+    atom_row_count: u64,
+    hetatm_row_count: u64,
+    unknown_row_count: u64,
+};
+
+pub const ElementSummary = struct {
+    hydrogen_row_count: u64,
+    deuterium_row_count: u64,
+    heavy_atom_row_count: u64,
+    unknown_type_symbol_row_count: u64,
 };
 
 pub const Result = struct {
@@ -159,12 +251,19 @@ pub const Result = struct {
     occupancy: OccupancyEnvelope,
     b_iso_or_equiv: BFactorEnvelope,
     cartn_bounds: CoordinateBounds,
+    insertion_code: InsertionCodeSummary,
+    group_pdb: GroupPdbSummary,
+    element: ElementSummary,
+    label_asym_id_count: ModelCount,
+    auth_asym_id_count: ModelCount,
 };
 
 pub const Accumulator = struct {
     allocator: std.mem.Allocator,
     model_numbers: std.AutoHashMapUnmanaged(i64, void) = .empty,
     altloc_ids: std.StringHashMapUnmanaged(void) = .empty,
+    label_asym_ids: std.StringHashMapUnmanaged(void) = .empty,
+    auth_asym_ids: std.StringHashMapUnmanaged(void) = .empty,
     row_count: u64 = 0,
     altloc_row_count: u64 = 0,
     occupancy_value_count: u64 = 0,
@@ -179,6 +278,16 @@ pub const Accumulator = struct {
     cartn_row_count: u64 = 0,
     cartn_minimum: Point = .{ .x = 0, .y = 0, .z = 0 },
     cartn_maximum: Point = .{ .x = 0, .y = 0, .z = 0 },
+    insertion_code_value_row_count: u64 = 0,
+    insertion_code_not_applicable_row_count: u64 = 0,
+    insertion_code_unreported_row_count: u64 = 0,
+    atom_group_row_count: u64 = 0,
+    hetatm_group_row_count: u64 = 0,
+    unknown_group_row_count: u64 = 0,
+    hydrogen_row_count: u64 = 0,
+    deuterium_row_count: u64 = 0,
+    heavy_atom_row_count: u64 = 0,
+    unknown_type_symbol_row_count: u64 = 0,
     last_diagnostic: ?Diagnostic = null,
 
     pub fn init(allocator: std.mem.Allocator) Accumulator {
@@ -189,6 +298,12 @@ pub const Accumulator = struct {
         var iterator = self.altloc_ids.keyIterator();
         while (iterator.next()) |key| self.allocator.free(key.*);
         self.altloc_ids.deinit(self.allocator);
+        var label_iterator = self.label_asym_ids.keyIterator();
+        while (label_iterator.next()) |key| self.allocator.free(key.*);
+        self.label_asym_ids.deinit(self.allocator);
+        var auth_iterator = self.auth_asym_ids.keyIterator();
+        while (auth_iterator.next()) |key| self.allocator.free(key.*);
+        self.auth_asym_ids.deinit(self.allocator);
         self.model_numbers.deinit(self.allocator);
         self.* = undefined;
     }
@@ -214,6 +329,9 @@ pub const Accumulator = struct {
                 return self.fail(.invalid_altloc_id, value.location, error.InvalidAltlocId);
             } else value.text,
         } else null;
+
+        const label_asym_id = try self.presentCodeOrFail(row.label_asym_id, .invalid_label_asym_id);
+        const auth_asym_id = try self.presentCodeOrFail(row.auth_asym_id, .invalid_auth_asym_id);
 
         const occupancy = try self.numericOrFail(row.occupancy, .invalid_occupancy);
         const b_iso = try self.numericOrFail(row.b_iso_or_equiv, .invalid_b_iso_or_equiv);
@@ -254,6 +372,14 @@ pub const Accumulator = struct {
             !self.altloc_ids.contains(id)
         else
             false;
+        const label_asym_is_new = if (label_asym_id) |id|
+            !self.label_asym_ids.contains(id)
+        else
+            false;
+        const auth_asym_is_new = if (auth_asym_id) |id|
+            !self.auth_asym_ids.contains(id)
+        else
+            false;
 
         // Complete all fallible work before changing semantic state. Capacity
         // growth after a failed call is harmless; counts and distinct values
@@ -263,13 +389,33 @@ pub const Accumulator = struct {
         else
             null;
         errdefer if (owned_altloc) |id| self.allocator.free(id);
+        var owned_label_asym: ?[]u8 = if (label_asym_is_new)
+            try self.allocator.dupe(u8, label_asym_id.?)
+        else
+            null;
+        errdefer if (owned_label_asym) |id| self.allocator.free(id);
+        var owned_auth_asym: ?[]u8 = if (auth_asym_is_new)
+            try self.allocator.dupe(u8, auth_asym_id.?)
+        else
+            null;
+        errdefer if (owned_auth_asym) |id| self.allocator.free(id);
         if (model_is_new) try self.model_numbers.ensureUnusedCapacity(self.allocator, 1);
         if (altloc_is_new) try self.altloc_ids.ensureUnusedCapacity(self.allocator, 1);
+        if (label_asym_is_new) try self.label_asym_ids.ensureUnusedCapacity(self.allocator, 1);
+        if (auth_asym_is_new) try self.auth_asym_ids.ensureUnusedCapacity(self.allocator, 1);
 
         if (model_is_new) self.model_numbers.putAssumeCapacityNoClobber(parsed_model.?, {});
         if (altloc_is_new) {
             self.altloc_ids.putAssumeCapacityNoClobber(owned_altloc.?, {});
             owned_altloc = null;
+        }
+        if (label_asym_is_new) {
+            self.label_asym_ids.putAssumeCapacityNoClobber(owned_label_asym.?, {});
+            owned_label_asym = null;
+        }
+        if (auth_asym_is_new) {
+            self.auth_asym_ids.putAssumeCapacityNoClobber(owned_auth_asym.?, {});
+            owned_auth_asym = null;
         }
         if (altloc != null) self.altloc_row_count += 1;
         if (occupancy) |value| {
@@ -299,6 +445,22 @@ pub const Accumulator = struct {
                 .{ .x = cartn_x.?, .y = cartn_y.?, .z = cartn_z.? },
             );
         }
+        switch (row.insertion_code) {
+            .present => self.insertion_code_value_row_count += 1,
+            .not_applicable => self.insertion_code_not_applicable_row_count += 1,
+            .absent, .unknown, .invalid => self.insertion_code_unreported_row_count += 1,
+        }
+        switch (row.group_pdb) {
+            .atom => self.atom_group_row_count += 1,
+            .hetatm => self.hetatm_group_row_count += 1,
+            .absent, .not_applicable, .unknown, .other => self.unknown_group_row_count += 1,
+        }
+        switch (row.type_symbol) {
+            .hydrogen => self.hydrogen_row_count += 1,
+            .deuterium => self.deuterium_row_count += 1,
+            .heavy => self.heavy_atom_row_count += 1,
+            .absent, .not_applicable, .unknown, .other => self.unknown_type_symbol_row_count += 1,
+        }
         self.row_count += 1;
     }
 
@@ -315,6 +477,11 @@ pub const Accumulator = struct {
             .occupancy = occupancyResult(self),
             .b_iso_or_equiv = bFactorResult(self),
             .cartn_bounds = coordinateResult(self),
+            .insertion_code = insertionCodeResult(self),
+            .group_pdb = groupPdbResult(self),
+            .element = elementResult(self),
+            .label_asym_id_count = distinctCount(&self.label_asym_ids),
+            .auth_asym_id_count = distinctCount(&self.auth_asym_ids),
         };
     }
 
@@ -341,6 +508,21 @@ pub const Accumulator = struct {
             .absent, .missing => null,
             .present => |present| present.value,
             .invalid => |location| self.fail(code, location, error.InvalidFloat),
+        };
+    }
+
+    fn presentCodeOrFail(
+        self: *Accumulator,
+        input: ?Value,
+        code: DiagnosticCode,
+    ) Error!?[]const u8 {
+        const value = input orelse return null;
+        return switch (value.state) {
+            .not_applicable, .unknown => null,
+            .present => if (value.text.len == 0)
+                self.fail(code, value.location, error.InvalidAsymId)
+            else
+                value.text,
         };
     }
 };
@@ -404,9 +586,57 @@ fn coordinateResult(self: *const Accumulator) CoordinateBounds {
     return .{
         .state = state(self.cartn_row_count),
         .point_count = self.cartn_row_count,
+        .missing_row_count = self.row_count - self.cartn_row_count,
         .minimum = if (self.cartn_row_count == 0) null else self.cartn_minimum,
         .maximum = if (self.cartn_row_count == 0) null else self.cartn_maximum,
     };
+}
+
+fn insertionCodeResult(self: *const Accumulator) InsertionCodeSummary {
+    return .{
+        .state = if (self.insertion_code_value_row_count != 0)
+            .present
+        else if (self.row_count != 0 and self.insertion_code_not_applicable_row_count == self.row_count)
+            .none
+        else
+            .unknown,
+        .has_pdb_ins_code = self.insertion_code_value_row_count != 0,
+        .pdb_ins_code_row_count = self.insertion_code_value_row_count,
+        .unreported_row_count = self.insertion_code_unreported_row_count,
+    };
+}
+
+fn groupPdbResult(self: *const Accumulator) GroupPdbSummary {
+    return .{
+        .atom_row_count = self.atom_group_row_count,
+        .hetatm_row_count = self.hetatm_group_row_count,
+        .unknown_row_count = self.unknown_group_row_count,
+    };
+}
+
+fn elementResult(self: *const Accumulator) ElementSummary {
+    return .{
+        .hydrogen_row_count = self.hydrogen_row_count,
+        .deuterium_row_count = self.deuterium_row_count,
+        .heavy_atom_row_count = self.heavy_atom_row_count,
+        .unknown_type_symbol_row_count = self.unknown_type_symbol_row_count,
+    };
+}
+
+fn distinctCount(values: *const std.StringHashMapUnmanaged(void)) ModelCount {
+    return if (values.count() == 0) .unknown else .{ .present = values.count() };
+}
+
+fn classifyElement(text: []const u8) ElementValue {
+    if (std.ascii.eqlIgnoreCase(text, "H")) return .hydrogen;
+    if (std.ascii.eqlIgnoreCase(text, "D")) return .deuterium;
+    const heavy_symbols = [_][]const u8{
+        "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
+    };
+    for (heavy_symbols) |symbol| {
+        if (std.ascii.eqlIgnoreCase(text, symbol)) return .heavy;
+    }
+    return .other;
 }
 
 fn canonicalZero(value: f64) f64 {
@@ -477,6 +707,13 @@ fn expectUnknownModelCount(result_value: Result) !void {
     try std.testing.expect(result_value.model_count == .unknown);
 }
 
+fn expectPresentCount(expected: usize, actual: ModelCount) !void {
+    switch (actual) {
+        .unknown => return error.TestUnexpectedResult,
+        .present => |count| try std.testing.expectEqual(expected, count),
+    }
+}
+
 test "synthetic atom summary counts distinct models and alternate locations" {
     var accumulator = Accumulator.init(std.testing.allocator);
     defer accumulator.deinit();
@@ -518,6 +755,63 @@ test "synthetic all-null model column yields unknown model count" {
     try std.testing.expect(!actual.has_altloc);
     try std.testing.expectEqual(0, actual.altloc_id_count);
     try std.testing.expectEqual(0, actual.altloc_row_count);
+}
+
+test "identity and composition facts partition every atom row" {
+    var accumulator = Accumulator.init(std.testing.allocator);
+    defer accumulator.deinit();
+
+    const Inputs = struct {
+        ins: Value,
+        group: Value,
+        element: Value,
+        label: Value,
+        auth: Value,
+    };
+    const inputs = [_]Inputs{
+        .{ .ins = Value.notApplicable(), .group = Value.present("ATOM"), .element = Value.present("C"), .label = Value.present("A"), .auth = Value.present("X") },
+        .{ .ins = Value.unknown(), .group = Value.present("ATOM"), .element = Value.present("H"), .label = Value.present("A"), .auth = Value.present("X") },
+        .{ .ins = Value.present("A"), .group = Value.present("HETATM"), .element = Value.present("D"), .label = Value.present("B"), .auth = Value.present("X") },
+        .{ .ins = Value.present("A"), .group = Value.present("HETATM"), .element = Value.present("FE"), .label = Value.present("C"), .auth = Value.present("Y") },
+        .{ .ins = Value.present("B"), .group = Value.present("OTHER"), .element = Value.present("X"), .label = Value.present("C"), .auth = Value.present("Y") },
+        .{ .ins = Value.present("C"), .group = Value.unknown(), .element = Value.unknown(), .label = Value.unknown(), .auth = Value.unknown() },
+    };
+    for (inputs) |input| try accumulator.addRow(.{
+        .insertion_code = InsertionCodeValue.fromValue(input.ins),
+        .group_pdb = GroupPdbValue.fromValue(input.group),
+        .type_symbol = ElementValue.fromValue(input.element),
+        .label_asym_id = input.label,
+        .auth_asym_id = input.auth,
+    });
+
+    const actual = accumulator.result();
+    try std.testing.expectEqual(InsertionCodeState.present, actual.insertion_code.state);
+    try std.testing.expect(actual.insertion_code.has_pdb_ins_code);
+    try std.testing.expectEqual(4, actual.insertion_code.pdb_ins_code_row_count);
+    try std.testing.expectEqual(1, actual.insertion_code.unreported_row_count);
+    try std.testing.expectEqual(2, actual.group_pdb.atom_row_count);
+    try std.testing.expectEqual(2, actual.group_pdb.hetatm_row_count);
+    try std.testing.expectEqual(2, actual.group_pdb.unknown_row_count);
+    try std.testing.expectEqual(1, actual.element.hydrogen_row_count);
+    try std.testing.expectEqual(1, actual.element.deuterium_row_count);
+    try std.testing.expectEqual(2, actual.element.heavy_atom_row_count);
+    try std.testing.expectEqual(2, actual.element.unknown_type_symbol_row_count);
+    try std.testing.expectEqual(6, actual.cartn_bounds.missing_row_count);
+    try expectPresentCount(3, actual.label_asym_id_count);
+    try expectPresentCount(2, actual.auth_asym_id_count);
+}
+
+test "explicit not-applicable insertion codes produce known none" {
+    var accumulator = Accumulator.init(std.testing.allocator);
+    defer accumulator.deinit();
+
+    try accumulator.addRow(.{ .insertion_code = .not_applicable });
+    try accumulator.addRow(.{ .insertion_code = .not_applicable });
+    const actual = accumulator.result().insertion_code;
+    try std.testing.expectEqual(InsertionCodeState.none, actual.state);
+    try std.testing.expect(!actual.has_pdb_ins_code);
+    try std.testing.expectEqual(0, actual.pdb_ins_code_row_count);
+    try std.testing.expectEqual(0, actual.unreported_row_count);
 }
 
 test "synthetic absent model column yields unknown model count" {
@@ -613,6 +907,15 @@ test "invalid values return typed errors and preserve source location" {
     try std.testing.expectEqual(DiagnosticCode.invalid_altloc_id, altloc_diagnostic.code);
     try std.testing.expectEqual(altloc_location, altloc_diagnostic.location.?);
     try std.testing.expectEqualStrings("alternate-location identifier must not be empty", altloc_diagnostic.message());
+
+    const asym_location: tokenizer.Location = .{ .byte_offset = 91, .line = 6, .column = 9 };
+    try std.testing.expectError(error.InvalidAsymId, accumulator.addRow(.{
+        .label_asym_id = .{ .state = .present, .text = "", .location = asym_location },
+    }));
+    const asym_diagnostic = accumulator.diagnostic().?;
+    try std.testing.expectEqual(DiagnosticCode.invalid_label_asym_id, asym_diagnostic.code);
+    try std.testing.expectEqual(asym_location, asym_diagnostic.location.?);
+    try std.testing.expectEqualStrings("label_asym_id must not be empty", asym_diagnostic.message());
     try std.testing.expectEqual(0, accumulator.result().row_count);
 }
 
@@ -639,19 +942,25 @@ fn addRowsWithAllocationFailures(allocator: std.mem.Allocator) !void {
     try accumulator.addRow(.{
         .model_num = Value.present("1"),
         .altloc_id = Value.present("A"),
+        .insertion_code = .not_applicable,
+        .group_pdb = .atom,
+        .type_symbol = .heavy,
+        .label_asym_id = Value.present("L1"),
+        .auth_asym_id = Value.present("A1"),
     });
     const before = accumulator.result();
 
     accumulator.addRow(.{
         .model_num = Value.present("2"),
         .altloc_id = Value.present("B"),
+        .insertion_code = .present,
+        .group_pdb = .hetatm,
+        .type_symbol = .deuterium,
+        .label_asym_id = Value.present("L2"),
+        .auth_asym_id = Value.present("A2"),
     }) catch |err| {
         const after_failure = accumulator.result();
-        try std.testing.expectEqual(before.row_count, after_failure.row_count);
-        try std.testing.expectEqual(before.model_count, after_failure.model_count);
-        try std.testing.expectEqual(before.has_altloc, after_failure.has_altloc);
-        try std.testing.expectEqual(before.altloc_id_count, after_failure.altloc_id_count);
-        try std.testing.expectEqual(before.altloc_row_count, after_failure.altloc_row_count);
+        try std.testing.expectEqual(before, after_failure);
         return err;
     };
 
@@ -660,6 +969,11 @@ fn addRowsWithAllocationFailures(allocator: std.mem.Allocator) !void {
     try expectPresentModelCount(2, complete);
     try std.testing.expectEqual(2, complete.altloc_id_count);
     try std.testing.expectEqual(2, complete.altloc_row_count);
+    try expectPresentCount(2, complete.label_asym_id_count);
+    try expectPresentCount(2, complete.auth_asym_id_count);
+    try std.testing.expectEqual(InsertionCodeState.present, complete.insertion_code.state);
+    try std.testing.expectEqual(1, complete.group_pdb.hetatm_row_count);
+    try std.testing.expectEqual(1, complete.element.deuterium_row_count);
 }
 
 test "allocator failure does not partially add an atom row" {

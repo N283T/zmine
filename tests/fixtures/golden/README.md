@@ -9,10 +9,11 @@ Each `real/<entry>.json` is the deterministic M0 result for the corresponding
 - the contracted `atom_site` summary; and
 - per-model/per-altloc counts used as independent cross-checks.
 
-The summary also records occupancy and `B_iso_or_equiv` envelopes and the
-complete-point Cartesian bounding box. All five committed entries have finite
-values for these items on every atom row; their exact values are pinned in the
-JSON and exercised independently by Zig and PostgreSQL integration tests.
+The summary also records numeric envelopes, the Cartesian bounding box and
+missingness, insertion-code presence, PDB group buckets, coarse element
+buckets, and distinct label/auth asym counts. All five committed entries have
+complete finite coordinates; their exact derived values are pinned in the JSON
+and exercised independently by Zig and PostgreSQL integration tests.
 
 The expected summary facts are:
 

@@ -10,8 +10,8 @@ const large_cif = @import("large_cif");
 
 // Budget derivation (requested bytes, not allocator implementation overhead):
 // - tokenizer's longest fixed-width token buffer: less than 64 bytes;
-// - nine copied loop headers and projection/column arrays: less than 8 KiB;
-// - two fixed-cardinality model/altloc hash maps: less than 4 KiB;
+// - eleven copied loop headers and projection/column arrays: less than 8 KiB;
+// - four fixed-cardinality model/altloc/asym hash maps: less than 4 KiB;
 // - one block/result and bounded transient row fields: less than 4 KiB.
 // 64 KiB deliberately leaves substantial constant headroom while remaining
 // independent of the row count. The GeneratedReader's 4 KiB byte buffer is
@@ -148,8 +148,19 @@ fn selectedSummary(row_count: u64) !Snapshot {
     try std.testing.expectEqual(row_count, summary.b_iso_or_equiv.value_count);
     try std.testing.expectEqual(@as(f64, 20), summary.b_iso_or_equiv.mean.?);
     try std.testing.expectEqual(row_count, summary.cartn_bounds.point_count);
+    try std.testing.expectEqual(0, summary.cartn_bounds.missing_row_count);
     try std.testing.expectEqual(@as(f64, 1), summary.cartn_bounds.minimum.?.x);
     try std.testing.expectEqual(@as(f64, 3), summary.cartn_bounds.maximum.?.z);
+    try std.testing.expectEqual(row_count, summary.group_pdb.unknown_row_count);
+    try std.testing.expectEqual(row_count, summary.element.heavy_atom_row_count);
+    switch (summary.label_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(1, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
+    switch (summary.auth_asym_id_count) {
+        .present => |count| try std.testing.expectEqual(1, count),
+        .unknown => return error.TestUnexpectedResult,
+    }
     try std.testing.expectEqual(try large_cif.byteCount(row_count), generated.bytes_emitted);
 
     results.deinit();
@@ -174,8 +185,8 @@ fn rejectedProjection(row_count: u64) !Snapshot {
     var values: u64 = 0;
     while (try parser.next()) |event| switch (event) {
         .loop_start => |loop| {
-            try std.testing.expectEqual(9, loop.headers.len);
-            try parser.setProjection(&.{ false, false, false, false, false, false, false, false, false });
+            try std.testing.expectEqual(11, loop.headers.len);
+            try parser.setProjection(&.{ false, false, false, false, false, false, false, false, false, false, false });
         },
         .loop_value => values += 1,
         .loop_row_end => rows += 1,

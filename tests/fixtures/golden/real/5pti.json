@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "source": {
     "file": "tests/fixtures/pdb/5pti.cif.gz",
     "sha256": "696c5f1c04d2633bb268615bb10bfd539d145eec63be363fa3638ed3320ce220",
@@ -173,6 +173,7 @@
     "cartn_bounds": {
       "state": "present",
       "point_count": 1104,
+      "missing_row_count": 0,
       "minimum": {
         "x": 15.833,
         "y": -4.018,
@@ -183,6 +184,29 @@
         "y": 24.661,
         "z": 18.071
       }
+    },
+    "pdb_ins_code_state": "unknown",
+    "has_pdb_ins_code": false,
+    "pdb_ins_code_row_count": 0,
+    "pdb_ins_code_unreported_row_count": 1104,
+    "group_pdb": {
+      "atom_row_count": 909,
+      "hetatm_row_count": 195,
+      "unknown_row_count": 0
+    },
+    "element": {
+      "hydrogen_row_count": 344,
+      "deuterium_row_count": 229,
+      "heavy_atom_row_count": 530,
+      "unknown_type_symbol_row_count": 1
+    },
+    "label_asym_id_count": {
+      "state": "present",
+      "value": 4
+    },
+    "auth_asym_id_count": {
+      "state": "present",
+      "value": 1
     }
   },
   "oracle_cross_checks": {
@@ -192,6 +216,16 @@
     "altloc_row_counts": {
       "A": 17,
       "B": 17
+    },
+    "group_pdb_row_counts": {
+      "ATOM": 909,
+      "HETATM": 195
+    },
+    "element_row_counts": {
+      "deuterium": 229,
+      "heavy": 530,
+      "hydrogen": 344,
+      "unknown": 1
     }
   }
 }
