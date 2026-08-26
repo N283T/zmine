@@ -33,7 +33,7 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]]
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]]
-grep -q '"schema_version":3' "$tmp_root/inspect.json"
+grep -q '"schema_version":4' "$tmp_root/inspect.json"
 
 "$zmine" inspect tests/fixtures/synthetic/valid/atom_identity_summary.cif \
     >"$tmp_root/identity.json"
@@ -43,7 +43,13 @@ grep -q '"element":{"hydrogen_row_count":1,"deuterium_row_count":1,"heavy_atom_r
 grep -q '"label_asym_id_count":{"state":"present","value":3},"auth_asym_id_count":{"state":"present","value":2}' "$tmp_root/identity.json"
 
 "$zmine" profile show >"$tmp_root/profile.json"
-grep -q '"type":"resolved_profile","name":"core-summary-v2"' "$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v3"' "$tmp_root/profile.json"
+
+"$zmine" inspect tests/fixtures/synthetic/valid/metadata_annotations.cif \
+    >"$tmp_root/metadata.json"
+grep -q '"struct_conn":{"state":"reported","row_count":4' "$tmp_root/metadata.json"
+grep -q '"conn_type":"metal_coordination","label_asym_id_a":"A","label_asym_id_b":"L"' "$tmp_root/metadata.json"
+grep -q '"unobserved_atoms":{"state":"reported","row_count":3' "$tmp_root/metadata.json"
 
 # Profile resolution must happen before trying to open an input or database.
 expect_profile_input="$tmp_root/does-not-exist.cif"

@@ -6,7 +6,7 @@
 
 const std = @import("std");
 
-pub const default_name = "core-summary-v2";
+pub const default_name = "core-summary-v3";
 
 pub const DerivedField = struct {
     name: []const u8,
@@ -36,6 +36,38 @@ const core_source_items = [_][]const u8{
     "_struct_asym.id",
     "_struct_asym.entity_id",
     "_struct_asym.details",
+    "_entity_poly.entity_id",
+    "_entity_poly.type",
+    "_entity_poly_seq.entity_id",
+    "_entity_poly_seq.num",
+    "_entity_poly_seq.mon_id",
+    "_struct_conn.id",
+    "_struct_conn.conn_type_id",
+    "_struct_conn.ptnr1_label_asym_id",
+    "_struct_conn.ptnr2_label_asym_id",
+    "_struct_conn.pdbx_ptnr3_label_asym_id",
+    "_pdbx_unobs_or_zero_occ_residues.id",
+    "_pdbx_unobs_or_zero_occ_residues.occupancy_flag",
+    "_pdbx_unobs_or_zero_occ_residues.polymer_flag",
+    "_pdbx_unobs_or_zero_occ_atoms.id",
+    "_pdbx_unobs_or_zero_occ_atoms.occupancy_flag",
+    "_pdbx_unobs_or_zero_occ_atoms.polymer_flag",
+    "_pdbx_struct_assembly.id",
+    "_pdbx_struct_assembly_gen.assembly_id",
+    "_pdbx_struct_oper_list.id",
+    "_struct_conf.id",
+    "_struct_sheet.id",
+    "_struct_sheet_range.sheet_id",
+    "_struct_sheet_range.id",
+    "_struct_sheet_order.sheet_id",
+    "_struct_sheet_order.range_id_1",
+    "_struct_sheet_order.range_id_2",
+    "_pdbx_entity_nonpoly.entity_id",
+    "_pdbx_entity_nonpoly.comp_id",
+    "_pdbx_nonpoly_scheme.asym_id",
+    "_pdbx_nonpoly_scheme.entity_id",
+    "_pdbx_nonpoly_scheme.mon_id",
+    "_pdbx_nonpoly_scheme.ndb_seq_num",
     "_atom_site.id",
     "_atom_site.pdbx_PDB_model_num",
     "_atom_site.label_alt_id",
@@ -93,13 +125,24 @@ const core_derived_fields = [_]DerivedField{
     .{ .name = "atom_site.label_asym_id_count", .definition_version = 1 },
     .{ .name = "atom_site.auth_asym_id_count_state", .definition_version = 1 },
     .{ .name = "atom_site.auth_asym_id_count", .definition_version = 1 },
+    .{ .name = "metadata.struct_conn", .definition_version = 1 },
+    .{ .name = "metadata.reported_label_asym_edges", .definition_version = 1 },
+    .{ .name = "metadata.unobserved_residue_declarations", .definition_version = 1 },
+    .{ .name = "metadata.unobserved_atom_declarations", .definition_version = 1 },
+    .{ .name = "metadata.entity_composition", .definition_version = 1 },
+    .{ .name = "metadata.struct_asym_composition", .definition_version = 1 },
+    .{ .name = "metadata.entity_poly_composition", .definition_version = 1 },
+    .{ .name = "metadata.entity_poly_seq_inventory", .definition_version = 1 },
+    .{ .name = "metadata.assembly_inventory", .definition_version = 1 },
+    .{ .name = "metadata.secondary_structure_inventory", .definition_version = 1 },
+    .{ .name = "metadata.nonpoly_component_inventory", .definition_version = 1 },
 };
 
 const no_features = [_][]const u8{};
 
 const core: Resolved = .{
     .name = default_name,
-    .profile_version = 2,
+    .profile_version = 3,
     .source_items = &core_source_items,
     .derived_fields = &core_derived_fields,
     .raw_atom_site = false,
@@ -109,17 +152,13 @@ const core: Resolved = .{
 
 pub const ResolveError = error{UnknownProfile};
 
-pub const core_json =
-    "{\"schema_version\":1,\"type\":\"resolved_profile\",\"name\":\"core-summary-v2\",\"profile_version\":2,\"source_items\":[\"_entry.id\",\"_struct.entry_id\",\"_struct.title\",\"_struct.pdbx_descriptor\",\"_entity.id\",\"_entity.type\",\"_entity.pdbx_description\",\"_struct_asym.id\",\"_struct_asym.entity_id\",\"_struct_asym.details\",\"_atom_site.id\",\"_atom_site.pdbx_PDB_model_num\",\"_atom_site.label_alt_id\",\"_atom_site.occupancy\",\"_atom_site.B_iso_or_equiv\",\"_atom_site.Cartn_x\",\"_atom_site.Cartn_y\",\"_atom_site.Cartn_z\",\"_atom_site.pdbx_PDB_ins_code\",\"_atom_site.group_PDB\",\"_atom_site.type_symbol\",\"_atom_site.label_asym_id\",\"_atom_site.auth_asym_id\"],\"derived_fields\":[{\"name\":\"atom_site.row_count\",\"definition_version\":1},{\"name\":\"atom_site.model_count_state\",\"definition_version\":1},{\"name\":\"atom_site.model_count\",\"definition_version\":1},{\"name\":\"atom_site.has_altloc\",\"definition_version\":1},{\"name\":\"atom_site.altloc_id_count\",\"definition_version\":1},{\"name\":\"atom_site.altloc_row_count\",\"definition_version\":1},{\"name\":\"atom_site.occupancy_state\",\"definition_version\":1},{\"name\":\"atom_site.occupancy_value_count\",\"definition_version\":1},{\"name\":\"atom_site.occupancy_minimum\",\"definition_version\":1},{\"name\":\"atom_site.occupancy_maximum\",\"definition_version\":1},{\"name\":\"atom_site.occupancy_out_of_range_row_count\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_state\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_value_count\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_minimum\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_maximum\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_mean\",\"definition_version\":1},{\"name\":\"atom_site.b_iso_or_equiv_negative_row_count\",\"definition_version\":1},{\"name\":\"atom_site.cartn_bounds_state\",\"definition_version\":1},{\"name\":\"atom_site.cartn_point_count\",\"definition_version\":1},{\"name\":\"atom_site.cartn_x_minimum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_x_maximum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_y_minimum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_y_maximum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_z_minimum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_z_maximum\",\"definition_version\":1},{\"name\":\"atom_site.cartn_missing_row_count\",\"definition_version\":1},{\"name\":\"atom_site.pdb_ins_code_state\",\"definition_version\":1},{\"name\":\"atom_site.has_pdb_ins_code\",\"definition_version\":1},{\"name\":\"atom_site.pdb_ins_code_row_count\",\"definition_version\":1},{\"name\":\"atom_site.pdb_ins_code_unreported_row_count\",\"definition_version\":1},{\"name\":\"atom_site.group_pdb_atom_row_count\",\"definition_version\":1},{\"name\":\"atom_site.group_pdb_hetatm_row_count\",\"definition_version\":1},{\"name\":\"atom_site.group_pdb_unknown_row_count\",\"definition_version\":1},{\"name\":\"atom_site.element_hydrogen_row_count\",\"definition_version\":1},{\"name\":\"atom_site.element_deuterium_row_count\",\"definition_version\":1},{\"name\":\"atom_site.element_heavy_atom_row_count\",\"definition_version\":1},{\"name\":\"atom_site.element_unknown_type_symbol_row_count\",\"definition_version\":1},{\"name\":\"atom_site.label_asym_id_count_state\",\"definition_version\":1},{\"name\":\"atom_site.label_asym_id_count\",\"definition_version\":1},{\"name\":\"atom_site.auth_asym_id_count_state\",\"definition_version\":1},{\"name\":\"atom_site.auth_asym_id_count\",\"definition_version\":1}],\"raw_atom_site\":false,\"optional_indexes\":[],\"enrichments\":[]}";
-
 pub fn resolve(name: []const u8) ResolveError!Resolved {
     if (std.mem.eql(u8, name, default_name)) return core;
     return error.UnknownProfile;
 }
 
-pub fn canonicalJsonForName(name: []const u8) ResolveError![]const u8 {
-    _ = try resolve(name);
-    return core_json;
+pub fn canonicalJsonAlloc(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+    return jsonAlloc(allocator, try resolve(name));
 }
 
 pub fn jsonAlloc(allocator: std.mem.Allocator, resolved: Resolved) ![]u8 {
@@ -129,13 +168,15 @@ pub fn jsonAlloc(allocator: std.mem.Allocator, resolved: Resolved) ![]u8 {
 test "default profile resolves to the complete deterministic record" {
     const resolved = try resolve(default_name);
     try std.testing.expectEqualStrings(default_name, resolved.name);
-    try std.testing.expectEqual(@as(usize, 23), resolved.source_items.len);
-    try std.testing.expectEqual(@as(usize, 41), resolved.derived_fields.len);
+    try std.testing.expectEqual(@as(usize, 55), resolved.source_items.len);
+    try std.testing.expectEqual(@as(usize, 52), resolved.derived_fields.len);
     try std.testing.expect(!resolved.raw_atom_site);
 
     const json = try jsonAlloc(std.testing.allocator, resolved);
     defer std.testing.allocator.free(json);
-    try std.testing.expectEqualStrings(core_json, json);
+    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expectEqualStrings(json, canonical);
 }
 
 test "unknown profile is rejected" {

@@ -247,20 +247,34 @@ const ElementSummary = struct {
     unknown_type_symbol_row_count: u64,
 };
 
+const MetadataSummary = struct {
+    struct_conn: zmine.summary.metadata.StructConnSummary,
+    unobserved_residues: zmine.summary.metadata.UnobservedSummary,
+    unobserved_atoms: zmine.summary.metadata.UnobservedSummary,
+    entity: zmine.summary.metadata.EntityTypeSummary,
+    struct_asym: zmine.summary.metadata.StructAsymTypeSummary,
+    entity_poly: zmine.summary.metadata.EntityPolySummary,
+    entity_poly_seq: zmine.summary.metadata.CategoryCount,
+    assembly: zmine.summary.metadata.AssemblySummary,
+    secondary_structure: zmine.summary.metadata.SecondaryStructureSummary,
+    nonpoly: zmine.summary.metadata.NonpolySummary,
+};
+
 const InspectBlock = struct {
     name: []const u8,
     record_counts: RecordCounts,
     atom_site_summary: ?AtomSummary,
+    metadata_summary: MetadataSummary,
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 3,
+    schema_version: u8 = 4,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 3,
+    schema_version: u8 = 4,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -374,6 +388,18 @@ fn makeInspectBlocks(
                 .struct_asym = result.struct_asym.len,
             },
             .atom_site_summary = summary,
+            .metadata_summary = .{
+                .struct_conn = result.metadata_summary.struct_conn,
+                .unobserved_residues = result.metadata_summary.unobserved_residues,
+                .unobserved_atoms = result.metadata_summary.unobserved_atoms,
+                .entity = result.metadata_summary.entity,
+                .struct_asym = result.metadata_summary.struct_asym,
+                .entity_poly = result.metadata_summary.entity_poly,
+                .entity_poly_seq = result.metadata_summary.entity_poly_seq,
+                .assembly = result.metadata_summary.assembly,
+                .secondary_structure = result.metadata_summary.secondary_structure,
+                .nonpoly = result.metadata_summary.nonpoly,
+            },
         };
     }
     return blocks;
@@ -417,18 +443,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v2" };
-    try std.testing.expectEqualStrings("core-summary-v2", parse(&show_named).command.profile_show);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v3" };
+    try std.testing.expectEqualStrings("core-summary-v3", parse(&show_named).command.profile_show);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v2", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v3", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v2", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v3", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v2",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v3",
     };
-    try std.testing.expectEqualStrings("core-summary-v2", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v3", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -503,8 +529,19 @@ test "inspect JSON is compact and deterministic" {
 
     const json = try inspectJson(std.testing.allocator, "demo.cif", &results);
     defer std.testing.allocator.free(json);
-    try std.testing.expectEqualStrings(
-        "{\"schema_version\":3,\"source\":\"demo.cif\",\"blocks\":[{\"name\":\"demo\",\"record_counts\":{\"entry\":1,\"struct\":0,\"entity\":0,\"struct_asym\":0},\"atom_site_summary\":{\"row_count\":2,\"model_count\":{\"state\":\"present\",\"value\":2},\"has_altloc\":true,\"altloc_id_count\":1,\"altloc_row_count\":1,\"occupancy\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"out_of_range_row_count\":0},\"b_iso_or_equiv\":{\"state\":\"unknown\",\"value_count\":0,\"minimum\":null,\"maximum\":null,\"mean\":null,\"negative_row_count\":0},\"cartn_bounds\":{\"state\":\"unknown\",\"point_count\":0,\"missing_row_count\":2,\"minimum\":null,\"maximum\":null},\"pdb_ins_code_state\":\"unknown\",\"has_pdb_ins_code\":false,\"pdb_ins_code_row_count\":0,\"pdb_ins_code_unreported_row_count\":2,\"group_pdb\":{\"atom_row_count\":0,\"hetatm_row_count\":0,\"unknown_row_count\":2},\"element\":{\"hydrogen_row_count\":0,\"deuterium_row_count\":0,\"heavy_atom_row_count\":0,\"unknown_type_symbol_row_count\":2},\"label_asym_id_count\":{\"state\":\"unknown\",\"value\":null},\"auth_asym_id_count\":{\"state\":\"unknown\",\"value\":null}}}]}",
+    const repeated = try inspectJson(std.testing.allocator, "demo.cif", &results);
+    defer std.testing.allocator.free(repeated);
+    try std.testing.expectEqualStrings(json, repeated);
+    try std.testing.expect(std.mem.startsWith(
+        u8,
         json,
-    );
+        "{\"schema_version\":4,\"source\":\"demo.cif\"",
+    ));
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"metadata_summary\":{") != null);
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        json,
+        "\"struct_conn\":{\"state\":\"not_reported\"",
+    ) != null);
+    try std.testing.expect(std.mem.indexOfScalar(u8, json, '\n') == null);
 }

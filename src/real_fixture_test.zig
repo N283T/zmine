@@ -27,15 +27,25 @@ const Expected = struct {
     unknown_element_rows: u64 = 0,
     label_asym_count: usize,
     auth_asym_count: usize,
+    struct_conn_rows: u64 = 0,
+    unobserved_atom_rows: u64 = 0,
+    entity_poly_seq_rows: u64,
+    nonpoly_scheme_rows: u64 = 0,
+    struct_conf_rows: u64,
+    sheet_rows: u64,
+    sheet_range_rows: u64,
+    assembly_rows: u64 = 1,
+    assembly_gen_rows: u64 = 1,
+    operator_rows: u64 = 1,
 };
 
 test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
     const cases = [_]Expected{
-        .{ .entry = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .bounds_minimum = .{ .x = -3.097, .y = -0.516, .z = -7.422 }, .bounds_maximum = .{ .x = 24.284, .y = 20.937, .z = 19.58 }, .group_atom_rows = 327, .heavy_atom_rows = 327, .label_asym_count = 1, .auth_asym_count = 1 },
-        .{ .entry = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .bounds_minimum = .{ .x = 35.63, .y = -95.405, .z = -29.806 }, .bounds_maximum = .{ .x = 68.279, .y = -64.988, .z = 17.911 }, .group_atom_rows = 12_310, .hydrogen_rows = 6_290, .heavy_atom_rows = 6_020, .label_asym_count = 1, .auth_asym_count = 1 },
-        .{ .entry = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .bounds_minimum = .{ .x = 14.882, .y = 13.048, .z = -1.744 }, .bounds_maximum = .{ .x = 45.747, .y = 46.814, .z = 36.251 }, .group_atom_rows = 602, .group_hetatm_rows = 58, .heavy_atom_rows = 660, .label_asym_count = 2, .auth_asym_count = 1 },
-        .{ .entry = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .bounds_minimum = .{ .x = -24.242, .y = -15.297, .z = 10.19 }, .bounds_maximum = .{ .x = 46.081, .y = 41.915, .z = 70.977 }, .group_atom_rows = 4_384, .group_hetatm_rows = 395, .heavy_atom_rows = 4_779, .label_asym_count = 14, .auth_asym_count = 4 },
-        .{ .entry = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .bounds_minimum = .{ .x = 15.833, .y = -4.018, .z = -15.922 }, .bounds_maximum = .{ .x = 41.738, .y = 24.661, .z = 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1 },
+        .{ .entry = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .bounds_minimum = .{ .x = -3.097, .y = -0.516, .z = -7.422 }, .bounds_maximum = .{ .x = 24.284, .y = 20.937, .z = 19.58 }, .group_atom_rows = 327, .heavy_atom_rows = 327, .label_asym_count = 1, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 46, .struct_conf_rows = 2, .sheet_rows = 1, .sheet_range_rows = 2 },
+        .{ .entry = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .bounds_minimum = .{ .x = 35.63, .y = -95.405, .z = -29.806 }, .bounds_maximum = .{ .x = 68.279, .y = -64.988, .z = 17.911 }, .group_atom_rows = 12_310, .hydrogen_rows = 6_290, .heavy_atom_rows = 6_020, .label_asym_count = 1, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .struct_conf_rows = 3, .sheet_rows = 1, .sheet_range_rows = 5 },
+        .{ .entry = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .bounds_minimum = .{ .x = 14.882, .y = 13.048, .z = -1.744 }, .bounds_maximum = .{ .x = 45.747, .y = 46.814, .z = 36.251 }, .group_atom_rows = 602, .group_hetatm_rows = 58, .heavy_atom_rows = 660, .label_asym_count = 2, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .nonpoly_scheme_rows = 58, .struct_conf_rows = 2, .sheet_rows = 1, .sheet_range_rows = 5 },
+        .{ .entry = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .bounds_minimum = .{ .x = -24.242, .y = -15.297, .z = 10.19 }, .bounds_maximum = .{ .x = 46.081, .y = 41.915, .z = 70.977 }, .group_atom_rows = 4_384, .group_hetatm_rows = 395, .heavy_atom_rows = 4_779, .label_asym_count = 14, .auth_asym_count = 4, .struct_conn_rows = 4, .unobserved_atom_rows = 8, .entity_poly_seq_rows = 287, .nonpoly_scheme_rows = 227, .struct_conf_rows = 32, .sheet_rows = 0, .sheet_range_rows = 0 },
+        .{ .entry = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .bounds_minimum = .{ .x = 15.833, .y = -4.018, .z = -15.922 }, .bounds_maximum = .{ .x = 41.738, .y = 24.661, .z = 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 58, .nonpoly_scheme_rows = 65, .struct_conf_rows = 2, .sheet_rows = 1, .sheet_range_rows = 3 },
     };
 
     for (cases) |expected| {
@@ -118,6 +128,39 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
             .present => |count| try std.testing.expectEqual(expected.auth_asym_count, count),
             .unknown => return error.TestUnexpectedResult,
         }
+
+        const metadata_summary = block.metadata_summary;
+        try std.testing.expectEqual(
+            expected.struct_conn_rows,
+            metadata_summary.struct_conn.row_count orelse 0,
+        );
+        try std.testing.expectEqual(
+            expected.unobserved_atom_rows,
+            metadata_summary.unobserved_atoms.row_count orelse 0,
+        );
+        try std.testing.expectEqual(
+            expected.entity_poly_seq_rows,
+            metadata_summary.entity_poly_seq.row_count.?,
+        );
+        try std.testing.expectEqual(
+            expected.nonpoly_scheme_rows,
+            metadata_summary.nonpoly.scheme.row_count orelse 0,
+        );
+        try std.testing.expectEqual(
+            expected.struct_conf_rows,
+            metadata_summary.secondary_structure.struct_conf.row_count.?,
+        );
+        try std.testing.expectEqual(
+            expected.sheet_rows,
+            metadata_summary.secondary_structure.struct_sheet.row_count orelse 0,
+        );
+        try std.testing.expectEqual(
+            expected.sheet_range_rows,
+            metadata_summary.secondary_structure.struct_sheet_range.row_count orelse 0,
+        );
+        try std.testing.expectEqual(expected.assembly_rows, metadata_summary.assembly.assembly.row_count.?);
+        try std.testing.expectEqual(expected.assembly_gen_rows, metadata_summary.assembly.assembly_gen.row_count.?);
+        try std.testing.expectEqual(expected.operator_rows, metadata_summary.assembly.operator_list.row_count.?);
 
         try gzip.finish();
         try std.testing.expectEqual(null, gzip.failure());

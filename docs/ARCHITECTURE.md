@@ -19,7 +19,7 @@ source discovery / explicit paths
        +------+-------+
        |              |
        v              v
- category projection  atom_site aggregator
+ category projection  summary accumulators
        |              |
        +------+-------+
               v
@@ -59,6 +59,7 @@ source discovery / explicit paths
 ### `summary`
 
 - one-pass `atom_site` aggregation
+- one-pass category-level metadata aggregation with block-end entity/asym joins
 - explicit scientific definitions
 - independent tests for every derived field
 
@@ -101,6 +102,8 @@ I/O, parser teardown, or transaction control from the signal handler.
   copy retained data.
 - Category filtering should occur before typed allocation and transformation.
 - `atom_site` summaries should be computed online.
+- Non-atom category rows should be reduced online; retained state should scale
+  with distinct entity/component/connection keys rather than atom-row count.
 - PostgreSQL backpressure must limit queued batches and memory growth.
 
 ## Schema strategy

@@ -104,16 +104,22 @@ fixtures, and behavior for missing values.
   backpressure, deterministic optional progress rows, cooperative input-boundary
   cancellation, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
   driver exist.
-- **M5:** the first profile is executable and inspectable; schema version 4,
+- **M5:** the first profile is executable and inspectable; schema version 5,
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Additional profiles
   and ordered migrations remain open.
 
-The current atom-derived slices are implemented in `core-summary-v2`: finite
+The current atom-derived slices are implemented in `core-summary-v3`: finite
 numeric envelopes, complete-point Cartesian bounds/missingness, PDB insertion
 and group facts, coarse element buckets, and distinct asym identifier counts.
 Their scientific and missing-value semantics are defined in
 [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
+
+The same profile now also derives the first non-`atom_site` bundle: reported
+`struct_conn` label-asym edges, unobserved/zero-occupancy declaration counts,
+entity/asym/polymer composition, assembly inventory, reported secondary
+structure, and non-polymer component inventory. Definitions and explicit
+non-goals are in [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md).
 
 ### M0 — Contracts and benchmark corpus
 

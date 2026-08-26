@@ -23,6 +23,9 @@ project with a different scope:
 - Chemical-component data can eventually be unified under `chem`.
 - Information derived from `atom_site` can be summarized even when raw atom
   coordinates are not stored.
+- Reported connectivity, composition, observation declarations, assembly,
+  secondary-structure, and non-polymer inventories can likewise be retained
+  without raw atom storage.
 - Future ZBioKit analyses and a GUI may be layered on top of the core database.
 
 The existing Python project remains useful as a behavioral reference,
@@ -36,7 +39,7 @@ Build one complete and measurable path:
 ```text
 .cif / .cif.gz
     -> Zig-native streaming PDBx/mmCIF parser
-    -> selected category transforms and atom_site summaries
+    -> selected category transforms and streaming scientific summaries
     -> PostgreSQL bulk import
 ```
 
@@ -78,6 +81,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 - [Project plan](docs/PROJECT_PLAN.md)
 - [M0 correctness contract](docs/M0_CONTRACT.md)
 - [`atom_site` derived-summary contract](docs/ATOM_SITE_SUMMARY_CONTRACT.md)
+- [Non-`atom_site` summary contract](docs/NON_ATOM_SUMMARY_CONTRACT.md)
 - [Internal parser contract](docs/PARSER_CONTRACT.md)
 - [Provisional CLI contract](docs/CLI_CONTRACT.md)
 - [Provisional profile semantics](docs/PROFILE_CONTRACT.md)

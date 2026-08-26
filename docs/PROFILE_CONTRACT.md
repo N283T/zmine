@@ -38,19 +38,19 @@ same resolved record have the same selection semantics even if aliases differ.
 
 ## 3. Current implementation profile
 
-The current code has one explicit provisional profile, `core-summary-v2`:
+The current code has one explicit provisional profile, `core-summary-v3`:
 
 | Dimension | Resolved value |
 | --- | --- |
 | source records | `_entry.id`; `_struct.entry_id`, `.title`, `.pdbx_descriptor`; `_entity.id`, `.type`, `.pdbx_description`; `_struct_asym.id`, `.entity_id`, `.details` |
-| derived inputs | `_atom_site.id`, `.pdbx_PDB_model_num`, `.label_alt_id`, `.occupancy`, `.B_iso_or_equiv`, `.Cartn_x`, `.Cartn_y`, `.Cartn_z`, `.pdbx_PDB_ins_code`, `.group_PDB`, `.type_symbol`, `.label_asym_id`, `.auth_asym_id` |
-| derived records | M0 v1 row/model/altloc facts plus definition-v1 numeric envelopes, coordinate bounds/missingness, insertion-code presence, PDB group buckets, coarse element buckets, and distinct label/auth asym counts defined in [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md) |
+| derived inputs | selected `_atom_site` numeric/identity items plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
+| derived records | definition-v1 atom facts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md), plus reported connectivity edges and the six non-atom inventories from [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) |
 | raw `atom_site` rows | omitted |
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
 
-The provisional CLI accepts `--profile core-summary-v2` and prints the fully
-resolved record with `zmine profile show core-summary-v2`. Unknown names fail
+The provisional CLI accepts `--profile core-summary-v3` and prints the fully
+resolved record with `zmine profile show core-summary-v3`. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
 correctness.

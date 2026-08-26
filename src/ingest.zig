@@ -7,6 +7,7 @@
 const std = @import("std");
 const cif = @import("cif/parser.zig");
 const atom_site = @import("summary/atom_site.zig");
+const metadata = @import("summary/metadata.zig");
 
 pub const Field = union(enum) {
     absent,
@@ -116,12 +117,14 @@ pub const BlockResult = struct {
     entities: []EntityRecord,
     struct_asym: []StructAsymRecord,
     atom_summary: ?atom_site.Result,
+    metadata_summary: metadata.Result,
 
     pub fn deinit(self: *BlockResult) void {
         deinitRecords(EntryRecord, self.allocator, self.entries);
         deinitRecords(StructRecord, self.allocator, self.structs);
         deinitRecords(EntityRecord, self.allocator, self.entities);
         deinitRecords(StructAsymRecord, self.allocator, self.struct_asym);
+        self.metadata_summary.deinit();
         self.allocator.free(self.name);
         self.* = undefined;
     }
@@ -180,6 +183,147 @@ const Column = enum {
     atom_type_symbol,
     atom_label_asym_id,
     atom_auth_asym_id,
+    metadata_marker,
+    struct_conn_type,
+    struct_conn_partner1_label_asym_id,
+    struct_conn_partner2_label_asym_id,
+    struct_conn_partner3_label_asym_id,
+    unobserved_occupancy_flag,
+    unobserved_polymer_flag,
+    unobserved_atom_occupancy_flag,
+    unobserved_atom_polymer_flag,
+    entity_poly_type,
+    nonpoly_mapping_comp_id,
+    nonpoly_scheme_comp_id,
+};
+
+const MetadataRowScratch = struct {
+    has_struct_conn: bool = false,
+    has_unobserved_residues: bool = false,
+    has_unobserved_atoms: bool = false,
+    has_entity_poly: bool = false,
+    has_entity_poly_seq: bool = false,
+    has_assembly: bool = false,
+    has_assembly_gen: bool = false,
+    has_operator_list: bool = false,
+    has_struct_conf: bool = false,
+    has_struct_sheet: bool = false,
+    has_struct_sheet_range: bool = false,
+    has_struct_sheet_order: bool = false,
+    has_nonpoly_mapping: bool = false,
+    has_nonpoly_scheme: bool = false,
+    struct_conn_type: Field = .absent,
+    struct_conn_partner1: Field = .absent,
+    struct_conn_partner2: Field = .absent,
+    struct_conn_partner3: Field = .absent,
+    unobserved_occupancy_flag: Field = .absent,
+    unobserved_polymer_flag: Field = .absent,
+    unobserved_atom_occupancy_flag: Field = .absent,
+    unobserved_atom_polymer_flag: Field = .absent,
+    entity_poly_type: Field = .absent,
+    nonpoly_mapping_comp_id: Field = .absent,
+    nonpoly_scheme_comp_id: Field = .absent,
+
+    fn markName(self: *MetadataRowScratch, name: []const u8) void {
+        if (itemInCategory(name, "_struct_conn.")) self.has_struct_conn = true;
+        if (itemInCategory(name, "_pdbx_unobs_or_zero_occ_residues.")) self.has_unobserved_residues = true;
+        if (itemInCategory(name, "_pdbx_unobs_or_zero_occ_atoms.")) self.has_unobserved_atoms = true;
+        if (itemInCategory(name, "_entity_poly.")) self.has_entity_poly = true;
+        if (itemInCategory(name, "_entity_poly_seq.")) self.has_entity_poly_seq = true;
+        if (itemInCategory(name, "_pdbx_struct_assembly.")) self.has_assembly = true;
+        if (itemInCategory(name, "_pdbx_struct_assembly_gen.")) self.has_assembly_gen = true;
+        if (itemInCategory(name, "_pdbx_struct_oper_list.")) self.has_operator_list = true;
+        if (itemInCategory(name, "_struct_conf.")) self.has_struct_conf = true;
+        if (itemInCategory(name, "_struct_sheet.")) self.has_struct_sheet = true;
+        if (itemInCategory(name, "_struct_sheet_range.")) self.has_struct_sheet_range = true;
+        if (itemInCategory(name, "_struct_sheet_order.")) self.has_struct_sheet_order = true;
+        if (itemInCategory(name, "_pdbx_entity_nonpoly.")) self.has_nonpoly_mapping = true;
+        if (itemInCategory(name, "_pdbx_nonpoly_scheme.")) self.has_nonpoly_scheme = true;
+    }
+
+    fn accept(
+        self: *MetadataRowScratch,
+        allocator: std.mem.Allocator,
+        column: Column,
+        value: cif.Value,
+    ) !void {
+        switch (column) {
+            .struct_conn_type => try replaceField(allocator, &self.struct_conn_type, value),
+            .struct_conn_partner1_label_asym_id => try replaceField(allocator, &self.struct_conn_partner1, value),
+            .struct_conn_partner2_label_asym_id => try replaceField(allocator, &self.struct_conn_partner2, value),
+            .struct_conn_partner3_label_asym_id => try replaceField(allocator, &self.struct_conn_partner3, value),
+            .unobserved_occupancy_flag => try replaceField(allocator, &self.unobserved_occupancy_flag, value),
+            .unobserved_polymer_flag => try replaceField(allocator, &self.unobserved_polymer_flag, value),
+            .unobserved_atom_occupancy_flag => try replaceField(allocator, &self.unobserved_atom_occupancy_flag, value),
+            .unobserved_atom_polymer_flag => try replaceField(allocator, &self.unobserved_atom_polymer_flag, value),
+            .entity_poly_type => try replaceField(allocator, &self.entity_poly_type, value),
+            .nonpoly_mapping_comp_id => try replaceField(allocator, &self.nonpoly_mapping_comp_id, value),
+            .nonpoly_scheme_comp_id => try replaceField(allocator, &self.nonpoly_scheme_comp_id, value),
+            else => {},
+        }
+    }
+
+    fn dispatch(self: *MetadataRowScratch, accumulator: *metadata.Accumulator) !void {
+        if (self.has_struct_conn) try accumulator.addStructConn(.{
+            .conn_type_id = metadataValue(&self.struct_conn_type),
+            .partner1_label_asym_id = metadataValue(&self.struct_conn_partner1),
+            .partner2_label_asym_id = metadataValue(&self.struct_conn_partner2),
+            .partner3_label_asym_id = metadataValue(&self.struct_conn_partner3),
+        });
+        if (self.has_unobserved_residues) accumulator.addUnobservedResidue(.{
+            .occupancy_flag = metadataValue(&self.unobserved_occupancy_flag),
+            .polymer_flag = metadataValue(&self.unobserved_polymer_flag),
+        });
+        if (self.has_unobserved_atoms) accumulator.addUnobservedAtom(.{
+            .occupancy_flag = metadataValue(&self.unobserved_atom_occupancy_flag),
+            .polymer_flag = metadataValue(&self.unobserved_atom_polymer_flag),
+        });
+        if (self.has_entity_poly) accumulator.addEntityPoly(metadataValue(&self.entity_poly_type));
+        if (self.has_entity_poly_seq) accumulator.addEntityPolySeq();
+        if (self.has_assembly) accumulator.addAssembly();
+        if (self.has_assembly_gen) accumulator.addAssemblyGen();
+        if (self.has_operator_list) accumulator.addOperator();
+        if (self.has_struct_conf) accumulator.addStructConf();
+        if (self.has_struct_sheet) accumulator.addStructSheet();
+        if (self.has_struct_sheet_range) accumulator.addStructSheetRange();
+        if (self.has_struct_sheet_order) accumulator.addStructSheetOrder();
+        if (self.has_nonpoly_mapping) try accumulator.addNonpolyEntityMapping(
+            metadataValue(&self.nonpoly_mapping_comp_id),
+        );
+        if (self.has_nonpoly_scheme) try accumulator.addNonpolyScheme(
+            metadataValue(&self.nonpoly_scheme_comp_id),
+        );
+    }
+
+    fn clearValues(self: *MetadataRowScratch, allocator: std.mem.Allocator) void {
+        self.struct_conn_type.deinit(allocator);
+        self.struct_conn_partner1.deinit(allocator);
+        self.struct_conn_partner2.deinit(allocator);
+        self.struct_conn_partner3.deinit(allocator);
+        self.unobserved_occupancy_flag.deinit(allocator);
+        self.unobserved_polymer_flag.deinit(allocator);
+        self.unobserved_atom_occupancy_flag.deinit(allocator);
+        self.unobserved_atom_polymer_flag.deinit(allocator);
+        self.entity_poly_type.deinit(allocator);
+        self.nonpoly_mapping_comp_id.deinit(allocator);
+        self.nonpoly_scheme_comp_id.deinit(allocator);
+        self.struct_conn_type = .absent;
+        self.struct_conn_partner1 = .absent;
+        self.struct_conn_partner2 = .absent;
+        self.struct_conn_partner3 = .absent;
+        self.unobserved_occupancy_flag = .absent;
+        self.unobserved_polymer_flag = .absent;
+        self.unobserved_atom_occupancy_flag = .absent;
+        self.unobserved_atom_polymer_flag = .absent;
+        self.entity_poly_type = .absent;
+        self.nonpoly_mapping_comp_id = .absent;
+        self.nonpoly_scheme_comp_id = .absent;
+    }
+
+    fn clear(self: *MetadataRowScratch, allocator: std.mem.Allocator) void {
+        self.clearValues(allocator);
+        self.* = .{};
+    }
 };
 
 const LoopContext = struct {
@@ -208,6 +352,7 @@ const LoopContext = struct {
     atom_type_symbol: atom_site.ElementValue = .absent,
     atom_label_asym_id: ScratchValue = .{},
     atom_auth_asym_id: ScratchValue = .{},
+    metadata_row: MetadataRowScratch = .{},
 
     fn init(allocator: std.mem.Allocator) LoopContext {
         return .{ .allocator = allocator };
@@ -217,6 +362,7 @@ const LoopContext = struct {
         self.clearRow();
         self.atom_label_asym_id.deinit(self.allocator);
         self.atom_auth_asym_id.deinit(self.allocator);
+        self.metadata_row.clear(self.allocator);
         self.columns.deinit(self.allocator);
         self.* = undefined;
     }
@@ -229,6 +375,7 @@ const LoopContext = struct {
 
         for (headers, 0..) |header, index| {
             const column = classifyColumn(header.name);
+            self.metadata_row.markName(header.name);
             self.columns.items[index] = column;
             selected[index] = column != .skip and column != .atom_id;
             switch (column) {
@@ -250,6 +397,19 @@ const LoopContext = struct {
                 .atom_label_asym_id,
                 .atom_auth_asym_id,
                 => self.has_atom_site = true,
+                .metadata_marker,
+                .struct_conn_type,
+                .struct_conn_partner1_label_asym_id,
+                .struct_conn_partner2_label_asym_id,
+                .struct_conn_partner3_label_asym_id,
+                .unobserved_occupancy_flag,
+                .unobserved_polymer_flag,
+                .unobserved_atom_occupancy_flag,
+                .unobserved_atom_polymer_flag,
+                .entity_poly_type,
+                .nonpoly_mapping_comp_id,
+                .nonpoly_scheme_comp_id,
+                => {},
                 .skip => if (std.ascii.startsWithIgnoreCase(header.name, "_atom_site.")) {
                     self.has_atom_site = true;
                 },
@@ -307,6 +467,19 @@ const LoopContext = struct {
             .atom_type_symbol => self.atom_type_symbol = atom_site.ElementValue.fromValue(atomValue(value.value)),
             .atom_label_asym_id => try self.atom_label_asym_id.set(self.allocator, value.value),
             .atom_auth_asym_id => try self.atom_auth_asym_id.set(self.allocator, value.value),
+            .metadata_marker,
+            .struct_conn_type,
+            .struct_conn_partner1_label_asym_id,
+            .struct_conn_partner2_label_asym_id,
+            .struct_conn_partner3_label_asym_id,
+            .unobserved_occupancy_flag,
+            .unobserved_polymer_flag,
+            .unobserved_atom_occupancy_flag,
+            .unobserved_atom_polymer_flag,
+            .entity_poly_type,
+            .nonpoly_mapping_comp_id,
+            .nonpoly_scheme_comp_id,
+            => try self.metadata_row.accept(self.allocator, column, value.value),
         }
     }
 
@@ -339,6 +512,7 @@ const LoopContext = struct {
         self.atom_type_symbol = .absent;
         self.atom_label_asym_id.reset();
         self.atom_auth_asym_id.reset();
+        self.metadata_row.clear(self.allocator);
         self.entry = .{};
         self.struct_record = .{};
         self.entity = .{};
@@ -358,6 +532,8 @@ const BlockBuilder = struct {
     scalar_entity_index: ?usize = null,
     scalar_struct_asym_index: ?usize = null,
     atom_accumulator: atom_site.Accumulator,
+    metadata_accumulator: metadata.Accumulator,
+    scalar_metadata: MetadataRowScratch = .{},
     saw_atom_site: bool = false,
     saw_scalar_atom_site: bool = false,
     scalar_atom_model_num: Field = .absent,
@@ -382,6 +558,7 @@ const BlockBuilder = struct {
             .allocator = allocator,
             .name = try allocator.dupe(u8, name),
             .atom_accumulator = atom_site.Accumulator.init(allocator),
+            .metadata_accumulator = metadata.Accumulator.init(allocator),
         };
     }
 
@@ -395,12 +572,16 @@ const BlockBuilder = struct {
         self.scalar_atom_altloc_id.deinit(self.allocator);
         self.scalar_atom_label_asym_id.deinit(self.allocator);
         self.scalar_atom_auth_asym_id.deinit(self.allocator);
+        self.scalar_metadata.clear(self.allocator);
         self.atom_accumulator.deinit();
+        self.metadata_accumulator.deinit();
         self.* = undefined;
     }
 
     fn acceptScalar(self: *BlockBuilder, item: cif.ScalarItem) !void {
         const column = classifyColumn(item.name);
+        self.markMetadataName(item.name);
+        self.scalar_metadata.markName(item.name);
         if (std.ascii.startsWithIgnoreCase(item.name, "_atom_site.")) {
             self.saw_scalar_atom_site = true;
         }
@@ -487,8 +668,49 @@ const BlockBuilder = struct {
                 try replaceField(self.allocator, &self.scalar_atom_auth_asym_id, item.value);
                 self.scalar_atom_auth_asym_id_location = item.value.location;
             },
+            .metadata_marker,
+            .struct_conn_type,
+            .struct_conn_partner1_label_asym_id,
+            .struct_conn_partner2_label_asym_id,
+            .struct_conn_partner3_label_asym_id,
+            .unobserved_occupancy_flag,
+            .unobserved_polymer_flag,
+            .unobserved_atom_occupancy_flag,
+            .unobserved_atom_polymer_flag,
+            .entity_poly_type,
+            .nonpoly_mapping_comp_id,
+            .nonpoly_scheme_comp_id,
+            => try self.scalar_metadata.accept(self.allocator, column, item.value),
             .skip, .atom_id => {},
         }
+    }
+
+    fn markMetadataName(self: *BlockBuilder, name: []const u8) void {
+        if (itemInCategory(name, "_struct_conn.")) self.metadata_accumulator.markStructConn();
+        if (itemInCategory(name, "_pdbx_unobs_or_zero_occ_residues.")) self.metadata_accumulator.markUnobservedResidues();
+        if (itemInCategory(name, "_pdbx_unobs_or_zero_occ_atoms.")) self.metadata_accumulator.markUnobservedAtoms();
+        if (itemInCategory(name, "_entity.")) self.metadata_accumulator.markEntity();
+        if (itemInCategory(name, "_struct_asym.")) self.metadata_accumulator.markStructAsym();
+        if (itemInCategory(name, "_entity_poly.")) self.metadata_accumulator.markEntityPoly();
+        if (itemInCategory(name, "_entity_poly_seq.")) self.metadata_accumulator.markEntityPolySeq();
+        if (itemInCategory(name, "_pdbx_struct_assembly.")) self.metadata_accumulator.markAssembly();
+        if (itemInCategory(name, "_pdbx_struct_assembly_gen.")) self.metadata_accumulator.markAssemblyGen();
+        if (itemInCategory(name, "_pdbx_struct_oper_list.")) self.metadata_accumulator.markOperatorList();
+        if (itemInCategory(name, "_struct_conf.")) self.metadata_accumulator.markStructConf();
+        if (itemInCategory(name, "_struct_sheet.")) self.metadata_accumulator.markStructSheet();
+        if (itemInCategory(name, "_struct_sheet_range.")) self.metadata_accumulator.markStructSheetRange();
+        if (itemInCategory(name, "_struct_sheet_order.")) self.metadata_accumulator.markStructSheetOrder();
+        if (itemInCategory(name, "_pdbx_entity_nonpoly.")) self.metadata_accumulator.markNonpolyEntityMapping();
+        if (itemInCategory(name, "_pdbx_nonpoly_scheme.")) self.metadata_accumulator.markNonpolyScheme();
+    }
+
+    fn markMetadataHeaders(self: *BlockBuilder, headers: []const cif.Header) void {
+        for (headers) |header| self.markMetadataName(header.name);
+    }
+
+    fn finishScalarMetadata(self: *BlockBuilder) !void {
+        try self.scalar_metadata.dispatch(&self.metadata_accumulator);
+        self.scalar_metadata.clear(self.allocator);
     }
 
     fn finishScalarAtom(self: *BlockBuilder) atom_site.Error!void {
@@ -579,6 +801,7 @@ const BlockBuilder = struct {
                 .auth_asym_id = loop.atom_auth_asym_id.value(),
             });
         }
+        try loop.metadata_row.dispatch(&self.metadata_accumulator);
         loop.atom_model_num.deinit(self.allocator);
         loop.atom_model_num_location = null;
         loop.atom_altloc_id.deinit(self.allocator);
@@ -593,6 +816,7 @@ const BlockBuilder = struct {
         loop.atom_type_symbol = .absent;
         loop.atom_label_asym_id.reset();
         loop.atom_auth_asym_id.reset();
+        loop.metadata_row.clearValues(self.allocator);
     }
 
     fn finish(self: *BlockBuilder) !BlockResult {
@@ -604,6 +828,15 @@ const BlockBuilder = struct {
         errdefer deinitRecords(EntityRecord, self.allocator, entities);
         const struct_asym = try self.struct_asym.toOwnedSlice(self.allocator);
         errdefer deinitRecords(StructAsymRecord, self.allocator, struct_asym);
+        for (entities) |*entity| try self.metadata_accumulator.addEntity(.{
+            .id = metadataValue(&entity.id),
+            .entity_type = metadataValue(&entity.type),
+        });
+        for (struct_asym) |*asym| try self.metadata_accumulator.addStructAsym(.{
+            .entity_id = metadataValue(&asym.entity_id),
+        });
+        var metadata_summary = try self.metadata_accumulator.result();
+        errdefer metadata_summary.deinit();
         const name = self.name.?;
         self.name = null;
 
@@ -615,6 +848,7 @@ const BlockBuilder = struct {
             .entities = entities,
             .struct_asym = struct_asym,
             .atom_summary = if (self.saw_atom_site) self.atom_accumulator.result() else null,
+            .metadata_summary = metadata_summary,
         };
     }
 
@@ -688,6 +922,7 @@ pub fn ingestReader(
             .loop_start => |start| {
                 const projection = try loop.configure(start.headers);
                 defer allocator.free(projection);
+                current.?.markMetadataHeaders(start.headers);
                 parser.setProjection(projection) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.InvalidProjectionWidth, error.ProjectionLocked => unreachable,
@@ -708,6 +943,7 @@ pub fn ingestReader(
             },
             .loop_end => loop.clearLoop(),
             .block_end => {
+                current.?.finishScalarMetadata() catch return error.OutOfMemory;
                 current.?.finishScalarAtom() catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.InvalidInteger, error.InvalidAltlocId, error.InvalidAsymId, error.InvalidFloat => {
@@ -752,6 +988,38 @@ fn classifyColumn(name: []const u8) Column {
         .{ "_struct_asym.id", Column.struct_asym_id },
         .{ "_struct_asym.entity_id", Column.struct_asym_entity_id },
         .{ "_struct_asym.details", Column.struct_asym_details },
+        .{ "_entity_poly.entity_id", Column.metadata_marker },
+        .{ "_entity_poly.type", Column.entity_poly_type },
+        .{ "_entity_poly_seq.entity_id", Column.metadata_marker },
+        .{ "_entity_poly_seq.num", Column.metadata_marker },
+        .{ "_entity_poly_seq.mon_id", Column.metadata_marker },
+        .{ "_struct_conn.id", Column.metadata_marker },
+        .{ "_struct_conn.conn_type_id", Column.struct_conn_type },
+        .{ "_struct_conn.ptnr1_label_asym_id", Column.struct_conn_partner1_label_asym_id },
+        .{ "_struct_conn.ptnr2_label_asym_id", Column.struct_conn_partner2_label_asym_id },
+        .{ "_struct_conn.pdbx_ptnr3_label_asym_id", Column.struct_conn_partner3_label_asym_id },
+        .{ "_pdbx_unobs_or_zero_occ_residues.id", Column.metadata_marker },
+        .{ "_pdbx_unobs_or_zero_occ_residues.occupancy_flag", Column.unobserved_occupancy_flag },
+        .{ "_pdbx_unobs_or_zero_occ_residues.polymer_flag", Column.unobserved_polymer_flag },
+        .{ "_pdbx_unobs_or_zero_occ_atoms.id", Column.metadata_marker },
+        .{ "_pdbx_unobs_or_zero_occ_atoms.occupancy_flag", Column.unobserved_atom_occupancy_flag },
+        .{ "_pdbx_unobs_or_zero_occ_atoms.polymer_flag", Column.unobserved_atom_polymer_flag },
+        .{ "_pdbx_struct_assembly.id", Column.metadata_marker },
+        .{ "_pdbx_struct_assembly_gen.assembly_id", Column.metadata_marker },
+        .{ "_pdbx_struct_oper_list.id", Column.metadata_marker },
+        .{ "_struct_conf.id", Column.metadata_marker },
+        .{ "_struct_sheet.id", Column.metadata_marker },
+        .{ "_struct_sheet_range.sheet_id", Column.metadata_marker },
+        .{ "_struct_sheet_range.id", Column.metadata_marker },
+        .{ "_struct_sheet_order.sheet_id", Column.metadata_marker },
+        .{ "_struct_sheet_order.range_id_1", Column.metadata_marker },
+        .{ "_struct_sheet_order.range_id_2", Column.metadata_marker },
+        .{ "_pdbx_entity_nonpoly.entity_id", Column.metadata_marker },
+        .{ "_pdbx_entity_nonpoly.comp_id", Column.nonpoly_mapping_comp_id },
+        .{ "_pdbx_nonpoly_scheme.asym_id", Column.metadata_marker },
+        .{ "_pdbx_nonpoly_scheme.entity_id", Column.metadata_marker },
+        .{ "_pdbx_nonpoly_scheme.mon_id", Column.nonpoly_scheme_comp_id },
+        .{ "_pdbx_nonpoly_scheme.ndb_seq_num", Column.metadata_marker },
         .{ "_atom_site.id", Column.atom_id },
         .{ "_atom_site.pdbx_PDB_model_num", Column.atom_model_num },
         .{ "_atom_site.label_alt_id", Column.atom_altloc_id },
@@ -777,6 +1045,19 @@ fn atomValue(value: cif.Value) atom_site.Value {
         .state = value.state,
         .text = value.text,
         .location = value.location,
+    };
+}
+
+fn itemInCategory(name: []const u8, category_prefix: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(name, category_prefix);
+}
+
+fn metadataValue(field: *const Field) metadata.Value {
+    return switch (field.*) {
+        .absent => .absent,
+        .present => |text| .{ .present = text },
+        .not_applicable => .not_applicable,
+        .unknown => .unknown,
     };
 }
 
@@ -1109,4 +1390,58 @@ test "numeric summary diagnostic fixtures preserve field and location" {
             else => return error.TestUnexpectedResult,
         }
     }
+}
+
+test "non-atom metadata fixtures produce reported inventories and connectivity" {
+    const annotations_path = "tests/fixtures/synthetic/valid/metadata_annotations.cif";
+    const annotations_input = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        annotations_path,
+        std.testing.allocator,
+        .limited(64 * 1024),
+    );
+    defer std.testing.allocator.free(annotations_input);
+    var annotations_reader = std.Io.Reader.fixed(annotations_input);
+    var annotations = try expectResults(try ingestReader(
+        std.testing.allocator,
+        &annotations_reader,
+        annotations_path,
+    ));
+    defer annotations.deinit();
+    const annotation_summary = annotations.blocks[0].metadata_summary;
+    try std.testing.expectEqual(metadata.CategoryState.reported, annotation_summary.struct_conn.state);
+    try std.testing.expectEqual(@as(u64, 4), annotation_summary.struct_conn.row_count.?);
+    try std.testing.expectEqual(@as(usize, 4), annotation_summary.struct_conn.edges.len);
+    try std.testing.expectEqual(@as(u64, 2), annotation_summary.unobserved_residues.row_count.?);
+    try std.testing.expectEqual(@as(u64, 3), annotation_summary.unobserved_atoms.row_count.?);
+    try std.testing.expectEqual(@as(u64, 2), annotation_summary.secondary_structure.struct_conf.row_count.?);
+    try std.testing.expectEqual(@as(u64, 3), annotation_summary.secondary_structure.struct_sheet_range.row_count.?);
+
+    const composition_path = "tests/fixtures/synthetic/valid/metadata_composition_assembly.cif";
+    const composition_input = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        composition_path,
+        std.testing.allocator,
+        .limited(64 * 1024),
+    );
+    defer std.testing.allocator.free(composition_input);
+    var composition_reader = std.Io.Reader.fixed(composition_input);
+    var composition = try expectResults(try ingestReader(
+        std.testing.allocator,
+        &composition_reader,
+        composition_path,
+    ));
+    defer composition.deinit();
+    const summary = composition.blocks[0].metadata_summary;
+    try std.testing.expectEqual(@as(u64, 4), summary.entity.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.polymer_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.nonpolymer_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.water_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.branched_row_count);
+    try std.testing.expectEqual(@as(u64, 5), summary.struct_asym.row_count.?);
+    try std.testing.expectEqual(@as(u64, 3), summary.entity_poly_seq.row_count.?);
+    try std.testing.expectEqual(@as(u64, 2), summary.assembly.assembly.row_count.?);
+    try std.testing.expectEqual(@as(u64, 3), summary.assembly.assembly_gen.row_count.?);
+    try std.testing.expectEqual(@as(u64, 4), summary.assembly.operator_list.row_count.?);
+    try std.testing.expectEqual(@as(u64, 2), summary.nonpoly.distinct_present_comp_id_count);
 }
