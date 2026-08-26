@@ -22,6 +22,12 @@ unambiguous.
 - `valid/atom_identity_summary.cif` covers insertion-code presence,
   ATOM/HETATM/unknown and H/D/heavy/unknown row partitions, and distinct
   label/auth asym identifiers.
+- `valid/metadata_annotations.cif` covers typed reported-connection buckets and
+  label-asym edges, observation-declaration flags, and secondary-structure
+  category inventories.
+- `valid/metadata_composition_assembly.cif` covers entity/asym/polymer joins,
+  declared polymer-sequence rows, non-polymer components, and assembly
+  definition/generator/operator inventories.
 
 `expected/valid.json` contains semantic assertions rather than parser event
 objects so it does not freeze the eventual Zig API. Every CIF value in those

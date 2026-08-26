@@ -11,3 +11,18 @@ The fixture corpus is self-contained and divided into three parts:
 Normal zmine tests must not read `/Users/nagaet/pdb`, import Gemmi, or execute the
 Python reference project. Those resources are fixture-maintenance oracles only.
 Run checksum commands from the directory containing each `SHA256SUMS` file.
+
+The synthetic metadata fixtures reserve small, source-independent examples for
+the next non-`atom_site` ingestion slices:
+
+- `synthetic/valid/metadata_composition_assembly.cif` covers entity and asym
+  composition, declared polymer sequence rows, non-polymer and water instances,
+  and declared assembly/generator/operator records. Its expected coarse facts
+  are four entities, five asyms, three polymer-sequence rows, five non-polymer
+  instances (two `LIG`, three `HOH`), two assemblies, three generators, and
+  four operators.
+- `synthetic/valid/metadata_annotations.cif` covers reported connections,
+  unobserved/zero-occupancy residues and atoms, and deposited secondary-
+  structure annotations. Its expected row counts are four connections, two
+  unobserved-residue rows, three unobserved-atom rows, two conformation rows,
+  two sheets, and three sheet ranges.
