@@ -10,10 +10,11 @@ const pg = @import("pg");
 const ingest = @import("ingest.zig");
 const profile = @import("profile.zig");
 const atom_site = @import("summary/atom_site.zig");
+const metadata = @import("summary/metadata.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 4;
+pub const schema_version: i64 = 5;
 
 pub const DuplicatePolicy = enum {
     /// Preserve the existing PostgreSQL primary-key error on a duplicate block.
@@ -295,6 +296,157 @@ pub const create_schema_sql =
     \\        )
     \\    )
     \\);
+    \\create table if not exists zmine_struct_conn_summary (
+    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    state text not null check (state in ('not_reported', 'reported')),
+    \\    row_count bigint,
+    \\    covalent_row_count bigint not null check (covalent_row_count >= 0),
+    \\    disulfide_row_count bigint not null check (disulfide_row_count >= 0),
+    \\    metal_coordination_row_count bigint not null check (metal_coordination_row_count >= 0),
+    \\    hydrogen_bond_row_count bigint not null check (hydrogen_bond_row_count >= 0),
+    \\    other_or_unreported_type_row_count bigint not null check (other_or_unreported_type_row_count >= 0),
+    \\    complete_pair_row_count bigint not null check (complete_pair_row_count >= 0),
+    \\    missing_endpoint_row_count bigint not null check (missing_endpoint_row_count >= 0),
+    \\    partner3_row_count bigint not null check (partner3_row_count >= 0),
+    \\    check ((state = 'reported') = (row_count is not null)),
+    \\    check (row_count is null or (
+    \\        row_count >= 0
+    \\        and covalent_row_count + disulfide_row_count + metal_coordination_row_count
+    \\            + hydrogen_bond_row_count + other_or_unreported_type_row_count = row_count
+    \\        and complete_pair_row_count + missing_endpoint_row_count = row_count
+    \\        and partner3_row_count <= row_count
+    \\    ))
+    \\);
+    \\create table if not exists zmine_struct_conn_edge (
+    \\    block_name text not null references zmine_block(block_name) on delete cascade,
+    \\    conn_type text not null check (conn_type in (
+    \\        'covalent', 'disulfide', 'metal_coordination',
+    \\        'hydrogen_bond', 'other_or_unreported'
+    \\    )),
+    \\    label_asym_id_a text not null,
+    \\    label_asym_id_b text not null,
+    \\    row_count bigint not null check (row_count > 0),
+    \\    primary key (block_name, conn_type, label_asym_id_a, label_asym_id_b),
+    \\    check (label_asym_id_a <= label_asym_id_b)
+    \\);
+    \\create table if not exists zmine_unobserved_summary (
+    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    residue_state text not null check (residue_state in ('not_reported', 'reported')),
+    \\    residue_row_count bigint,
+    \\    unobserved_residue_row_count bigint not null check (unobserved_residue_row_count >= 0),
+    \\    zero_occupancy_residue_row_count bigint not null check (zero_occupancy_residue_row_count >= 0),
+    \\    unknown_occupancy_flag_residue_row_count bigint not null check (unknown_occupancy_flag_residue_row_count >= 0),
+    \\    polymer_residue_row_count bigint not null check (polymer_residue_row_count >= 0),
+    \\    nonpolymer_residue_row_count bigint not null check (nonpolymer_residue_row_count >= 0),
+    \\    unknown_polymer_flag_residue_row_count bigint not null check (unknown_polymer_flag_residue_row_count >= 0),
+    \\    atom_state text not null check (atom_state in ('not_reported', 'reported')),
+    \\    atom_row_count bigint,
+    \\    unobserved_atom_row_count bigint not null check (unobserved_atom_row_count >= 0),
+    \\    zero_occupancy_atom_row_count bigint not null check (zero_occupancy_atom_row_count >= 0),
+    \\    unknown_occupancy_flag_atom_row_count bigint not null check (unknown_occupancy_flag_atom_row_count >= 0),
+    \\    polymer_atom_row_count bigint not null check (polymer_atom_row_count >= 0),
+    \\    nonpolymer_atom_row_count bigint not null check (nonpolymer_atom_row_count >= 0),
+    \\    unknown_polymer_flag_atom_row_count bigint not null check (unknown_polymer_flag_atom_row_count >= 0),
+    \\    check ((residue_state = 'reported') = (residue_row_count is not null)),
+    \\    check ((atom_state = 'reported') = (atom_row_count is not null)),
+    \\    check (residue_row_count is null or (
+    \\        unobserved_residue_row_count + zero_occupancy_residue_row_count
+    \\            + unknown_occupancy_flag_residue_row_count = residue_row_count
+    \\        and polymer_residue_row_count + nonpolymer_residue_row_count
+    \\            + unknown_polymer_flag_residue_row_count = residue_row_count
+    \\    )),
+    \\    check (atom_row_count is null or (
+    \\        unobserved_atom_row_count + zero_occupancy_atom_row_count
+    \\            + unknown_occupancy_flag_atom_row_count = atom_row_count
+    \\        and polymer_atom_row_count + nonpolymer_atom_row_count
+    \\            + unknown_polymer_flag_atom_row_count = atom_row_count
+    \\    ))
+    \\);
+    \\create table if not exists zmine_composition_summary (
+    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    entity_state text not null,
+    \\    entity_row_count bigint,
+    \\    polymer_entity_row_count bigint not null,
+    \\    nonpolymer_entity_row_count bigint not null,
+    \\    macrolide_entity_row_count bigint not null,
+    \\    water_entity_row_count bigint not null,
+    \\    branched_entity_row_count bigint not null,
+    \\    unknown_entity_type_row_count bigint not null,
+    \\    struct_asym_state text not null,
+    \\    struct_asym_row_count bigint,
+    \\    polymer_struct_asym_row_count bigint not null,
+    \\    nonpolymer_struct_asym_row_count bigint not null,
+    \\    macrolide_struct_asym_row_count bigint not null,
+    \\    water_struct_asym_row_count bigint not null,
+    \\    branched_struct_asym_row_count bigint not null,
+    \\    unknown_struct_asym_type_row_count bigint not null,
+    \\    unresolved_entity_reference_row_count bigint not null,
+    \\    entity_poly_state text not null,
+    \\    entity_poly_row_count bigint,
+    \\    polypeptide_d_row_count bigint not null,
+    \\    polypeptide_l_row_count bigint not null,
+    \\    polydeoxyribonucleotide_row_count bigint not null,
+    \\    polyribonucleotide_row_count bigint not null,
+    \\    dna_rna_hybrid_row_count bigint not null,
+    \\    cyclic_pseudo_peptide_row_count bigint not null,
+    \\    peptide_nucleic_acid_row_count bigint not null,
+    \\    other_or_unreported_polymer_type_row_count bigint not null,
+    \\    entity_poly_seq_state text not null,
+    \\    entity_poly_seq_row_count bigint,
+    \\    nonpoly_mapping_state text not null,
+    \\    nonpoly_mapping_row_count bigint,
+    \\    nonpoly_scheme_state text not null,
+    \\    nonpoly_scheme_row_count bigint,
+    \\    distinct_present_comp_id_count bigint not null check (distinct_present_comp_id_count >= 0),
+    \\    mapping_distinct_present_comp_id_count bigint not null check (mapping_distinct_present_comp_id_count >= 0),
+    \\    scheme_distinct_present_comp_id_count bigint not null check (scheme_distinct_present_comp_id_count >= 0),
+    \\    check (entity_state in ('not_reported', 'reported')),
+    \\    check (struct_asym_state in ('not_reported', 'reported')),
+    \\    check (entity_poly_state in ('not_reported', 'reported')),
+    \\    check (entity_poly_seq_state in ('not_reported', 'reported')),
+    \\    check (nonpoly_mapping_state in ('not_reported', 'reported')),
+    \\    check (nonpoly_scheme_state in ('not_reported', 'reported')),
+    \\    check ((entity_state = 'reported') = (entity_row_count is not null)),
+    \\    check ((struct_asym_state = 'reported') = (struct_asym_row_count is not null)),
+    \\    check ((entity_poly_state = 'reported') = (entity_poly_row_count is not null)),
+    \\    check ((entity_poly_seq_state = 'reported') = (entity_poly_seq_row_count is not null)),
+    \\    check ((nonpoly_mapping_state = 'reported') = (nonpoly_mapping_row_count is not null)),
+    \\    check ((nonpoly_scheme_state = 'reported') = (nonpoly_scheme_row_count is not null))
+    \\);
+    \\create table if not exists zmine_assembly_summary (
+    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    assembly_state text not null,
+    \\    assembly_row_count bigint,
+    \\    assembly_gen_state text not null,
+    \\    assembly_gen_row_count bigint,
+    \\    operator_state text not null,
+    \\    operator_row_count bigint,
+    \\    check (assembly_state in ('not_reported', 'reported')),
+    \\    check (assembly_gen_state in ('not_reported', 'reported')),
+    \\    check (operator_state in ('not_reported', 'reported')),
+    \\    check ((assembly_state = 'reported') = (assembly_row_count is not null)),
+    \\    check ((assembly_gen_state = 'reported') = (assembly_gen_row_count is not null)),
+    \\    check ((operator_state = 'reported') = (operator_row_count is not null))
+    \\);
+    \\create table if not exists zmine_secondary_summary (
+    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    struct_conf_state text not null,
+    \\    struct_conf_row_count bigint,
+    \\    struct_sheet_state text not null,
+    \\    struct_sheet_row_count bigint,
+    \\    struct_sheet_range_state text not null,
+    \\    struct_sheet_range_row_count bigint,
+    \\    struct_sheet_order_state text not null,
+    \\    struct_sheet_order_row_count bigint,
+    \\    check (struct_conf_state in ('not_reported', 'reported')),
+    \\    check (struct_sheet_state in ('not_reported', 'reported')),
+    \\    check (struct_sheet_range_state in ('not_reported', 'reported')),
+    \\    check (struct_sheet_order_state in ('not_reported', 'reported')),
+    \\    check ((struct_conf_state = 'reported') = (struct_conf_row_count is not null)),
+    \\    check ((struct_sheet_state = 'reported') = (struct_sheet_row_count is not null)),
+    \\    check ((struct_sheet_range_state = 'reported') = (struct_sheet_range_row_count is not null)),
+    \\    check ((struct_sheet_order_state = 'reported') = (struct_sheet_order_row_count is not null))
+    \\);
     \\create table if not exists zmine_entry (
     \\    block_name text not null references zmine_block(block_name) on delete cascade,
     \\    ordinal bigint not null check (ordinal >= 0),
@@ -372,6 +524,12 @@ pub const create_schema_sql =
 pub const drop_schema_sql =
     \\drop table if exists zmine_import_warning;
     \\drop table if exists zmine_import_run_block;
+    \\drop table if exists zmine_secondary_summary;
+    \\drop table if exists zmine_assembly_summary;
+    \\drop table if exists zmine_composition_summary;
+    \\drop table if exists zmine_unobserved_summary;
+    \\drop table if exists zmine_struct_conn_edge;
+    \\drop table if exists zmine_struct_conn_summary;
     \\drop table if exists zmine_struct_asym;
     \\drop table if exists zmine_entity;
     \\drop table if exists zmine_struct;
@@ -410,6 +568,78 @@ const copy_block_sql =
 const copy_entry_sql =
     \\copy zmine_entry (
     \\    block_name, ordinal, id_state, id_value
+    \\) from stdin binary
+;
+
+const copy_struct_conn_summary_sql =
+    \\copy zmine_struct_conn_summary (
+    \\    block_name, state, row_count, covalent_row_count, disulfide_row_count,
+    \\    metal_coordination_row_count, hydrogen_bond_row_count,
+    \\    other_or_unreported_type_row_count, complete_pair_row_count,
+    \\    missing_endpoint_row_count, partner3_row_count
+    \\) from stdin binary
+;
+
+const copy_struct_conn_edge_sql =
+    \\copy zmine_struct_conn_edge (
+    \\    block_name, conn_type, label_asym_id_a, label_asym_id_b, row_count
+    \\) from stdin binary
+;
+
+const copy_unobserved_summary_sql =
+    \\copy zmine_unobserved_summary (
+    \\    block_name,
+    \\    residue_state, residue_row_count, unobserved_residue_row_count,
+    \\    zero_occupancy_residue_row_count, unknown_occupancy_flag_residue_row_count,
+    \\    polymer_residue_row_count, nonpolymer_residue_row_count,
+    \\    unknown_polymer_flag_residue_row_count,
+    \\    atom_state, atom_row_count, unobserved_atom_row_count,
+    \\    zero_occupancy_atom_row_count, unknown_occupancy_flag_atom_row_count,
+    \\    polymer_atom_row_count, nonpolymer_atom_row_count,
+    \\    unknown_polymer_flag_atom_row_count
+    \\) from stdin binary
+;
+
+const copy_composition_summary_sql =
+    \\copy zmine_composition_summary (
+    \\    block_name, entity_state, entity_row_count,
+    \\    polymer_entity_row_count, nonpolymer_entity_row_count,
+    \\    macrolide_entity_row_count, water_entity_row_count,
+    \\    branched_entity_row_count, unknown_entity_type_row_count,
+    \\    struct_asym_state, struct_asym_row_count,
+    \\    polymer_struct_asym_row_count, nonpolymer_struct_asym_row_count,
+    \\    macrolide_struct_asym_row_count, water_struct_asym_row_count,
+    \\    branched_struct_asym_row_count, unknown_struct_asym_type_row_count,
+    \\    unresolved_entity_reference_row_count,
+    \\    entity_poly_state, entity_poly_row_count,
+    \\    polypeptide_d_row_count, polypeptide_l_row_count,
+    \\    polydeoxyribonucleotide_row_count, polyribonucleotide_row_count,
+    \\    dna_rna_hybrid_row_count, cyclic_pseudo_peptide_row_count,
+    \\    peptide_nucleic_acid_row_count,
+    \\    other_or_unreported_polymer_type_row_count,
+    \\    entity_poly_seq_state, entity_poly_seq_row_count,
+    \\    nonpoly_mapping_state, nonpoly_mapping_row_count,
+    \\    nonpoly_scheme_state, nonpoly_scheme_row_count,
+    \\    distinct_present_comp_id_count,
+    \\    mapping_distinct_present_comp_id_count,
+    \\    scheme_distinct_present_comp_id_count
+    \\) from stdin binary
+;
+
+const copy_assembly_summary_sql =
+    \\copy zmine_assembly_summary (
+    \\    block_name, assembly_state, assembly_row_count,
+    \\    assembly_gen_state, assembly_gen_row_count,
+    \\    operator_state, operator_row_count
+    \\) from stdin binary
+;
+
+const copy_secondary_summary_sql =
+    \\copy zmine_secondary_summary (
+    \\    block_name, struct_conf_state, struct_conf_row_count,
+    \\    struct_sheet_state, struct_sheet_row_count,
+    \\    struct_sheet_range_state, struct_sheet_range_row_count,
+    \\    struct_sheet_order_state, struct_sheet_order_row_count
     \\) from stdin binary
 ;
 
@@ -488,7 +718,11 @@ pub fn importResults(
     results: *const ingest.Results,
     options: ImportOptions,
 ) !ImportReceipt {
-    const resolved_profile_json = try profile.canonicalJsonForName(options.provenance.profile_name);
+    const resolved_profile_json = try profile.canonicalJsonAlloc(
+        std.heap.page_allocator,
+        options.provenance.profile_name,
+    );
+    defer std.heap.page_allocator.free(resolved_profile_json);
     try conn.begin();
     errdefer conn.rollback() catch {};
 
@@ -530,6 +764,7 @@ fn copyBlockWithPolicy(
         );
     }
     try copyBlock(conn, block, block_ordinal, run_id);
+    try copyMetadataSummaries(conn, block);
     try copyEntries(conn, block);
     try copyStructs(conn, block);
     try copyEntities(conn, block);
@@ -624,6 +859,9 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\    from unnest(array[
         \\        'zmine_schema_metadata', 'zmine_block', 'zmine_entry',
         \\        'zmine_struct', 'zmine_entity', 'zmine_struct_asym',
+        \\        'zmine_struct_conn_summary', 'zmine_struct_conn_edge',
+        \\        'zmine_unobserved_summary', 'zmine_composition_summary',
+        \\        'zmine_assembly_summary', 'zmine_secondary_summary',
         \\        'zmine_import_run', 'zmine_import_run_block',
         \\        'zmine_import_warning'
         \\    ]::text[]) as candidate(name)
@@ -650,6 +888,12 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
         \\        to_regclass('zmine_struct'),
         \\        to_regclass('zmine_entity'),
         \\        to_regclass('zmine_struct_asym'),
+        \\        to_regclass('zmine_struct_conn_summary'),
+        \\        to_regclass('zmine_struct_conn_edge'),
+        \\        to_regclass('zmine_unobserved_summary'),
+        \\        to_regclass('zmine_composition_summary'),
+        \\        to_regclass('zmine_assembly_summary'),
+        \\        to_regclass('zmine_secondary_summary'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
@@ -660,10 +904,16 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
         \\        to_regclass('zmine_struct'),
         \\        to_regclass('zmine_entity'),
         \\        to_regclass('zmine_struct_asym'),
+        \\        to_regclass('zmine_struct_conn_summary'),
+        \\        to_regclass('zmine_struct_conn_edge'),
+        \\        to_regclass('zmine_unobserved_summary'),
+        \\        to_regclass('zmine_composition_summary'),
+        \\        to_regclass('zmine_assembly_summary'),
+        \\        to_regclass('zmine_secondary_summary'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
-        \\    ) = 8
+        \\    ) = 14
     , .{});
     defer result.deinit();
 
@@ -981,6 +1231,242 @@ fn insertionCodeStateName(state: atom_site.InsertionCodeState) []const u8 {
         .none => "none",
         .present => "present",
     };
+}
+
+fn metadataStateName(state: metadata.CategoryState) []const u8 {
+    return switch (state) {
+        .not_reported => "not_reported",
+        .reported => "reported",
+    };
+}
+
+fn optionalCount(value: ?u64) !?i64 {
+    return if (value) |count| try toI64(count) else null;
+}
+
+fn connTypeName(conn_type: metadata.ConnType) []const u8 {
+    return switch (conn_type) {
+        .covalent => "covalent",
+        .disulfide => "disulfide",
+        .metal_coordination => "metal_coordination",
+        .hydrogen_bond => "hydrogen_bond",
+        .other_or_unreported => "other_or_unreported",
+    };
+}
+
+fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
+    const summary = &block.metadata_summary;
+    {
+        var copy = try conn.copyIn(copy_struct_conn_summary_sql, .{
+            []const u8, []const u8, ?i64,
+            i64,        i64,        i64,
+            i64,        i64,        i64,
+            i64,        i64,
+        });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            @as([]const u8, block.name),
+            metadataStateName(summary.struct_conn.state),
+            try optionalCount(summary.struct_conn.row_count),
+            try toI64(summary.struct_conn.covalent_row_count),
+            try toI64(summary.struct_conn.disulfide_row_count),
+            try toI64(summary.struct_conn.metal_coordination_row_count),
+            try toI64(summary.struct_conn.hydrogen_bond_row_count),
+            try toI64(summary.struct_conn.other_or_unreported_type_row_count),
+            try toI64(summary.struct_conn.complete_pair_row_count),
+            try toI64(summary.struct_conn.missing_endpoint_row_count),
+            try toI64(summary.struct_conn.partner3_row_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
+    if (summary.struct_conn.edges.len != 0) {
+        var copy = try conn.copyIn(copy_struct_conn_edge_sql, .{
+            []const u8, []const u8, []const u8, []const u8, i64,
+        });
+        defer copy.deinit();
+        for (summary.struct_conn.edges) |edge| try copy.writeRow(.{
+            @as([]const u8, block.name),
+            connTypeName(edge.conn_type),
+            @as([]const u8, edge.label_asym_id_a),
+            @as([]const u8, edge.label_asym_id_b),
+            try toI64(edge.row_count),
+        });
+        try expectCopied(summary.struct_conn.edges.len, try copy.finish());
+    }
+    {
+        const residues = summary.unobserved_residues;
+        const atoms = summary.unobserved_atoms;
+        var copy = try conn.copyIn(copy_unobserved_summary_sql, .{
+            []const u8,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            @as([]const u8, block.name),
+            metadataStateName(residues.state),
+            try optionalCount(residues.row_count),
+            try toI64(residues.unobserved_row_count),
+            try toI64(residues.zero_occupancy_row_count),
+            try toI64(residues.unknown_occupancy_flag_row_count),
+            try toI64(residues.polymer_row_count),
+            try toI64(residues.nonpolymer_row_count),
+            try toI64(residues.unknown_polymer_flag_row_count),
+            metadataStateName(atoms.state),
+            try optionalCount(atoms.row_count),
+            try toI64(atoms.unobserved_row_count),
+            try toI64(atoms.zero_occupancy_row_count),
+            try toI64(atoms.unknown_occupancy_flag_row_count),
+            try toI64(atoms.polymer_row_count),
+            try toI64(atoms.nonpolymer_row_count),
+            try toI64(atoms.unknown_polymer_flag_row_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
+    {
+        const entity = summary.entity;
+        const asym = summary.struct_asym;
+        const polymer = summary.entity_poly;
+        const nonpoly = summary.nonpoly;
+        var copy = try conn.copyIn(copy_composition_summary_sql, .{
+            []const u8,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            []const u8,
+            ?i64,
+            []const u8,
+            ?i64,
+            []const u8,
+            ?i64,
+            i64,
+            i64,
+            i64,
+        });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            @as([]const u8, block.name),
+            metadataStateName(entity.state),
+            try optionalCount(entity.row_count),
+            try toI64(entity.polymer_row_count),
+            try toI64(entity.nonpolymer_row_count),
+            try toI64(entity.macrolide_row_count),
+            try toI64(entity.water_row_count),
+            try toI64(entity.branched_row_count),
+            try toI64(entity.unknown_type_row_count),
+            metadataStateName(asym.state),
+            try optionalCount(asym.row_count),
+            try toI64(asym.polymer_row_count),
+            try toI64(asym.nonpolymer_row_count),
+            try toI64(asym.macrolide_row_count),
+            try toI64(asym.water_row_count),
+            try toI64(asym.branched_row_count),
+            try toI64(asym.unknown_type_row_count),
+            try toI64(asym.unresolved_entity_reference_row_count),
+            metadataStateName(polymer.state),
+            try optionalCount(polymer.row_count),
+            try toI64(polymer.polypeptide_d_row_count),
+            try toI64(polymer.polypeptide_l_row_count),
+            try toI64(polymer.polydeoxyribonucleotide_row_count),
+            try toI64(polymer.polyribonucleotide_row_count),
+            try toI64(polymer.dna_rna_hybrid_row_count),
+            try toI64(polymer.cyclic_pseudo_peptide_row_count),
+            try toI64(polymer.peptide_nucleic_acid_row_count),
+            try toI64(polymer.other_or_unreported_type_row_count),
+            metadataStateName(summary.entity_poly_seq.state),
+            try optionalCount(summary.entity_poly_seq.row_count),
+            metadataStateName(nonpoly.entity_mapping.state),
+            try optionalCount(nonpoly.entity_mapping.row_count),
+            metadataStateName(nonpoly.scheme.state),
+            try optionalCount(nonpoly.scheme.row_count),
+            try toI64(nonpoly.distinct_present_comp_id_count),
+            try toI64(nonpoly.mapping_distinct_present_comp_id_count),
+            try toI64(nonpoly.scheme_distinct_present_comp_id_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
+    {
+        const assembly = summary.assembly;
+        var copy = try conn.copyIn(copy_assembly_summary_sql, .{
+            []const u8, []const u8, ?i64, []const u8, ?i64, []const u8, ?i64,
+        });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            @as([]const u8, block.name),
+            metadataStateName(assembly.assembly.state),
+            try optionalCount(assembly.assembly.row_count),
+            metadataStateName(assembly.assembly_gen.state),
+            try optionalCount(assembly.assembly_gen.row_count),
+            metadataStateName(assembly.operator_list.state),
+            try optionalCount(assembly.operator_list.row_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
+    {
+        const secondary = summary.secondary_structure;
+        var copy = try conn.copyIn(copy_secondary_summary_sql, .{
+            []const u8,
+            []const u8,
+            ?i64,
+            []const u8,
+            ?i64,
+            []const u8,
+            ?i64,
+            []const u8,
+            ?i64,
+        });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            @as([]const u8, block.name),
+            metadataStateName(secondary.struct_conf.state),
+            try optionalCount(secondary.struct_conf.row_count),
+            metadataStateName(secondary.struct_sheet.state),
+            try optionalCount(secondary.struct_sheet.row_count),
+            metadataStateName(secondary.struct_sheet_range.state),
+            try optionalCount(secondary.struct_sheet_range.row_count),
+            metadataStateName(secondary.struct_sheet_order.state),
+            try optionalCount(secondary.struct_sheet_order.row_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
 }
 
 fn copyEntries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {

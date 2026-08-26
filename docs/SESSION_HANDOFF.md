@@ -76,9 +76,9 @@ fast-forwarded and pushed to the private `origin` repository.
 - The stratified 100-entry mirror batch passed again on 2026-08-26 with
   1,000,029 atom rows and identical semantic fingerprints for jobs 1, 4, and 8
   after the identity/composition summary expansion.
-- `core-summary-v2` resolves to a deterministic executable profile; unknown
+- `core-summary-v3` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 4 fails closed on version 3, unversioned,
+- PostgreSQL schema version 5 fails closed on version 4, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -86,10 +86,17 @@ fast-forwarded and pushed to the private `origin` repository.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
   in-flight input transaction as an atomic unit, emit a cancellation summary,
   and return 130/143 respectively.
-- `core-summary-v2` derives numeric envelopes, Cartesian bounds/missingness,
+- `core-summary-v3` derives numeric envelopes, Cartesian bounds/missingness,
   insertion-code and PDB-group facts, coarse element buckets, and distinct
   asym counts under `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is
-  version 3.
+  version 4.
+- The profile also derives reported `struct_conn` label-asym edges,
+  unobserved/zero-occupancy declarations, entity/asym/polymer composition,
+  assembly and secondary-structure inventories, and non-polymer component
+  facts under `docs/NON_ATOM_SUMMARY_CONTRACT.md`.
+- PostgreSQL schema version 5 stores these in typed domain summaries plus a
+  deterministic `zmine_struct_conn_edge` child table. Category absence remains
+  distinct from a reported zero-row category.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -102,5 +109,7 @@ stable public schema or ordered migrations.
    and migration ownership before declaring the schema stable.
 2. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
-3. Define the next `atom_site` summary fields and scientific edge-case
-   contracts before widening the default schema.
+3. Review the provisional non-atom names and decide which deeper expansions
+   are worth adding next (symmetry-aware connection identity, assembly
+   expression expansion, sequence-position/microheterogeneity, or secondary
+   structure coverage).

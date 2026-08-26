@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 4 implemented; still not a stable migration API**.
+Status: **schema version 5 implemented; still not a stable migration API**.
 
 ## Schema ownership and versioning
 
@@ -15,18 +15,30 @@ target schema and verifies that no resolved `zmine_*` relation comes from a
 different search-path or temporary namespace. A temporary, `pg_catalog`, or
 `information_schema` current target is rejected before DDL.
 
-Version 4 remains provisional. Version 3 databases are deliberately rejected;
+Version 5 remains provisional. Version 4 databases are deliberately rejected;
 there is currently no in-place upgrade command. Until an ordered migration
 system is designed, an incompatible development database must be rebuilt
 explicitly rather than silently patched.
 
-Version 4 preserves the finite numeric bundle and adds coordinate missingness,
+Version 5 preserves the atom summary bundle and adds typed non-atom summary
+tables for reported connectivity, observation declarations, composition,
+assembly inventory, and secondary-structure inventory. Version 4 added
+coordinate missingness,
 insertion-code presence, PDB compatibility-group buckets, coarse element
 buckets, and distinct label/auth asym counts defined in
 [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md) to
 `zmine_block`. Counts are `bigint`, measurements are `double precision`, and
 check constraints enforce counter partitions, state/count coupling, finite
 envelopes, and complete ordering.
+
+The version-5 non-atom bundle is stored in typed, cascade-owned domain tables:
+`zmine_struct_conn_summary`, `zmine_struct_conn_edge`,
+`zmine_unobserved_summary`, `zmine_composition_summary`,
+`zmine_assembly_summary`, and `zmine_secondary_summary`. A summary row exists
+for every live block; `not_reported` is coupled to a null category row count,
+while reported label-asym connection edges are deterministic child rows.
+These are reported inventories, not inferred bonds, assembly expansion, or
+ligand classification.
 
 ## Duplicate blocks
 

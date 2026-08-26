@@ -104,12 +104,13 @@ This schema is an integration surface, not the first stable public schema.
 Further fields and constraints remain open until real-corpus queries are
 reviewed.
 
-Schema version 4 preserves the version-3 numeric/provenance model and adds
+Schema version 5 preserves the version-4 atom/provenance model and adds typed
+non-atom summary and reported connectivity-edge tables. Version 4 added
 definition-v1 insertion, PDB-group, coarse-element, coordinate-missingness,
 and asym-identifier facts to every live block. A committed
 import run remains the provenance parent of every
 live block and retains historical run/block mappings across replacement.
-Version 3 is rejected rather than silently upgraded while ordered migrations
+Version 4 is rejected rather than silently upgraded while ordered migrations
 remain undesigned.
 
 Define the minimum useful records before implementing broad schemas. Decide:
@@ -126,11 +127,11 @@ Define the minimum useful records before implementing broad schemas. Decide:
 Initial semantic decision: profiles resolve to a versioned, auditable feature
 record and select records, summaries, retention, indexes, and enrichments
 without redefining scientific behavior. The current implicit selection is
-documented as `core-summary-v2` in
+documented as `core-summary-v3` in
 [`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md). A serialization/config-file
 format remains deliberately undecided.
 
-The first executable resolver exposes only `core-summary-v2`; unknown names
+The first executable resolver exposes only `core-summary-v3`; unknown names
 fail before file or database access. PostgreSQL schema-version, replacement,
 and provenance behavior is recorded in
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md).
