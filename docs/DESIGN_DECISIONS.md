@@ -5,7 +5,7 @@ No decision below should be made solely to mimic `pdb-mine-builder`.
 ## D1. PostgreSQL transport
 
 Initial decision: use `N283T/pg.zig`, pinned to commit
-`dd8759a42697a845021091cf85baa28530dd78e9`, for the first vertical slice.
+`74679620a169ae90e0ef4c3779185b9ca37ebea9`, for the first vertical slice.
 The focused spike verified:
 
 - PostgreSQL 18 connection over the Pixi test cluster's Unix socket;
@@ -21,12 +21,10 @@ This selects the initial implementation transport, not an irrevocable public
 dependency. TLS/authentication targets and long-term maintenance are reviewed
 again before release targets are stabilized.
 
-Known limitation at the pinned commit: an error raised while a parameterized
-query executes (for example a lock timeout) can be parsed from an already
-overwritten read buffer and abort the process. The sink therefore takes its
-writer lock with a parameterless statement, whose errors are reported
-correctly. `INSERT ... RETURNING` for the import run still uses the affected
-path and should be revisited when the pin is updated.
+The pin was moved from `dd8759a42697a845021091cf85baa28530dd78e9` for one
+fix: an error raised while a parameterized query executed (for example a lock
+timeout) could be parsed from an already overwritten read buffer and abort
+the process. The writer-lock integration test exercises that path.
 
 Previous candidates considered were:
 

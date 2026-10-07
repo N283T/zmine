@@ -121,17 +121,14 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Update the pinned `pg.zig` commit once its execution-time error handling is
-   fixed (see D1 in `DESIGN_DECISIONS.md`), then move the import-run insert
-   off the workaround list.
-2. Measure how long a full-corpus rebuild takes. That number decides when the
+1. Measure how long a full-corpus rebuild takes. That number decides when the
    rebuild-only schema policy stops being acceptable.
-3. Decide which deeper non-atom expansions are worth adding next
+2. Decide which deeper non-atom expansions are worth adding next
    (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
    assembly expression expansion, sequence-position/microheterogeneity, or
    secondary structure coverage). Each needs a new profile version and a
    rebuild.
-4. Define the first warning producers together with the warning table's shape
+3. Define the first warning producers together with the warning table's shape
    (see `POSTGRES_LIFECYCLE.md`).
-5. Decide whether committed-run history needs retention/pruning controls before
+4. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
