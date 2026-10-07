@@ -171,9 +171,16 @@ cannot supply an abbreviated or contradictory profile document.
 `zmine_import_warning` stores ordered input-level typed warnings with code,
 message, and an optional one-based `line_number`/`column_number` pair. Run and
 warning rows are written together with block replacement/insertion in the same
-transaction, using binary COPY for warning and run-block batches. The current
-parser and transforms primarily emit fatal diagnostics, so production warning
-producers are not invented merely to populate this table.
+transaction, using binary COPY for warning and run-block batches.
+
+No warning producer exists yet. The parser and transforms emit only fatal
+diagnostics, the CLI passes no warnings to the sink, and the table is
+therefore empty for every CLI load; only the sink API and its tests exercise
+it. Producers are not invented merely to populate the table. Its shape is the
+least settled part of the schema: it has no block reference and no occurrence
+count, which bounded per-block warnings would need. Warning codes and that
+shape are to be defined together with the first producers, in the profile
+version that introduces them.
 
 Single-file load commits all source blocks as one run. Manifest load commits
 one parsed input at a time, preserving input order and bounded parsing. If any

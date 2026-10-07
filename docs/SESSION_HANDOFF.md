@@ -118,9 +118,10 @@ stable public schema or ordered migrations.
 
 ## Recommended next work
 
-1. Continue the pre-stability schema review. Naming, block identity, and the
-   replacement/concurrency policy are done; the remaining topics are warning
-   producers and migration ownership.
+1. Finish the pre-stability schema review with migration ownership. Naming,
+   block identity, and the replacement/concurrency policy are done. Warning
+   producers are deferred: none exists, and the warning table's shape is to be
+   settled with the first producers (see `POSTGRES_LIFECYCLE.md`).
 2. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
 3. Decide which deeper non-atom expansions are worth adding next
