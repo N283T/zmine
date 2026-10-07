@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 7 implemented; still not a stable migration API**.
+Status: **schema version 7 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -15,10 +15,36 @@ target schema and verifies that no resolved `zmine_*` relation comes from a
 different search-path or temporary namespace. A temporary, `pg_catalog`, or
 `information_schema` current target is rejected before DDL.
 
-Version 7 remains provisional. Version 6 and earlier databases are
-deliberately rejected; there is currently no in-place upgrade command. Until an
-ordered migration system is designed, an incompatible development database
-must be rebuilt explicitly rather than silently patched.
+## Schema changes
+
+The policy is **rebuild, not migrate**. Any change to the table layout
+increments the schema version, and a binary accepts exactly one version.
+Version 6 and earlier databases are rejected by the current binary. There is
+no in-place upgrade command and no ordered migration system, by decision
+rather than omission.
+
+The reason is that a zmine database is derived data. Every block, selected
+record, and summary can be reproduced by loading the same PDBx/mmCIF inputs
+again with the same profile, so an upgrade path would only duplicate what
+`zmine load` already does while adding commands and per-change SQL to
+maintain. The one thing a rebuild does not reproduce is the import history in
+`zmine_import_run`, `zmine_import_run_block`, and `zmine_import_warning`:
+run identifiers, timestamps, and replaced-block mappings start over.
+
+To rebuild, drop every `zmine_*` table in the target schema, or point the load
+at a new empty schema or database, and load the inputs again. zmine has no
+command that drops an older-version layout; that step is done with PostgreSQL
+tools.
+
+This policy is to be revisited when either holds:
+
+- rebuilding the intended corpus takes longer than is acceptable for a schema
+  change; or
+- the database holds data that cannot be reproduced from the inputs, such as
+  enrichment records produced by other tools.
+
+Until then a schema version carries no compatibility promise beyond failing
+closed, and new derived fields can be added at the cost of a rebuild.
 
 Version 6 stored the version-5 facts under one naming rule. It renamed tables
 and columns, moved the atom-site summary and the non-polymer inventory into

@@ -108,8 +108,9 @@ fixtures, and behavior for missing values.
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Table and column
   names follow one documented rule, and block identity, replacement
-  precedence, and writer serialization are defined. Additional profiles and
-  ordered migrations remain open.
+  precedence, and writer serialization are defined. Schema changes are
+  applied by rebuilding; no migration system is planned yet. Additional
+  profiles remain open.
 
 The current atom-derived slices are implemented in `core-summary-v3`: finite
 numeric envelopes, complete-point Cartesian bounds/missingness, PDB insertion
@@ -191,7 +192,8 @@ performance benefit and preserves the defined correctness contract.
 - Review which legacy tables are genuinely useful.
 - Define default and optional profiles.
 - Document intentional differences from PDB Mine.
-- Stabilize configuration and migration policy for an initial public release.
+- Stabilize configuration for an initial public release. The schema-change
+  policy is rebuild-only (see `POSTGRES_LIFECYCLE.md`).
 
 ## 6. Later product directions
 
