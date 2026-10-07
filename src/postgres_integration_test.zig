@@ -258,9 +258,10 @@ test "synthetic ingest results round-trip through binary COPY" {
     );
     try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
     try expectBlockWithoutAtomSite(allocator, &conn);
+    try expectCaseInsensitiveBlockIdentity(allocator, &conn);
 }
 
-test "PostgreSQL schema version 5 fails closed under version 6 binary" {
+test "PostgreSQL schema version 6 fails closed under version 7 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -301,7 +302,7 @@ test "PostgreSQL schema version 5 fails closed under version 6 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 5 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 6 where schema_key = 'zmine'",
         .{},
     );
 
@@ -331,10 +332,96 @@ test "PostgreSQL schema version 5 fails closed under version 6 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 5), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 6), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
+}
+
+test "writers to one schema serialize on the metadata row" {
+    const allocator = std.testing.allocator;
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+
+    var writer = try openTestConnection(allocator, &environment, "zmine-writer-lock-test");
+    defer writer.deinit();
+    var holder = try openTestConnection(allocator, &environment, "zmine-writer-lock-holder");
+    defer holder.deinit();
+
+    _ = try writer.exec("create schema zmine_test_writer_lock", .{});
+    defer {
+        holder.rollback() catch {};
+        _ = writer.exec("drop schema zmine_test_writer_lock cascade", .{}) catch |err|
+            std.debug.panic("failed to remove writer-lock test schema: {s}", .{@errorName(err)});
+    }
+    _ = try writer.exec("set search_path to zmine_test_writer_lock", .{});
+    try zmine.postgres.createSchema(&writer);
+    _ = try writer.exec("set lock_timeout = '200ms'", .{});
+
+    // Stand in for another writer that is inside its import transaction.
+    _ = try holder.exec("set search_path to zmine_test_writer_lock", .{});
+    try holder.begin();
+    {
+        var held = try holder.query(
+            "select schema_version from zmine_schema_metadata where schema_key = 'zmine' for update",
+            .{},
+        );
+        defer held.deinit();
+        while (try held.next()) |_| {}
+    }
+
+    try std.testing.expectError(
+        error.PG,
+        importSingleEntryBlock(allocator, &writer, "queued", .@"error"),
+    );
+    // lock_not_available: the import waited for the other writer.
+    try std.testing.expectEqualStrings("55P03", writer.err.?.code);
+
+    try holder.rollback();
+    try importSingleEntryBlock(allocator, &writer, "queued", .@"error");
+
+    var result = try writer.query(
+        \\select
+        \\    (select count(*) from zmine_import_run)::int8,
+        \\    (select count(*) from zmine_block where block_name = 'queued')::int8
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingWriterLockRow;
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 1));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+fn openTestConnection(
+    allocator: std.mem.Allocator,
+    environment: anytype,
+    application_name: []const u8,
+) !pg.Conn {
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const username = environment.get("PGUSER") orelse return error.MissingPgUser;
+    const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
+    const socket_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/.s.PGSQL.{s}",
+        .{ host, port_text },
+    );
+    defer allocator.free(socket_path);
+
+    return pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = try std.fmt.parseInt(u16, port_text, 10),
+            .io = std.testing.io,
+        },
+        .{
+            .username = username,
+            .database = database,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = application_name,
+        },
+    );
 }
 
 test "unversioned PostgreSQL layout fails closed" {
@@ -859,6 +946,54 @@ fn expectBlockWithoutAtomSite(allocator: std.mem.Allocator, conn: *pg.Conn) !voi
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 3));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+fn importSingleEntryBlock(
+    allocator: std.mem.Allocator,
+    conn: *pg.Conn,
+    comptime block_name: []const u8,
+    on_conflict: zmine.postgres.ConflictPolicy,
+) !void {
+    var reader = std.Io.Reader.fixed("data_" ++ block_name ++ "\n_entry.id " ++ block_name ++ "\n");
+    const outcome = try zmine.ingest.ingestReader(allocator, &reader, block_name ++ ".cif");
+    var results = switch (outcome) {
+        .results => |value| value,
+        .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+    };
+    defer results.deinit();
+    _ = try zmine.postgres.importResults(
+        conn,
+        &results,
+        testImportOptions(block_name ++ ".cif", on_conflict),
+    );
+}
+
+/// Block names that differ only in ASCII letter case identify one block.
+fn expectCaseInsensitiveBlockIdentity(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
+    try importSingleEntryBlock(allocator, conn, "CaseBlock", .@"error");
+    try std.testing.expectError(
+        error.PG,
+        importSingleEntryBlock(allocator, conn, "caseblock", .@"error"),
+    );
+    try std.testing.expect(conn.err.?.isUnique());
+    try expectCaseBlock(conn, "CaseBlock", "CaseBlock");
+
+    try importSingleEntryBlock(allocator, conn, "CASEBLOCK", .replace);
+    try expectCaseBlock(conn, "CASEBLOCK", "CASEBLOCK");
+}
+
+fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8, entry_id: []const u8) !void {
+    var result = try conn.query(
+        \\select b.block_name, e.id_value
+        \\from zmine_block b
+        \\join zmine_entry e on e.block_name = b.block_name
+        \\where lower(b.block_name collate "C") = 'caseblock'
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingCaseBlock;
+    try std.testing.expectEqualStrings(block_name, try row.get([]const u8, 0));
+    try std.testing.expectEqualStrings(entry_id, try row.get([]const u8, 1));
     try std.testing.expectEqual(null, try result.next());
 }
 

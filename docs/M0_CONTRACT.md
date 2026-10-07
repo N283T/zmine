@@ -57,8 +57,9 @@ and explicit `stop_` is not required by the first PDB entry corpus.
 
 ## 3. Streaming and projection contract
 
-- Parser memory use must be bounded by token size, loop width, and consumer
-  retention; it must not grow with the number of `atom_site` rows.
+- Parser memory use must be bounded by token size, loop width, the retained
+  data block names, and consumer retention; it must not grow with the number
+  of `atom_site` rows.
 - Loop rows are delivered incrementally.
 - A consumer retaining text beyond an event must copy it explicitly.
 - Rejected categories and unselected columns are scanned for syntax but are not
@@ -148,7 +149,8 @@ The first malformed-input tests cover:
 - unterminated quoted value,
 - unterminated multiline value, and
 - invalid semicolon-delimited multiline content,
-- an empty `data_` block name, and
+- an empty `data_` block name,
+- a repeated `data_` block name, and
 - a typed integer conversion failure for model number.
 
 Machine-readable CLI diagnostics and final exit-code assignments are deferred

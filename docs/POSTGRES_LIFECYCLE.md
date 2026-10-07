@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 6 implemented; still not a stable migration API**.
+Status: **schema version 7 implemented; still not a stable migration API**.
 
 ## Schema ownership and versioning
 
@@ -15,15 +15,16 @@ target schema and verifies that no resolved `zmine_*` relation comes from a
 different search-path or temporary namespace. A temporary, `pg_catalog`, or
 `information_schema` current target is rejected before DDL.
 
-Version 6 remains provisional. Version 5 and earlier databases are
+Version 7 remains provisional. Version 6 and earlier databases are
 deliberately rejected; there is currently no in-place upgrade command. Until an
 ordered migration system is designed, an incompatible development database
 must be rebuilt explicitly rather than silently patched.
 
-Version 6 stores the same facts as version 5 under one naming rule. It renames
-tables and columns, moves the atom-site summary and the non-polymer inventory
-into their own tables, and adds the missing consistency constraints. It adds
-no new derived field, so the resolved profile is unchanged.
+Version 6 stored the version-5 facts under one naming rule. It renamed tables
+and columns, moved the atom-site summary and the non-polymer inventory into
+their own tables, and added the missing consistency constraints. Version 7
+adds the case-insensitive block-name uniqueness described below. Neither adds
+a derived field, so the resolved profile is unchanged.
 
 ## Tables
 
@@ -89,18 +90,56 @@ non-negative, and every complete partition sums to its category row count, or
 to zero when the category is not reported. These are reported inventories, not
 inferred bonds, assembly expansion, or ligand classification.
 
+## Block identity
+
+A live block is identified by its CIF data block name. CIF block codes are
+case-insensitive, so two names that differ only in ASCII letter case identify
+the same block. `zmine_block.block_name` stores the name with the letter case
+of the input that produced the current contents and is the key child tables
+reference; the unique index `zmine_block_name_ci_key` on
+`lower(block_name collate "C")` enforces the case-insensitive identity. The
+`C` collation keeps the folding to ASCII letters regardless of the database
+locale, matching the parser.
+
+`_entry.id` is stored as a selected source value and is not part of the
+identity. zmine does not normalize identifiers (for example between
+four-character and extended PDB identifiers); inputs that name the same entry
+differently are different blocks.
+
+Within one input the parser rejects a repeated block name before any database
+work, so one import transaction never contains the same block twice.
+
 ## Duplicate blocks
 
 The conflict policy is named `on_conflict` in the CLI option, the JSON output,
 the sink options, and `zmine_import_run.on_conflict`. The default policy is
-`error`: the existing `block_name` primary key rejects a second import. The
-import layer also provides `replace`. Replacement deletes the existing block
-and cascade-owned records, then performs the same binary COPY insertion in one
-PostgreSQL transaction. Any COPY or constraint failure rolls the transaction
-back and restores the complete previous block.
+`error`: the uniqueness constraints reject a second import of the same block.
+The import layer also provides `replace`. Replacement deletes the existing
+block, matched case-insensitively, and its cascade-owned records, then
+performs the same binary COPY insertion in one PostgreSQL transaction. Any
+COPY or constraint failure rolls the transaction back and restores the
+complete previous block.
 
-Replacement is whole-block replacement, not a field merge. It does not yet
-define source revision precedence or concurrent-writer arbitration.
+Replacement is whole-block replacement, not a field merge. It is also
+unconditional: no source revision or timestamp is compared, and the last
+committed import of a block defines its contents. Deciding which source should
+win is the caller's responsibility, exercised through what is loaded and in
+which order. A revision-aware policy would need revision items in a new
+profile version and is not part of this schema version.
+
+## Concurrent writers
+
+Every write transaction (schema creation, drop, and import) locks the
+`zmine_schema_metadata` row with `SELECT ... FOR UPDATE` while it verifies the
+schema version, and holds the lock until it commits or rolls back. Writers to
+one zmine schema therefore run one at a time, in the order they acquire the
+lock, and readers are not blocked. Two processes loading the same block under
+`replace` each commit a complete block and the later commit wins; under
+`error` the later one fails cleanly.
+
+zmine sets no lock timeout. A waiting writer blocks until the lock is free
+unless the session or server configures `lock_timeout`, in which case the
+import fails as a database error and changes nothing.
 
 ## Import provenance and warnings
 
@@ -155,6 +194,10 @@ remain committed and later inputs continue.
   link without leaving a run row;
 - a block that does not report `atom_site` has no atom-site summary row but
   keeps every non-atom summary row;
+- a block name differing only in letter case is rejected under `error` and
+  replaces the existing block under `replace`;
+- an import waits for another writer's metadata-row lock and fails without
+  changes when `lock_timeout` expires;
 - inconsistent atom-site and non-atom summary rows are rejected by check
   constraints; and
 - zero-warning and located/unlocated warning records round-trip through a real

@@ -21,6 +21,13 @@ This selects the initial implementation transport, not an irrevocable public
 dependency. TLS/authentication targets and long-term maintenance are reviewed
 again before release targets are stabilized.
 
+Known limitation at the pinned commit: an error raised while a parameterized
+query executes (for example a lock timeout) can be parsed from an already
+overwritten read buffer and abort the process. The sink therefore takes its
+writer lock with a parameterless statement, whose errors are reported
+correctly. `INSERT ... RETURNING` for the import run still uses the affected
+path and should be revisited when the pin is updated.
+
 Previous candidates considered were:
 
 Candidates:
@@ -114,6 +121,12 @@ only identity and provenance. A committed import run remains the provenance
 parent of every live block and retains historical run/block mappings across
 replacement. Earlier versions are rejected rather than silently upgraded while
 ordered migrations remain undesigned.
+
+Initial identity decision: a block is identified by its CIF data block name,
+compared ASCII case-insensitively, and nothing else. `_entry.id` is a stored
+source value, and no identifier normalization is applied. Replacement is
+unconditional last-commit-wins, and writers to one schema are serialized. The
+details are in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#block-identity).
 
 Define the minimum useful records before implementing broad schemas. Decide:
 

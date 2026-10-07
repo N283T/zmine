@@ -85,6 +85,17 @@
       }
     },
     {
+      "file": "invalid/duplicate_data_block_name.cif",
+      "diagnostic": {
+        "code": "duplicate_data_block_name",
+        "source": "tests/fixtures/synthetic/invalid/duplicate_data_block_name.cif",
+        "byte_offset": 19,
+        "line": 3,
+        "column": 1,
+        "message": "data block name is already used in this input"
+      }
+    },
+    {
       "file": "invalid/unsupported_save_frame.cif",
       "diagnostic": {
         "code": "unsupported_save_frame",

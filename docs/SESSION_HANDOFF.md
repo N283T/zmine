@@ -78,7 +78,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v3` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 6 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 7 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -103,6 +103,13 @@ fast-forwarded and pushed to the private `origin` repository.
   non-polymer inventory in `zmine_nonpoly_summary`, and partition/coupling
   check constraints cover every summary table. The non-atom contract now
   describes the implemented fields.
+- Schema version 7 defines block identity as the data block name compared
+  ASCII case-insensitively. The parser rejects a repeated block name within
+  one input, `replace` is unconditional last-commit-wins, and write
+  transactions to one schema are serialized on the metadata row.
+- The shell test scripts end every assertion in `|| fail`
+  (`scripts/assert.sh`), because bash 3.2 does not abort on a failing
+  `[[ ]]`.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -111,13 +118,15 @@ stable public schema or ordered migrations.
 
 ## Recommended next work
 
-1. Continue the pre-stability schema review. Naming is done; the remaining
-   topics are the duplicate/replacement policy (including the canonical entry
-   identity behind `block_name`, source revision precedence, and
-   concurrent-writer arbitration), warning producers, and migration ownership.
+1. Continue the pre-stability schema review. Naming, block identity, and the
+   replacement/concurrency policy are done; the remaining topics are warning
+   producers and migration ownership.
 2. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
 3. Decide which deeper non-atom expansions are worth adding next
    (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
    assembly expression expansion, sequence-position/microheterogeneity, or
    secondary structure coverage). Each needs a new profile version.
+4. Update the pinned `pg.zig` commit once its execution-time error handling is
+   fixed (see D1 in `DESIGN_DECISIONS.md`), then move the import-run insert
+   off the workaround list.
