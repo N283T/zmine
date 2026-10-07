@@ -119,8 +119,11 @@ by the Zig summary types and the inspect JSON document. The atom-site summary
 and the non-polymer inventory have their own tables, so `zmine_block` holds
 only identity and provenance. A committed import run remains the provenance
 parent of every live block and retains historical run/block mappings across
-replacement. Earlier versions are rejected rather than silently upgraded while
-ordered migrations remain undesigned.
+replacement. Earlier versions are rejected rather than upgraded: schema
+changes are applied by rebuilding the database from its inputs, and no
+migration system is planned until rebuilding becomes too slow or the database
+holds data that cannot be reproduced. The policy and its revisit conditions
+are in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#schema-changes).
 
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. `_entry.id` is a stored

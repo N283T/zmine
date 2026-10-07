@@ -113,21 +113,25 @@ fast-forwarded and pushed to the private `origin` repository.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
-now executable for the initial profile. The repository does not yet have a
-stable public schema or ordered migrations.
+now executable for the initial profile. The pre-stability schema review is
+complete: naming, block identity, the replacement/concurrency policy, and the
+schema-change policy are decided. Schema changes are applied by rebuilding
+the database from its inputs; no migration system is planned until rebuilding
+is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Finish the pre-stability schema review with migration ownership. Naming,
-   block identity, and the replacement/concurrency policy are done. Warning
-   producers are deferred: none exists, and the warning table's shape is to be
-   settled with the first producers (see `POSTGRES_LIFECYCLE.md`).
-2. Decide whether committed-run history needs retention/pruning controls before
-   mirror-scale incremental synchronization.
+1. Update the pinned `pg.zig` commit once its execution-time error handling is
+   fixed (see D1 in `DESIGN_DECISIONS.md`), then move the import-run insert
+   off the workaround list.
+2. Measure how long a full-corpus rebuild takes. That number decides when the
+   rebuild-only schema policy stops being acceptable.
 3. Decide which deeper non-atom expansions are worth adding next
    (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
    assembly expression expansion, sequence-position/microheterogeneity, or
-   secondary structure coverage). Each needs a new profile version.
-4. Update the pinned `pg.zig` commit once its execution-time error handling is
-   fixed (see D1 in `DESIGN_DECISIONS.md`), then move the import-run insert
-   off the workaround list.
+   secondary structure coverage). Each needs a new profile version and a
+   rebuild.
+4. Define the first warning producers together with the warning table's shape
+   (see `POSTGRES_LIFECYCLE.md`).
+5. Decide whether committed-run history needs retention/pruning controls before
+   mirror-scale incremental synchronization.
