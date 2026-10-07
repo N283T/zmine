@@ -4,6 +4,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+source scripts/assert.sh
 
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/zmine-cli-test.XXXXXX")
 cancel_pid=
@@ -31,8 +32,8 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 # Redirect to a regular file to exercise streaming stdout semantics rather
 # than the terminal/pipe fallback used interactively.
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
-[[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]]
-[[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]]
+[[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]] || fail
+[[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]] || fail
 grep -q '"schema_version":4' "$tmp_root/inspect.json"
 
 "$zmine" inspect tests/fixtures/synthetic/valid/atom_identity_summary.cif \
@@ -58,9 +59,9 @@ set +e
     >"$tmp_root/unknown-profile.out" 2>"$tmp_root/unknown-profile.err"
 unknown_profile_exit=$?
 set -e
-[[ $unknown_profile_exit -eq 2 ]]
+[[ $unknown_profile_exit -eq 2 ]] || fail
 grep -q "unknown profile 'does-not-exist'" "$tmp_root/unknown-profile.err"
-! grep -q 'input:' "$tmp_root/unknown-profile.err"
+! grep -q 'input:' "$tmp_root/unknown-profile.err" || fail
 
 # Magic-byte detection must not depend on the suffix.
 cp "$fixture" "$tmp_root/entry.bin"
@@ -101,7 +102,7 @@ set +e
     >"$tmp_root/batch.ndjson" 2>"$tmp_root/batch.err"
 batch_exit=$?
 set -e
-[[ $batch_exit -eq 4 ]]
+[[ $batch_exit -eq 4 ]] || fail
 sed -n '1p' "$tmp_root/batch.ndjson" | grep -q '"type":"inspect_result","ordinal":0'
 sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"type":"batch_summary"'
 sed -n '2p' "$tmp_root/batch.ndjson" | grep -q '"succeeded":1.*"data_failed":1'
@@ -112,8 +113,8 @@ set +e
     >"$tmp_root/progress.ndjson" 2>"$tmp_root/progress.err"
 progress_exit=$?
 set -e
-[[ $progress_exit -eq 4 ]]
-[[ $(grep -c '"type":"progress"' "$tmp_root/progress.ndjson") == 2 ]]
+[[ $progress_exit -eq 4 ]] || fail
+[[ $(grep -c '"type":"progress"' "$tmp_root/progress.ndjson") == 2 ]] || fail
 grep -q '"type":"progress".*"completed":1,"total":2,"succeeded":1' "$tmp_root/progress.ndjson"
 grep -q '"type":"progress".*"completed":2,"total":2,"succeeded":1.*"data_failed":1' "$tmp_root/progress.ndjson"
 tail -n 1 "$tmp_root/progress.ndjson" | grep -q '"type":"batch_summary".*"completed":2.*"cancelled":false'
@@ -136,20 +137,20 @@ for _ in $(seq 1 500); do
     fi
     sleep 0.01
 done
-[[ $progress_seen == true ]]
+[[ $progress_seen == true ]] || fail
 kill -INT "$cancel_pid"
 set +e
 wait "$cancel_pid"
 cancel_exit=$?
 cancel_pid=
 set -e
-[[ $cancel_exit -eq 130 ]]
-[[ ! -s "$tmp_root/cancel.err" ]]
+[[ $cancel_exit -eq 130 ]] || fail
+[[ ! -s "$tmp_root/cancel.err" ]] || fail
 cancel_summary=$(tail -n 1 "$tmp_root/cancel.ndjson")
 grep -q '"type":"batch_summary".*"cancelled":true,"cancel_signal":"SIGINT"' <<<"$cancel_summary"
 cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
-[[ $cancel_completed -gt 0 && $cancel_completed -lt 2000 ]]
-[[ $(grep -c '"type":"progress"' "$tmp_root/cancel.ndjson") == "$cancel_completed" ]]
+[[ $cancel_completed -gt 0 && $cancel_completed -lt 2000 ]] || fail
+[[ $(grep -c '"type":"progress"' "$tmp_root/cancel.ndjson") == "$cancel_completed" ]] || fail
 
 : >"$tmp_root/empty.txt"
 expect_exit 3 "$zmine" inspect --manifest "$tmp_root/empty.txt"
