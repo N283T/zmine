@@ -91,6 +91,9 @@ expect_exit 3 "$zmine" inspect "$tmp_root/truncated.gz"
 expect_exit 3 "$zmine" inspect "$tmp_root/trailing.gz"
 expect_exit 3 "$zmine" inspect "$tmp_root/concatenated.gz"
 expect_exit 4 "$zmine" inspect tests/fixtures/synthetic/invalid/incomplete_loop_row.cif
+# A block name repeated with different letter case is one block opened twice.
+expect_exit 4 "$zmine" inspect tests/fixtures/synthetic/invalid/duplicate_data_block_name.cif
+grep -q 'duplicate_data_block_name' "$tmp_root/stderr"
 
 cat >"$tmp_root/mixed.txt" <<EOF
 # manifest order must control output and diagnostics

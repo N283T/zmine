@@ -40,9 +40,20 @@ of loaded blocks.
 implemented profile is `core-summary-v3`; it is also the default. Unknown names
 fail before input or database access.
 
-Duplicate block names fail by default. `--on-conflict replace` performs a
-whole-block cascade delete and binary COPY replacement in one transaction; a
-failed replacement restores the previous block. It is valid only for `load`.
+A block is identified by its data block name, compared ASCII
+case-insensitively. An input that opens the same name twice is a parse error
+(exit 4) for both `inspect` and `load`, before any database work.
+
+Loading a block whose name is already in the database fails by default.
+`--on-conflict replace` performs a whole-block cascade delete and binary COPY
+replacement in one transaction; a failed replacement restores the previous
+block. It is valid only for `load`. Replacement is unconditional: zmine does
+not compare source revisions, so the caller decides which input should win by
+choosing what to load and in which order.
+
+Separate `load` processes may target the same database schema. Their input
+transactions run one at a time, so each committed input is applied whole and
+the last one to commit determines a replaced block.
 
 Both commands accept plain CIF and single-member gzip-compressed CIF.
 Compression is detected from a case-insensitive `.gz` suffix or gzip magic
@@ -87,8 +98,8 @@ preserved as separate zero-based ordinals. NUL bytes, manifests larger than
 manifests with no inputs are rejected.
 
 Duplicate paths are useful for deterministic inspect/retry accounting. Because
-the database identifies blocks by `block_name`, they fail under the default
-conflict policy and replace in ordinal order under explicit `replace`.
+the database identifies blocks by name, they fail under the default conflict
+policy and replace in ordinal order under explicit `replace`.
 
 `--jobs` bounds the number of files parsed at once (default 4, range 1–32).
 The implementation parses one window concurrently, consumes its results in

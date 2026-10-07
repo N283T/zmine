@@ -45,9 +45,10 @@ in M0 typed output; source-level absence can still be diagnosed separately.
 
 ## Invalid inputs
 
-`invalid/` contains the required parse failures, typed summary failures,
-field-specific malformed/non-finite occupancy, B-factor, and coordinate
-values, and explicit rejection cases for unsupported reserved constructs.
+`invalid/` contains the required parse failures, a data block name repeated
+with different letter case, typed summary failures, field-specific
+malformed/non-finite occupancy, B-factor, and coordinate values, and explicit
+rejection cases for unsupported reserved constructs.
 `expected/invalid.json` fixes their codes, messages, source names, and
 locations. Byte offsets are zero-based; lines and columns are one-based. A
 location points at the first byte that makes the failure knowable, which is EOF

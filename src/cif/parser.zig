@@ -23,6 +23,7 @@ pub const DiagnosticCode = enum {
     unsupported_stop,
     expected_data_block,
     empty_data_block_name,
+    duplicate_data_block_name,
     unexpected_value,
 };
 
@@ -108,6 +109,10 @@ pub const Parser = struct {
     row_end_pending: bool = false,
     clear_loop_pending: bool = false,
 
+    /// ASCII-lowercased names of every data block opened so far. CIF block
+    /// codes are case-insensitive and must be unique within one input.
+    block_names: std.StringHashMapUnmanaged(void) = .empty,
+
     /// `source` is borrowed and must outlive the parser because diagnostics
     /// reference it directly.
     pub fn init(
@@ -123,6 +128,9 @@ pub const Parser = struct {
     }
 
     pub fn deinit(self: *Parser) void {
+        var block_names = self.block_names.keyIterator();
+        while (block_names.next()) |name| self.allocator.free(name.*);
+        self.block_names.deinit(self.allocator);
         self.freeScalarName();
         self.clearLoop();
         self.headers.deinit(self.allocator);
@@ -180,6 +188,11 @@ pub const Parser = struct {
                                 .empty_data_block_name,
                                 token.location,
                                 "data block name must not be empty",
+                            );
+                            if (!try self.recordBlockName(token.text)) return self.fail(
+                                .duplicate_data_block_name,
+                                token.location,
+                                "data block name is already used in this input",
                             );
                             self.state = .in_block;
                             return .{ .block_start = .{
@@ -403,6 +416,19 @@ pub const Parser = struct {
         };
         self.state = .failed;
         return error.ParseFailed;
+    }
+
+    /// Returns false when the name, compared ASCII case-insensitively, was
+    /// already opened in this input.
+    fn recordBlockName(self: *Parser, name: []const u8) std.mem.Allocator.Error!bool {
+        const key = try std.ascii.allocLowerString(self.allocator, name);
+        errdefer self.allocator.free(key);
+        const entry = try self.block_names.getOrPut(self.allocator, key);
+        if (entry.found_existing) {
+            self.allocator.free(key);
+            return false;
+        }
+        return true;
     }
 
     fn freeScalarName(self: *Parser) void {
@@ -767,6 +793,12 @@ test "structural malformed inputs report M0 codes and first-knowable locations" 
             .message = "data block name must not be empty",
         },
         .{
+            .input = "data_a\n_entry.id A\ndata_A\n",
+            .code = .duplicate_data_block_name,
+            .location = .{ .byte_offset = 19, .line = 3, .column = 1 },
+            .message = "data block name is already used in this input",
+        },
+        .{
             .input = "data_bad\nsave_frame\n",
             .code = .unsupported_save_frame,
             .location = .{ .byte_offset = 9, .line = 2, .column = 1 },
@@ -834,6 +866,12 @@ test "checked-in malformed fixtures match parser diagnostics" {
             .code = .unterminated_multiline_value,
             .location = .{ .byte_offset = 51, .line = 5, .column = 1 },
             .message = "multiline value is not terminated",
+        },
+        .{
+            .path = "tests/fixtures/synthetic/invalid/duplicate_data_block_name.cif",
+            .code = .duplicate_data_block_name,
+            .location = .{ .byte_offset = 19, .line = 3, .column = 1 },
+            .message = "data block name is already used in this input",
         },
         .{
             .path = "tests/fixtures/synthetic/invalid/unsupported_save_frame.cif",

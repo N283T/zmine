@@ -59,7 +59,9 @@ bucket rather than being silently discarded. The residual bucket is named
 `other_or_unreported_type_row_count` where the dictionary itself has an open
 or `other` value (`struct_conn`, `entity_poly`) and `unknown_*_row_count`
 elsewhere. This permits newer dictionary values to be ingested without
-assigning them an incorrect older meaning. A warning may accompany the row.
+assigning them an incorrect older meaning. V1 emits no warning for such a row,
+so a missing value and an unrecognized value are not distinguishable in the
+summary.
 
 Present text selected as an integer or float must satisfy the project's typed
 numeric contract. Malformed or non-finite numeric text produces a typed

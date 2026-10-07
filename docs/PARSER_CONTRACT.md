@@ -40,6 +40,7 @@ The M0 diagnostic codes are:
 - `unterminated_multiline_value`
 - `invalid_multiline_delimiter`
 - `empty_data_block_name`
+- `duplicate_data_block_name`
 - `unsupported_save_frame`
 - `unsupported_global_block`
 - `unsupported_stop`
@@ -121,12 +122,20 @@ Rules:
 - EOF or a structural token within a partial row is
   `incomplete_loop_row`.
 - Multiple `data_` blocks are emitted sequentially.
+- Data block names are unique within one input, compared ASCII
+  case-insensitively as CIF block codes are. Reopening a name is
+  `duplicate_data_block_name`, anchored at the repeated `data_` token. The
+  name is reported to consumers with its source letter case.
 - M1 does not require one category per loop. Mixed-category headers are valid
   syntax and are passed to consumers unchanged.
 
 Events belonging to a block cannot occur before `block_start`. The ingestion
 pipeline may later impose a one-entry-per-file rule, but the CIF parser does
 not.
+
+To enforce uniqueness the parser retains one lowercased copy of each data
+block name for the lifetime of the input. This is the only parser state that
+grows with the number of blocks; it does not grow with rows or values.
 
 ## 6. Projection
 

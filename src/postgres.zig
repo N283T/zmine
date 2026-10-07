@@ -14,10 +14,12 @@ const metadata = @import("summary/metadata.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 6;
+pub const schema_version: i64 = 7;
 
+/// Blocks are identified by their data block name compared ASCII
+/// case-insensitively, as CIF block codes are.
 pub const ConflictPolicy = enum {
-    /// Preserve the existing PostgreSQL primary-key error on a duplicate block.
+    /// Preserve the existing PostgreSQL uniqueness error on a duplicate block.
     @"error",
     /// Delete and reinsert the named block in one transaction.
     replace,
@@ -94,6 +96,8 @@ pub const create_schema_sql =
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
     \\);
+    \\create unique index if not exists zmine_block_name_ci_key
+    \\    on zmine_block (lower(block_name collate "C"));
     \\create table if not exists zmine_atom_site_summary (
     \\    block_name text primary key references zmine_block(block_name) on delete cascade,
     \\    row_count bigint not null check (row_count >= 0),
@@ -747,7 +751,7 @@ fn copyBlockWithPolicy(
 ) !void {
     if (on_conflict == .replace) {
         _ = try conn.exec(
-            "delete from zmine_block where block_name = $1",
+            "delete from zmine_block where lower(block_name collate \"C\") = lower($1::text collate \"C\")",
             .{@as([]const u8, block.name)},
         );
     }
@@ -922,7 +926,18 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
     return state;
 }
 
+/// Verifies the schema version and locks the metadata row until the
+/// transaction ends, so that writers to one zmine schema run one at a time.
 fn requireSchemaVersion(conn: *pg.Conn) !void {
+    // The lock is taken with a parameterless statement of its own: a lock
+    // wait can end in a server error (lock timeout, deadlock, cancellation),
+    // and pg.zig reports execution-time errors reliably only on that path.
+    _ = try conn.exec(
+        \\select schema_version
+        \\from zmine_schema_metadata
+        \\where schema_key = 'zmine'
+        \\for update
+    , .{});
     var result = try conn.query(
         \\select schema_version
         \\from zmine_schema_metadata
