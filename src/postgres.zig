@@ -929,19 +929,11 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
 /// Verifies the schema version and locks the metadata row until the
 /// transaction ends, so that writers to one zmine schema run one at a time.
 fn requireSchemaVersion(conn: *pg.Conn) !void {
-    // The lock is taken with a parameterless statement of its own: a lock
-    // wait can end in a server error (lock timeout, deadlock, cancellation),
-    // and pg.zig reports execution-time errors reliably only on that path.
-    _ = try conn.exec(
-        \\select schema_version
-        \\from zmine_schema_metadata
-        \\where schema_key = 'zmine'
-        \\for update
-    , .{});
     var result = try conn.query(
         \\select schema_version
         \\from zmine_schema_metadata
         \\where schema_key = 'zmine'
+        \\for update
     , .{});
     defer result.deinit();
 
