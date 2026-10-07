@@ -100,14 +100,15 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
 fn expectMetadataGoldenRows(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select c.block_name, sc.row_count, u.atom_row_count,
-        \\       c.entity_poly_seq_row_count, c.nonpoly_scheme_row_count,
+        \\       c.entity_poly_seq_row_count, n.scheme_row_count,
         \\       s.struct_conf_row_count, s.struct_sheet_range_row_count,
         \\       (select coalesce(sum(e.row_count), 0)::int8
         \\        from zmine_struct_conn_edge e where e.block_name = c.block_name)
         \\from zmine_composition_summary c
         \\join zmine_struct_conn_summary sc using (block_name)
         \\join zmine_unobserved_summary u using (block_name)
-        \\join zmine_secondary_summary s using (block_name)
+        \\join zmine_secondary_structure_summary s using (block_name)
+        \\join zmine_nonpoly_summary n using (block_name)
         \\order by c.block_name
     , .{});
     defer result.deinit();
@@ -175,12 +176,12 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
 
 fn expectGoldenRows(conn: *pg.Conn) !void {
     var result = try conn.query(
-        \\select block_name,
+        \\select b.block_name,
         \\       (select count(*) from zmine_entry where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_struct where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8,
-        \\       atom_summary_present, atom_row_count, model_count_state,
+        \\       a.block_name is not null, row_count, model_count_state,
         \\       model_count, has_altloc, altloc_id_count, altloc_row_count,
         \\       occupancy_state, occupancy_value_count, occupancy_minimum,
         \\       occupancy_maximum, occupancy_out_of_range_row_count,
@@ -200,7 +201,8 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
         \\       label_asym_id_count_state, label_asym_id_count,
         \\       auth_asym_id_count_state, auth_asym_id_count
         \\from zmine_block b
-        \\order by block_name
+        \\left join zmine_atom_site_summary a using (block_name)
+        \\order by b.block_name
     , .{});
     defer result.deinit();
 
@@ -349,7 +351,7 @@ fn expectTotalRows(conn: *pg.Conn) !void {
         \\    (select count(*) from zmine_struct)::int8,
         \\    (select count(*) from zmine_entity)::int8,
         \\    (select count(*) from zmine_struct_asym)::int8,
-        \\    (select sum(atom_row_count) from zmine_block)::int8,
+        \\    (select sum(row_count) from zmine_atom_site_summary)::int8,
         \\    (select count(*) from zmine_struct_asym
         \\     where details_state = 'unknown' and details_value is null)::int8
     , .{});

@@ -51,6 +51,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     }
     _ = try conn.exec("set search_path to zmine_test_synthetic", .{});
     try zmine.postgres.createSchema(&conn);
+    try expectAtomSiteColumnsMatchProfile(&conn);
 
     const cif =
         \\data_copy
@@ -112,6 +113,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectMetadataSummary(&conn);
     try expectNullStates(&conn);
     try expectNumericSummaryConstraints(&conn);
+    try expectMetadataSummaryConstraints(&conn);
 
     // The primary-key error occurs inside the input transaction. The rollback
     // must leave the first successful import unchanged and the connection
@@ -206,31 +208,33 @@ test "synthetic ingest results round-trip through binary COPY" {
     // Force a failure after the replacement transaction deletes the old block
     // and inserts the new parent row. PostgreSQL must restore the previous
     // block and child rows when the following binary COPY fails.
-    _ = try conn.exec(
-        \\create function zmine_test_reject_entry() returns trigger
-        \\language plpgsql as $$
-        \\begin
-        \\    raise exception 'forced replacement failure';
-        \\end
-        \\$$
-    , .{});
-    _ = try conn.exec(
-        \\create trigger zmine_test_reject_entry
-        \\before insert on zmine_entry
-        \\for each row execute function zmine_test_reject_entry()
-    , .{});
-    defer {
-        _ = conn.exec("drop trigger zmine_test_reject_entry on zmine_entry", .{}) catch {};
-        _ = conn.exec("drop function zmine_test_reject_entry()", .{}) catch {};
+    {
+        _ = try conn.exec(
+            \\create function zmine_test_reject_entry() returns trigger
+            \\language plpgsql as $$
+            \\begin
+            \\    raise exception 'forced replacement failure';
+            \\end
+            \\$$
+        , .{});
+        _ = try conn.exec(
+            \\create trigger zmine_test_reject_entry
+            \\before insert on zmine_entry
+            \\for each row execute function zmine_test_reject_entry()
+        , .{});
+        defer {
+            _ = conn.exec("drop trigger zmine_test_reject_entry on zmine_entry", .{}) catch {};
+            _ = conn.exec("drop function zmine_test_reject_entry()", .{}) catch {};
+        }
+        try std.testing.expectError(
+            error.PG,
+            zmine.postgres.importResults(
+                &conn,
+                &results,
+                testImportOptions("forced-failure.cif", .replace),
+            ),
+        );
     }
-    try std.testing.expectError(
-        error.PG,
-        zmine.postgres.importResults(
-            &conn,
-            &results,
-            testImportOptions("forced-failure.cif", .replace),
-        ),
-    );
     try expectReplacementState(&conn, replacement_receipt.run_id);
 
     const invalid_warnings = [_]zmine.postgres.ImportWarning{.{
@@ -253,9 +257,10 @@ test "synthetic ingest results round-trip through binary COPY" {
         zmine.postgres.importResults(&conn, &results, unknown_profile_options),
     );
     try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
+    try expectBlockWithoutAtomSite(allocator, &conn);
 }
 
-test "PostgreSQL schema version 4 fails closed under version 5 binary" {
+test "PostgreSQL schema version 5 fails closed under version 6 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -296,7 +301,7 @@ test "PostgreSQL schema version 4 fails closed under version 5 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 4 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 5 where schema_key = 'zmine'",
         .{},
     );
 
@@ -326,7 +331,7 @@ test "PostgreSQL schema version 4 fails closed under version 5 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 4), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 5), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -510,6 +515,32 @@ test "schema setup does not mix search-path or temporary namespaces" {
     try std.testing.expectEqual(null, try explicit_temp_result.next());
 }
 
+/// The atom-site summary columns are, in order, the resolved profile's
+/// `atom_site.<column>` derived-field names.
+fn expectAtomSiteColumnsMatchProfile(conn: *pg.Conn) !void {
+    var result = try conn.query(
+        \\select column_name::text
+        \\from information_schema.columns
+        \\where table_schema = current_schema()
+        \\  and table_name = 'zmine_atom_site_summary'
+        \\  and column_name <> 'block_name'
+        \\order by ordinal_position
+    , .{});
+    defer result.deinit();
+
+    const prefix = "atom_site.";
+    const resolved = try zmine.profile.resolve(zmine.profile.default_name);
+    var matched: usize = 0;
+    for (resolved.derived_fields) |field| {
+        if (!std.mem.startsWith(u8, field.name, prefix)) continue;
+        const row = (try result.next()) orelse return error.MissingAtomSiteColumn;
+        try std.testing.expectEqualStrings(field.name[prefix.len..], try row.get([]const u8, 0));
+        matched += 1;
+    }
+    try std.testing.expect(matched != 0);
+    try std.testing.expectEqual(null, try result.next());
+}
+
 fn expectTableCounts(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select
@@ -525,7 +556,9 @@ fn expectTableCounts(conn: *pg.Conn) !void {
         \\    (select count(*) from zmine_unobserved_summary)::int8,
         \\    (select count(*) from zmine_composition_summary)::int8,
         \\    (select count(*) from zmine_assembly_summary)::int8,
-        \\    (select count(*) from zmine_secondary_summary)::int8
+        \\    (select count(*) from zmine_secondary_structure_summary)::int8,
+        \\    (select count(*) from zmine_atom_site_summary)::int8,
+        \\    (select count(*) from zmine_nonpoly_summary)::int8
     , .{});
     defer result.deinit();
 
@@ -543,25 +576,33 @@ fn expectTableCounts(conn: *pg.Conn) !void {
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 10));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 11));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 12));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 13));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 14));
     try std.testing.expectEqual(null, try result.next());
 }
 
 fn expectMetadataSummary(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select c.entity_state, c.entity_row_count,
-        \\       c.polymer_entity_row_count, c.nonpolymer_entity_row_count,
+        \\       c.entity_polymer_row_count, c.entity_nonpolymer_row_count,
         \\       c.struct_asym_state, c.struct_asym_row_count,
-        \\       c.polymer_struct_asym_row_count,
-        \\       c.nonpolymer_struct_asym_row_count,
+        \\       c.struct_asym_polymer_row_count,
+        \\       c.struct_asym_nonpolymer_row_count,
         \\       sc.state, sc.row_count,
         \\       u.residue_state, u.residue_row_count,
         \\       a.assembly_state, a.assembly_row_count,
-        \\       s.struct_conf_state, s.struct_conf_row_count
+        \\       s.struct_conf_state, s.struct_conf_row_count,
+        \\       u.atom_state, u.atom_row_count, u.atom_unobserved_row_count,
+        \\       u.atom_polymer_row_count,
+        \\       a.operator_list_state, a.operator_list_row_count,
+        \\       n.entity_mapping_state, n.entity_mapping_row_count,
+        \\       n.scheme_state, n.distinct_present_comp_id_count
         \\from zmine_composition_summary c
         \\join zmine_struct_conn_summary sc using (block_name)
         \\join zmine_unobserved_summary u using (block_name)
         \\join zmine_assembly_summary a using (block_name)
-        \\join zmine_secondary_summary s using (block_name)
+        \\join zmine_secondary_structure_summary s using (block_name)
+        \\join zmine_nonpoly_summary n using (block_name)
         \\where block_name = 'copy'
     , .{});
     defer result.deinit();
@@ -582,6 +623,16 @@ fn expectMetadataSummary(conn: *pg.Conn) !void {
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 13));
     try std.testing.expectEqualStrings("reported", try row.get([]const u8, 14));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 15));
+    try std.testing.expectEqualStrings("reported", try row.get([]const u8, 16));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 17));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 18));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 19));
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 20));
+    try std.testing.expectEqual(null, try row.get(?i64, 21));
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 22));
+    try std.testing.expectEqual(null, try row.get(?i64, 23));
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 24));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 25));
     try std.testing.expectEqual(null, try result.next());
 
     var edges = try conn.query(
@@ -599,8 +650,8 @@ fn expectMetadataSummary(conn: *pg.Conn) !void {
 
 fn expectAtomSummary(conn: *pg.Conn) !void {
     var result = try conn.query(
-        \\select block_name, block_ordinal, atom_summary_present,
-        \\       atom_row_count, model_count_state, model_count,
+        \\select b.block_name, b.block_ordinal, a.block_name is not null,
+        \\       row_count, model_count_state, model_count,
         \\       has_altloc, altloc_id_count, altloc_row_count,
         \\       occupancy_state, occupancy_value_count, occupancy_minimum,
         \\       occupancy_maximum, occupancy_out_of_range_row_count,
@@ -619,8 +670,9 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
         \\       element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
         \\       label_asym_id_count_state, label_asym_id_count,
         \\       auth_asym_id_count_state, auth_asym_id_count
-        \\from zmine_block
-        \\order by block_ordinal
+        \\from zmine_block b
+        \\left join zmine_atom_site_summary a using (block_name)
+        \\order by b.block_ordinal
     , .{});
     defer result.deinit();
 
@@ -707,44 +759,118 @@ fn expectNullStates(conn: *pg.Conn) !void {
 
 fn expectNumericSummaryConstraints(conn: *pg.Conn) !void {
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set occupancy_state = 'present', occupancy_value_count = 1, occupancy_minimum = 'NaN', occupancy_maximum = 1, occupancy_out_of_range_row_count = 0 where block_name = 'copy'",
+        "update zmine_atom_site_summary set occupancy_state = 'present', occupancy_value_count = 1, occupancy_minimum = 'NaN', occupancy_maximum = 1, occupancy_out_of_range_row_count = 0 where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set occupancy_value_count = atom_row_count + 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set occupancy_value_count = row_count + 1 where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set b_iso_or_equiv_state = 'present', b_iso_or_equiv_value_count = 1, b_iso_or_equiv_minimum = 0, b_iso_or_equiv_maximum = 1, b_iso_or_equiv_mean = 2, b_iso_or_equiv_negative_row_count = 0 where block_name = 'copy'",
+        "update zmine_atom_site_summary set b_iso_or_equiv_state = 'present', b_iso_or_equiv_value_count = 1, b_iso_or_equiv_minimum = 0, b_iso_or_equiv_maximum = 1, b_iso_or_equiv_mean = 2, b_iso_or_equiv_negative_row_count = 0 where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set cartn_bounds_state = 'present', cartn_point_count = 1, cartn_x_minimum = '-Infinity', cartn_x_maximum = 1, cartn_y_minimum = 0, cartn_y_maximum = 1, cartn_z_minimum = 0, cartn_z_maximum = 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set cartn_bounds_state = 'present', cartn_point_count = 1, cartn_x_minimum = '-Infinity', cartn_x_maximum = 1, cartn_y_minimum = 0, cartn_y_maximum = 1, cartn_z_minimum = 0, cartn_z_maximum = 1 where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set has_pdb_ins_code = true where block_name = 'copy'",
+        "update zmine_atom_site_summary set has_pdb_ins_code = true where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set group_pdb_unknown_row_count = atom_row_count + 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set group_pdb_unknown_row_count = row_count + 1 where block_name = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_block set label_asym_id_count_state = 'present', label_asym_id_count = null where block_name = 'copy'",
+        "update zmine_atom_site_summary set label_asym_id_count_state = 'present', label_asym_id_count = null where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_atom_site_summary set has_altloc = false where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_atom_site_summary set altloc_id_count = altloc_row_count + 1 where block_name = 'copy'",
         .{},
     ));
     try expectAtomSummary(conn);
 }
 
+fn expectMetadataSummaryConstraints(conn: *pg.Conn) !void {
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_struct_conn_summary set partner3_row_count = row_count + 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_unobserved_summary set residue_unobserved_row_count = 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_composition_summary set entity_polymer_row_count = entity_polymer_row_count + 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_composition_summary set struct_asym_unresolved_entity_reference_row_count = struct_asym_unknown_type_row_count + 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_composition_summary set entity_poly_polypeptide_l_row_count = 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_nonpoly_summary set distinct_present_comp_id_count = 1 where block_name = 'copy'",
+        .{},
+    ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_assembly_summary set operator_list_row_count = 0 where block_name = 'copy'",
+        .{},
+    ));
+    try expectMetadataSummary(conn);
+}
+
+/// A block that does not report `atom_site` keeps its parent row and every
+/// non-atom summary row, but has no atom-site summary row.
+fn expectBlockWithoutAtomSite(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
+    var reader = std.Io.Reader.fixed("data_no_atoms\n_entry.id NOATOMS\n");
+    const outcome = try zmine.ingest.ingestReader(allocator, &reader, "no-atoms.cif");
+    var results = switch (outcome) {
+        .results => |value| value,
+        .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+    };
+    defer results.deinit();
+    _ = try zmine.postgres.importResults(conn, &results, testImportOptions("no-atoms.cif", .@"error"));
+
+    var result = try conn.query(
+        \\select
+        \\    (select count(*) from zmine_block where block_name = 'no_atoms')::int8,
+        \\    (select count(*) from zmine_atom_site_summary
+        \\     where block_name = 'no_atoms')::int8,
+        \\    (select count(*) from zmine_composition_summary
+        \\     where block_name = 'no_atoms' and entity_state = 'not_reported'
+        \\       and entity_row_count is null)::int8,
+        \\    (select count(*) from zmine_nonpoly_summary
+        \\     where block_name = 'no_atoms' and scheme_state = 'not_reported'
+        \\       and scheme_row_count is null)::int8
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingNoAtomSiteRow;
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 3));
+    try std.testing.expectEqual(null, try result.next());
+}
+
 fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
     var result = try conn.query(
-        \\select b.block_ordinal, b.current_import_run_id,
-        \\       b.atom_row_count, b.model_count,
+        \\select b.block_ordinal, b.current_run_id,
+        \\       a.row_count, a.model_count,
         \\       e.id_value, s.title_value,
         \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
         \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8
         \\from zmine_block b
+        \\join zmine_atom_site_summary a on a.block_name = b.block_name
         \\join zmine_entry e on e.block_name = b.block_name and e.ordinal = 0
         \\join zmine_struct s on s.block_name = b.block_name and s.ordinal = 0
         \\where b.block_name = 'copy'
@@ -765,7 +891,7 @@ fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
 
 fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !void {
     var runs = try conn.query(
-        \\select run_id, source, manifest_source, input_ordinal, conflict_policy, block_count,
+        \\select run_id, source, manifest_source, input_ordinal, on_conflict, block_count,
         \\       profile_name, resolved_profile ->> 'name',
         \\       jsonb_array_length(resolved_profile -> 'source_items')::int8,
         \\       jsonb_array_length(resolved_profile -> 'derived_fields')::int8,
@@ -806,7 +932,7 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
     try std.testing.expectEqual(null, try runs.next());
 
     var run_blocks = try conn.query(
-        \\select run_id, source_block_ordinal, database_block_ordinal, block_name
+        \\select run_id, source_block_ordinal, block_ordinal, block_name
         \\from zmine_import_run_block
         \\order by run_id
     , .{});
@@ -824,7 +950,7 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
     try std.testing.expectEqual(null, try run_blocks.next());
 
     var warnings = try conn.query(
-        \\select ordinal, code, message, line, column_number
+        \\select ordinal, code, message, line_number, column_number
         \\from zmine_import_warning
         \\where run_id = $1
         \\order by ordinal
@@ -848,7 +974,7 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
 
 fn testImportOptions(
     source: []const u8,
-    duplicate_policy: zmine.postgres.DuplicatePolicy,
+    on_conflict: zmine.postgres.ConflictPolicy,
 ) zmine.postgres.ImportOptions {
     return .{
         .provenance = .{
@@ -857,7 +983,7 @@ fn testImportOptions(
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },
-        .duplicate_policy = duplicate_policy,
+        .on_conflict = on_conflict,
     };
 }
 

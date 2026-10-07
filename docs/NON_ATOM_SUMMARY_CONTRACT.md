@@ -1,9 +1,9 @@
-# Provisional non-`atom_site` summary contract
+# Non-`atom_site` summary contract
 
-Status: **working proposal**. This document defines a first metadata-summary
-slice derived from reported PDBx/mmCIF categories other than `atom_site`. It
-does not freeze the CLI JSON shape, the public Zig API, or the PostgreSQL
-schema.
+Status: **definition version 1 implemented by `core-summary-v3`; public names
+remain provisional**. This document defines the metadata-summary slice derived
+from reported PDBx/mmCIF categories other than `atom_site`. It does not freeze
+the CLI JSON shape, the public Zig API, or the PostgreSQL schema.
 
 ## 1. Purpose and scope
 
@@ -40,8 +40,8 @@ absence is never converted to a count of zero. In particular, `not_reported`
 does not mean that the corresponding connections, missing atoms, assemblies,
 or secondary-structure features do not exist.
 
-`record_count` is the number of syntactically complete category records. It is
-not a deduplicated scientific-object count. Duplicate category keys and full
+`row_count` is the number of syntactically complete category rows. It is not a
+deduplicated scientific-object count. Duplicate category keys and full
 dictionary referential validation are separate validation concerns.
 
 ### 2.2 Missing and unknown item values
@@ -49,15 +49,17 @@ dictionary referential validation are separate validation concerns.
 The CIF parser continues to preserve present text, not-applicable (`.`), and
 unknown (`?`) as distinct source states. A derived categorical bucket
 deliberately treats an absent item, `.`, `?`, and a semantically empty present
-identifier as `unknown` unless a section below says otherwise. Such a row still
-contributes to its category's `record_count`.
+value as missing unless a section below says otherwise. Such a row still
+contributes to its category's `row_count`.
 
-Recognized enumerated values contribute to exactly one named bucket. A
-present, syntactically valid value not recognized by the implemented
-dictionary version contributes to an `other_or_unknown` bucket rather than
-being silently discarded. This permits newer dictionary values to be ingested
-without assigning them an incorrect older meaning. A warning may accompany
-the row.
+Recognized enumerated values contribute to exactly one named bucket. A missing
+value, and a present, syntactically valid value not recognized by the
+implemented dictionary version, both contribute to the partition's residual
+bucket rather than being silently discarded. The residual bucket is named
+`other_or_unreported_type_row_count` where the dictionary itself has an open
+or `other` value (`struct_conn`, `entity_poly`) and `unknown_*_row_count`
+elsewhere. This permits newer dictionary values to be ingested without
+assigning them an incorrect older meaning. A warning may accompany the row.
 
 Present text selected as an integer or float must satisfy the project's typed
 numeric contract. Malformed or non-finite numeric text produces a typed
@@ -66,13 +68,22 @@ diagnostic; it is not converted to a missing value.
 ### 2.3 Count invariants
 
 When a category is `reported`, each complete bucket partition sums to that
-category's `record_count`. The category row count is null when the category is
+category's `row_count`. The category row count is null when the category is
 `not_reported`; fixed bucket counters remain zero and must be interpreted only
 when their category state is `reported`. A summary implementation must finish
 all fallible work for a row before changing any counts.
 
-The logical state/count records in this document are normative. Their eventual
-nesting in JSON or flattening into SQL columns remains provisional.
+### 2.4 Names
+
+Fields are written below as `group.field`, using the group and field names
+exported by `src/summary/metadata.zig` and the inspect JSON document
+(`metadata_summary.<group>.<field>`). Every category-level group has a `state`
+and a `row_count` with the semantics of Section 2.1. PostgreSQL stores the same
+fields under the flattening rule in
+[`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#summary-table-and-column-names).
+
+The logical state/count records in this document are normative. Their nesting
+in JSON and flattening into SQL columns remain provisional.
 
 ## 3. Reported `struct_conn` connectivity
 
@@ -98,21 +109,29 @@ partner is counted separately and is not silently expanded into binary edges.
 
 ### 3.2 Summary fields
 
-- `struct_conn_state`;
-- `struct_conn_record_count`;
-- `struct_conn_covalent_record_count` for `covale`;
-- `struct_conn_disulfide_record_count` for `disulf`;
-- `struct_conn_metal_coordination_record_count` for `metalc`;
-- `struct_conn_hydrogen_bond_record_count` for `hydrog`; and
-- `struct_conn_other_or_unknown_record_count` for missing or unrecognized
-  types;
-- complete-pair, missing-endpoint, and partner-3 row counts; and
-- deterministic reported edges keyed by connection-type bucket and the
-  lexicographically canonical pair of present partner-1/partner-2
-  `label_asym_id` values, with the number of source rows for each key.
+- `struct_conn.state`;
+- `struct_conn.row_count`;
+- `struct_conn.covalent_row_count` for `covale`;
+- `struct_conn.disulfide_row_count` for `disulf`;
+- `struct_conn.metal_coordination_row_count` for `metalc`;
+- `struct_conn.hydrogen_bond_row_count` for `hydrog`;
+- `struct_conn.other_or_unreported_type_row_count` for missing or
+  unrecognized types;
+- `struct_conn.complete_pair_row_count` for rows whose partner-1 and partner-2
+  `label_asym_id` values are both present;
+- `struct_conn.missing_endpoint_row_count` for the remaining rows;
+- `struct_conn.partner3_row_count` for rows with a present partner-3
+  `label_asym_id`; and
+- `struct_conn.edges`: deterministic reported edges keyed by connection-type
+  bucket (`conn_type`) and the lexicographically canonical pair of present
+  partner-1/partner-2 `label_asym_id` values (`label_asym_id_a` <=
+  `label_asym_id_b`), with the number of source rows for each key
+  (`row_count`).
 
-The five type buckets form a complete partition of reported `struct_conn`
-records.
+`conn_type_id` is matched ASCII case-insensitively. The five type buckets form
+a complete partition of reported `struct_conn` rows, as do the complete-pair
+and missing-endpoint counts. The partner-3 count is an independent subset. The
+edge row counts sum to `complete_pair_row_count`.
 
 ### 3.3 Interpretation limits
 
@@ -149,31 +168,25 @@ deferred from the first counter-only slice.
 
 ### 4.2 Residue summary fields
 
-- `residue_observation_declaration_state`;
-- `residue_observation_declaration_record_count`;
-- `unobserved_residue_record_count`;
-- `zero_occupancy_residue_record_count`;
-- `unknown_observation_status_residue_record_count`;
-- `polymer_residue_declaration_record_count`;
-- `nonpolymer_residue_declaration_record_count`; and
-- `unknown_polymer_flag_residue_record_count`.
+- `unobserved_residues.state`;
+- `unobserved_residues.row_count`;
+- `unobserved_residues.unobserved_row_count` for `occupancy_flag = 1`;
+- `unobserved_residues.zero_occupancy_row_count` for `occupancy_flag = 0`;
+- `unobserved_residues.unknown_occupancy_flag_row_count`;
+- `unobserved_residues.polymer_row_count` for `polymer_flag = Y`;
+- `unobserved_residues.nonpolymer_row_count` for `polymer_flag = N`; and
+- `unobserved_residues.unknown_polymer_flag_row_count`.
 
-The three observation-status fields and the three polymer-status fields are
-two independent complete partitions of the same residue declaration records.
-They are not multiplied into a larger cross-product in v1.
+`occupancy_flag` is matched exactly and `polymer_flag` ASCII
+case-insensitively. The three occupancy-flag fields and the three polymer-flag
+fields are two independent complete partitions of the same residue declaration
+rows. They are not multiplied into a larger cross-product in v1.
 
 ### 4.3 Atom summary fields
 
-- `atom_observation_declaration_state`;
-- `atom_observation_declaration_record_count`;
-- `unobserved_atom_record_count`;
-- `zero_occupancy_atom_record_count`;
-- `unknown_observation_status_atom_record_count`;
-- `polymer_atom_declaration_record_count`;
-- `nonpolymer_atom_declaration_record_count`; and
-- `unknown_polymer_flag_atom_record_count`.
-
-The same two partition invariants apply to atom declarations.
+`unobserved_atoms` has the same eight fields with the same meanings, counted
+over `pdbx_unobs_or_zero_occ_atoms` rows. The same two partition invariants
+apply.
 
 ### 4.4 Model and identity semantics
 
@@ -215,65 +228,75 @@ entities.
 
 ### 5.2 Entity-definition fields
 
-- `entity_state`;
-- `entity_record_count`;
-- `polymer_entity_count`;
-- `nonpolymer_entity_count`;
-- `water_entity_count`;
-- `branched_entity_count`;
-- `macrolide_entity_count`; and
-- `other_or_unknown_entity_count`.
+- `entity.state`;
+- `entity.row_count`;
+- `entity.polymer_row_count`;
+- `entity.nonpolymer_row_count`;
+- `entity.macrolide_row_count`;
+- `entity.water_row_count`;
+- `entity.branched_row_count`; and
+- `entity.unknown_type_row_count`.
 
-The buckets use the exact `_entity.type` dictionary values `polymer`,
-`non-polymer`, `water`, `branched`, and `macrolide`. `_entity.type` is a
+The buckets use the `_entity.type` dictionary values `polymer`,
+`non-polymer`, `macrolide`, `water`, and `branched`. `_entity.type` is a
 case-insensitive code in the dictionary. The six buckets partition reported
-entity records.
+entity rows.
 
 These counts describe unique reported entity definitions, not copies in the
 asymmetric unit, observed molecules, or biological-assembly stoichiometry.
 
 ### 5.3 Asymmetric-unit fields
 
-- `struct_asym_state`;
-- `struct_asym_record_count`;
-- `polymer_struct_asym_record_count`;
-- `nonpolymer_struct_asym_record_count`;
-- `water_struct_asym_record_count`;
-- `branched_struct_asym_record_count`;
-- `macrolide_struct_asym_record_count`; and
-- `unresolved_entity_struct_asym_record_count`.
+- `struct_asym.state`;
+- `struct_asym.row_count`;
+- `struct_asym.polymer_row_count`;
+- `struct_asym.nonpolymer_row_count`;
+- `struct_asym.macrolide_row_count`;
+- `struct_asym.water_row_count`;
+- `struct_asym.branched_row_count`;
+- `struct_asym.unknown_type_row_count`; and
+- `struct_asym.unresolved_entity_reference_row_count`.
 
 Each `struct_asym` row is joined to `_entity.id` and classified using the
-referenced entity's type. A missing entity identifier, an unresolved reference,
-or a referenced entity with missing/unrecognized type contributes to
-`unresolved_entity_struct_asym_record_count`. The six buckets partition
-reported `struct_asym` rows.
+referenced entity's type. A row contributes to `unknown_type_row_count` when
+its entity identifier is missing, when no reported entity has that identifier,
+when the referenced entity's type is missing or unrecognized, or when the
+identifier is declared by several entity rows with different type buckets. The
+five type buckets and `unknown_type_row_count` partition reported
+`struct_asym` rows.
 
-The name `struct_asym_record_count` is intentional. These rows must not be
+`unresolved_entity_reference_row_count` is a subset of
+`unknown_type_row_count`: it counts only the rows whose entity identifier is
+missing or matches no reported entity. It is therefore not part of the
+partition.
+
+The name `struct_asym.row_count` is intentional. These rows must not be
 renamed to chains or molecules: `struct_asym` also represents non-polymer,
-water, branched, and other structural elements, and one water asym record need
+water, branched, and other structural elements, and one water asym row need
 not represent one water molecule.
 
 ### 5.4 Polymer-definition fields
 
-- `entity_poly_state`;
-- `entity_poly_record_count`;
-- `l_polypeptide_entity_poly_count` for `polypeptide(L)`;
-- `d_polypeptide_entity_poly_count` for `polypeptide(D)`;
-- `dna_entity_poly_count` for `polydeoxyribonucleotide`;
-- `rna_entity_poly_count` for `polyribonucleotide`;
-- `dna_rna_hybrid_entity_poly_count` for
+- `entity_poly.state`;
+- `entity_poly.row_count`;
+- `entity_poly.polypeptide_d_row_count` for `polypeptide(D)`;
+- `entity_poly.polypeptide_l_row_count` for `polypeptide(L)`;
+- `entity_poly.polydeoxyribonucleotide_row_count` for
+  `polydeoxyribonucleotide`;
+- `entity_poly.polyribonucleotide_row_count` for `polyribonucleotide`;
+- `entity_poly.dna_rna_hybrid_row_count` for
   `polydeoxyribonucleotide/polyribonucleotide hybrid`;
-- `cyclic_pseudo_peptide_entity_poly_count` for `cyclic-pseudo-peptide`;
-- `peptide_nucleic_acid_entity_poly_count` for `peptide nucleic acid`; and
-- `other_or_unknown_entity_poly_count` for the dictionary value `other`,
-  missing values, and unrecognized future values.
+- `entity_poly.cyclic_pseudo_peptide_row_count` for `cyclic-pseudo-peptide`;
+- `entity_poly.peptide_nucleic_acid_row_count` for `peptide nucleic acid`; and
+- `entity_poly.other_or_unreported_type_row_count` for the dictionary value
+  `other`, missing values, and unrecognized future values.
 
-The eight type buckets partition reported `entity_poly` records. V1 exposes
-`entity_poly_seq_state` and its reported row count, but does not call that row
-count a residue count or sequence length: the category key includes `mon_id`,
-and the dictionary explicitly permits microheterogeneity with multiple
-monomers at one sequence number.
+`_entity_poly.type` is matched ASCII case-insensitively. The eight type
+buckets partition reported `entity_poly` rows. V1 exposes
+`entity_poly_seq.state` and `entity_poly_seq.row_count`, but does not call
+that row count a residue count or sequence length: the category key includes
+`mon_id`, and the dictionary explicitly permits microheterogeneity with
+multiple monomers at one sequence number.
 
 ## 6. Biological-assembly inventory
 
@@ -292,12 +315,11 @@ operations. Later typed records may also retain assembly details,
 
 ### 6.2 Summary fields
 
-- `assembly_definition_state`;
-- `assembly_definition_record_count`;
-- `assembly_generation_state`;
-- `assembly_generation_record_count`;
-- `assembly_operator_state`; and
-- `assembly_operator_record_count`.
+- `assembly.assembly.state` and `.row_count` for `pdbx_struct_assembly`;
+- `assembly.assembly_gen.state` and `.row_count` for
+  `pdbx_struct_assembly_gen`; and
+- `assembly.operator_list.state` and `.row_count` for
+  `pdbx_struct_oper_list`.
 
 These are independent category inventories. They do not assert that every
 generation record resolves to an assembly or that every referenced operator is
@@ -325,8 +347,8 @@ The minimal inventory selects:
 - `_struct_conf.id`;
 - `_struct_sheet.id`;
 - `_struct_sheet_range.sheet_id` and `_struct_sheet_range.id`; and
-- `_struct_sheet_order.sheet_id`, `_struct_sheet_order.range_id_1`,
-  `_struct_sheet_order.range_id_2`, and `_struct_sheet_order.sense`.
+- `_struct_sheet_order.sheet_id`, `_struct_sheet_order.range_id_1`, and
+  `_struct_sheet_order.range_id_2`.
 
 `struct_conf` reports backbone-conformation segments whose criteria are
 described by `struct_conf_type`; it is not inherently a helix-only category.
@@ -335,27 +357,20 @@ hydrogen bonding. `struct_sheet_order` reports pairwise adjacent range links.
 
 ### 7.2 Summary fields
 
-- `struct_conf_segment_state`;
-- `struct_conf_segment_record_count`;
-- `sheet_state`;
-- `sheet_record_count`;
-- `sheet_range_state`;
-- `sheet_range_record_count`;
-- `sheet_order_link_state`;
-- `sheet_order_link_record_count`;
-- `parallel_sheet_order_link_record_count`;
-- `antiparallel_sheet_order_link_record_count`; and
-- `other_or_unknown_sheet_order_link_record_count`.
+- `secondary_structure.struct_conf.state` and `.row_count`;
+- `secondary_structure.struct_sheet.state` and `.row_count`;
+- `secondary_structure.struct_sheet_range.state` and `.row_count`; and
+- `secondary_structure.struct_sheet_order.state` and `.row_count`.
 
-The three order-sense buckets partition reported `struct_sheet_order` records.
-The recognized `_struct_sheet_order.sense` values are `parallel` and
-`anti-parallel`; the item is case-insensitive.
+These are four independent category inventories. `_struct_sheet_order.sense`
+is not selected by `core-summary-v3`, so v1 has no parallel/anti-parallel
+partition of sheet-order rows; see Section 10.
 
 ### 7.3 Interpretation limits
 
 The conformation segment count must not be called a helix count because
 `conf_type_id` is a data-defined pointer rather than a fixed helix enum. A
-sheet-range record count must not be called a strand count:
+sheet-range row count must not be called a strand count:
 `_struct_sheet.number_strands` has explicit bulge and discontinuous-strand
 semantics and is not necessarily equal to the number of ranges.
 
@@ -387,22 +402,25 @@ ideal-entity and asymmetric-unit views.
 
 ### 8.2 Summary fields
 
-- `nonpoly_entity_component_mapping_state`;
-- `nonpoly_entity_component_mapping_record_count`;
-- `distinct_nonpoly_comp_id_state`;
-- `distinct_nonpoly_comp_id_count`;
-- `missing_nonpoly_comp_id_mapping_record_count`;
-- `nonpoly_scheme_state`; and
-- `nonpoly_scheme_record_count`.
+- `nonpoly.entity_mapping.state` and `.row_count` for `pdbx_entity_nonpoly`;
+- `nonpoly.scheme.state` and `.row_count` for `pdbx_nonpoly_scheme`;
+- `nonpoly.mapping_distinct_present_comp_id_count`: distinct present,
+  non-empty `_pdbx_entity_nonpoly.comp_id` values;
+- `nonpoly.scheme_distinct_present_comp_id_count`: distinct present, non-empty
+  `_pdbx_nonpoly_scheme.mon_id` values; and
+- `nonpoly.distinct_present_comp_id_count`: the size of the union of those two
+  identifier sets.
 
-Distinct component identifiers include only present, non-empty `comp_id`
-values. If no such identifier is available, including when the mapping
-category is absent or every `comp_id` is missing, the distinct-count state is
-`unknown` and its count is null. Otherwise its state is `present` and its count
-is the number of distinct identifiers. Missing component mappings remain
-visible in `missing_nonpoly_comp_id_mapping_record_count`.
+Identifiers are compared as exact byte strings. The three distinct counts are
+plain non-negative integers without a separate state: each is zero when its
+source category is not reported or when every identifier is missing, so a zero
+must be read together with the category states. Each per-category count is at
+most that category's `row_count`, and the union count lies between the larger
+per-category count and their sum. Rows with a missing component identifier
+still contribute to their category's `row_count` but are not counted
+separately in v1.
 
-The scheme count is a count of reported nomenclature records, not an observed
+The scheme row count is a count of reported nomenclature rows, not an observed
 non-polymer molecule count.
 
 ### 8.3 Interpretation limits
@@ -454,8 +472,10 @@ contracts are accepted:
 - biological-assembly expression expansion and generated composition;
 - biological-assembly atom counts, mass, stoichiometry, contacts, or surfaces;
 - helix counts inferred from all `struct_conf` rows;
+- parallel/anti-parallel buckets from `_struct_sheet_order.sense`;
 - secondary-structure residue counts, interval unions, or coverage fractions;
 - ligand, drug, ion, buffer, or solvent classification;
+- a separate count of non-polymer rows with a missing component identifier;
 - observed ligand/non-polymer/water molecule counts; and
 - binding-site or covalently bound ligand inference.
 

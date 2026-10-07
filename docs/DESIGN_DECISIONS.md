@@ -94,9 +94,10 @@ compatibility, while keeping profiles and category selection easy to audit.
 
 ## D5. Default schema
 
-The first provisional data schema contains five structural tables: block/atom
-summary, entry, struct, entity, and struct_asym, plus schema metadata and
-import-run/run-block/warning lifecycle tables. Every selected CIF field stores
+The first provisional data schema contains a block table, four selected
+source-record tables (entry, struct, entity, and struct_asym), typed
+derived-summary tables, and schema metadata plus import-run/run-block/warning
+lifecycle tables. Every selected CIF field stores
 an explicit state (`absent`, `present`, `not_applicable`, or `unknown`) alongside
 its nullable text value. Record ordinals preserve deterministic source order.
 
@@ -104,14 +105,15 @@ This schema is an integration surface, not the first stable public schema.
 Further fields and constraints remain open until real-corpus queries are
 reviewed.
 
-Schema version 5 preserves the version-4 atom/provenance model and adds typed
-non-atom summary and reported connectivity-edge tables. Version 4 added
-definition-v1 insertion, PDB-group, coarse-element, coordinate-missingness,
-and asym-identifier facts to every live block. A committed
-import run remains the provenance parent of every
-live block and retains historical run/block mappings across replacement.
-Version 4 is rejected rather than silently upgraded while ordered migrations
-remain undesigned.
+Schema version 6 stores the version-5 facts under one naming rule, recorded
+in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#summary-table-and-column-names):
+summary tables and columns follow the group and field names already exported
+by the Zig summary types and the inspect JSON document. The atom-site summary
+and the non-polymer inventory have their own tables, so `zmine_block` holds
+only identity and provenance. A committed import run remains the provenance
+parent of every live block and retains historical run/block mappings across
+replacement. Earlier versions are rejected rather than silently upgraded while
+ordered migrations remain undesigned.
 
 Define the minimum useful records before implementing broad schemas. Decide:
 
