@@ -209,7 +209,7 @@ fn runLoadPath(
             .tool = "zmine",
             .tool_version = build_options.version,
         },
-        .duplicate_policy = postgresPolicy(conflict_policy),
+        .on_conflict = postgresPolicy(conflict_policy),
     }) catch |err| {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
@@ -434,7 +434,7 @@ fn runLoadBatch(
                                 .tool = "zmine",
                                 .tool_version = build_options.version,
                             },
-                            .duplicate_policy = postgresPolicy(conflict_policy),
+                            .on_conflict = postgresPolicy(conflict_policy),
                             .input_ordinal = entry.ordinal,
                             .first_block_ordinal = block_ordinal,
                         }) catch |err| {
@@ -641,7 +641,7 @@ fn writeBatchBlockResult(
     try writeStdout(init.io, "\n");
 }
 
-fn postgresPolicy(policy: cli.ConflictPolicy) zmine.postgres.DuplicatePolicy {
+fn postgresPolicy(policy: cli.ConflictPolicy) zmine.postgres.ConflictPolicy {
     return switch (policy) {
         .@"error" => .@"error",
         .replace => .replace,

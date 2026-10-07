@@ -55,8 +55,8 @@ fast-forwarded and pushed to the private `origin` repository.
 - A byte-streaming tokenizer, structural pull parser, gzip reader, loop-column
   projection, and one-pass `atom_site` accumulator exist with unit tests.
 - The parser preserves present, not-applicable (`.`), and unknown (`?`) states.
-- A provisional five-table structural-data schema, lifecycle metadata tables,
-  and `pg.zig` binary COPY sink load every parsed input atomically for both
+- A provisional structural-data schema, lifecycle metadata tables, and
+  `pg.zig` binary COPY sink load every parsed input atomically for both
   single and manifest operation.
 - The Pixi-managed integration test verifies COPY results, CIF null states,
   rollback on a duplicate block, and connection reuse after rollback.
@@ -78,7 +78,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v3` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 5 fails closed on version 4, unversioned,
+- PostgreSQL schema version 6 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -94,9 +94,15 @@ fast-forwarded and pushed to the private `origin` repository.
   unobserved/zero-occupancy declarations, entity/asym/polymer composition,
   assembly and secondary-structure inventories, and non-polymer component
   facts under `docs/NON_ATOM_SUMMARY_CONTRACT.md`.
-- PostgreSQL schema version 5 stores these in typed domain summaries plus a
+- PostgreSQL schema version 6 stores these in typed domain summaries plus a
   deterministic `zmine_struct_conn_edge` child table. Category absence remains
   distinct from a reported zero-row category.
+- Schema version 6 is a naming and shape revision with no new derived field:
+  summary tables and columns follow the Zig/inspect-JSON group and field
+  names, the atom-site summary lives in `zmine_atom_site_summary`, the
+  non-polymer inventory in `zmine_nonpoly_summary`, and partition/coupling
+  check constraints cover every summary table. The non-atom contract now
+  describes the implemented fields.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -105,11 +111,13 @@ stable public schema or ordered migrations.
 
 ## Recommended next work
 
-1. Review database naming, warnings, duplicate/replacement policy,
-   and migration ownership before declaring the schema stable.
+1. Continue the pre-stability schema review. Naming is done; the remaining
+   topics are the duplicate/replacement policy (including the canonical entry
+   identity behind `block_name`, source revision precedence, and
+   concurrent-writer arbitration), warning producers, and migration ownership.
 2. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization.
-3. Review the provisional non-atom names and decide which deeper expansions
-   are worth adding next (symmetry-aware connection identity, assembly
-   expression expansion, sequence-position/microheterogeneity, or secondary
-   structure coverage).
+3. Decide which deeper non-atom expansions are worth adding next
+   (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
+   assembly expression expansion, sequence-position/microheterogeneity, or
+   secondary structure coverage). Each needs a new profile version.
