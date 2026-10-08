@@ -110,6 +110,9 @@ fast-forwarded and pushed to the private `origin` repository.
 - The shell test scripts end every assertion in `|| fail`
   (`scripts/assert.sh`), because bash 3.2 does not abort on a failing
   `[[ ]]`.
+- The complete local legacy mirror (250,059 entries, 2.93 billion atom rows)
+  loaded without a single failure on 2026-10-08 in 31 minutes with eight
+  jobs, producing a 2.0 GB database.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -121,8 +124,10 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Measure how long a full-corpus rebuild takes. That number decides when the
-   rebuild-only schema policy stops being acceptable.
+1. Look at batch scheduling. A full-mirror load took 31 minutes with eight
+   jobs but used only 2.2 cores' worth of CPU; the window-at-a-time batch
+   layer is the suspected cause (see `MIRROR_SMOKE.md`). Profile before
+   changing it.
 2. Decide which deeper non-atom expansions are worth adding next
    (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
    assembly expression expansion, sequence-position/microheterogeneity, or
@@ -131,4 +136,7 @@ is too slow or the database holds data that cannot be reproduced.
 3. Define the first warning producers together with the warning table's shape
    (see `POSTGRES_LIFECYCLE.md`).
 4. Decide whether committed-run history needs retention/pruning controls before
-   mirror-scale incremental synchronization.
+   mirror-scale incremental synchronization. The full-mirror load showed that
+   `zmine_import_run` is already a quarter of the database, most likely
+   because each run stores the whole resolved profile; storing each distinct
+   profile once is the obvious first thing to evaluate.
