@@ -28,7 +28,7 @@ const usage =
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
     \\  --progress       Emit a deterministic progress JSON row after each manifest input
-    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v3)
+    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v4)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  profile show     Print one fully resolved profile as compact JSON
     \\

@@ -40,7 +40,7 @@ distinct record once, identified by the SHA-256 of its canonical JSON; see
 
 ## 3. Current implementation profile
 
-The current code has one explicit provisional profile, `core-summary-v3`:
+The current code has one explicit provisional profile, `core-summary-v4`:
 
 | Dimension | Resolved value |
 | --- | --- |
@@ -51,11 +51,18 @@ The current code has one explicit provisional profile, `core-summary-v3`:
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
 
-The provisional CLI accepts `--profile core-summary-v3` and prints the fully
-resolved record with `zmine profile show core-summary-v3`. Unknown names fail
+The provisional CLI accepts `--profile core-summary-v4` and prints the fully
+resolved record with `zmine profile show core-summary-v4`. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
 correctness.
+
+A change to what a profile selects or derives gets a new profile name and
+version, and each derived summary carries its own definition version.
+`core-summary-v4` replaced `core-summary-v3` when it added
+`_struct_sheet_order.sense` and the sense buckets, which moved the
+secondary-structure inventory to definition version 2. Earlier names are not
+kept resolvable; a database records the resolved profile each run used.
 
 ## 4. Configuration boundary
 

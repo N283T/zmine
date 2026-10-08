@@ -77,9 +77,9 @@ fast-forwarded and pushed to the private `origin` repository.
 - The stratified 100-entry mirror batch passed again on 2026-08-26 with
   1,000,029 atom rows and identical semantic fingerprints for jobs 1, 4, and 8
   after the identity/composition summary expansion.
-- `core-summary-v3` resolves to a deterministic executable profile; unknown
+- `core-summary-v4` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 8 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 9 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -87,14 +87,14 @@ fast-forwarded and pushed to the private `origin` repository.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
   in-flight input transaction as an atomic unit, emit a cancellation summary,
   and return 130/143 respectively.
-- `core-summary-v3` derives numeric envelopes, Cartesian bounds/missingness,
+- `core-summary-v4` derives numeric envelopes, Cartesian bounds/missingness,
   insertion-code and PDB-group facts, coarse element buckets, and distinct
   asym counts under `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is
-  version 4.
+  version 5.
 - The profile also derives reported `struct_conn` label-asym edges,
   unobserved/zero-occupancy declarations, entity/asym/polymer composition,
-  assembly and secondary-structure inventories, and non-polymer component
-  facts under `docs/NON_ATOM_SUMMARY_CONTRACT.md`.
+  assembly and secondary-structure inventories, sheet-order sense buckets,
+  and non-polymer component facts under `docs/NON_ATOM_SUMMARY_CONTRACT.md`.
 - PostgreSQL schema version 6 stores these in typed domain summaries plus a
   deterministic `zmine_struct_conn_edge` child table. Category absence remains
   distinct from a reported zero-row category.
@@ -132,10 +132,10 @@ is too slow or the database holds data that cannot be reproduced.
 ## Recommended next work
 
 1. Decide which deeper non-atom expansions are worth adding next
-   (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
-   assembly expression expansion, sequence-position/microheterogeneity, or
-   secondary structure coverage). Each needs a new profile version and a
-   rebuild.
+   (symmetry-aware connection identity, assembly expression expansion,
+   sequence-position/microheterogeneity, or secondary structure coverage).
+   Each needs its own scientific contract first, then a new profile version
+   and a rebuild; the sense buckets in `core-summary-v4` show the mechanics.
 2. Define the first warning producers together with the warning table's shape
    (see `POSTGRES_LIFECYCLE.md`).
 3. Design incremental mirror synchronization: which inputs changed since the

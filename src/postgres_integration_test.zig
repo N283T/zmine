@@ -263,7 +263,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectHistoryPruning(&conn);
 }
 
-test "PostgreSQL schema version 7 fails closed under version 8 binary" {
+test "PostgreSQL schema version 8 fails closed under version 9 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -304,7 +304,7 @@ test "PostgreSQL schema version 7 fails closed under version 8 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 7 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 8 where schema_key = 'zmine'",
         .{},
     );
 
@@ -334,7 +334,7 @@ test "PostgreSQL schema version 7 fails closed under version 8 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 7), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 8), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -915,6 +915,10 @@ fn expectMetadataSummaryConstraints(conn: *pg.Conn) !void {
         "update zmine_assembly_summary set operator_list_row_count = 0 where block_name = 'copy'",
         .{},
     ));
+    try std.testing.expectError(error.PG, conn.exec(
+        "update zmine_secondary_structure_summary set struct_sheet_order_parallel_row_count = 1 where block_name = 'copy'",
+        .{},
+    ));
     try expectMetadataSummary(conn);
 }
 
@@ -1140,9 +1144,9 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
     try std.testing.expectEqual(null, try first.get(?i64, 3));
     try std.testing.expectEqualStrings("error", try first.get([]const u8, 4));
     try std.testing.expectEqual(@as(i64, 1), try first.get(i64, 5));
-    try std.testing.expectEqualStrings("core-summary-v3", try first.get([]const u8, 6));
-    try std.testing.expectEqualStrings("core-summary-v3", try first.get([]const u8, 7));
-    try std.testing.expectEqual(@as(i64, 55), try first.get(i64, 8));
+    try std.testing.expectEqualStrings("core-summary-v4", try first.get([]const u8, 6));
+    try std.testing.expectEqualStrings("core-summary-v4", try first.get([]const u8, 7));
+    try std.testing.expectEqual(@as(i64, 56), try first.get(i64, 8));
     try std.testing.expectEqual(@as(i64, 52), try first.get(i64, 9));
     try std.testing.expectEqualStrings("zmine-test", try first.get([]const u8, 10));
     try std.testing.expectEqualStrings("0.1.0-test", try first.get([]const u8, 11));
@@ -1210,7 +1214,7 @@ fn testImportOptions(
     return .{
         .provenance = .{
             .source = source,
-            .profile_name = "core-summary-v3",
+            .profile_name = "core-summary-v4",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },

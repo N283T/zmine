@@ -35,14 +35,18 @@ const Expected = struct {
     nonpoly_scheme_rows: i64 = 0,
     struct_conf_rows: i64,
     sheet_range_rows: i64,
+    /// Null when the entry does not report `struct_sheet_order`.
+    sheet_order_rows: ?i64,
+    sheet_order_parallel_rows: i64 = 0,
+    sheet_order_antiparallel_rows: i64 = 0,
 };
 
 const expected = [_]Expected{
-    .{ .block_name = "1CRN", .fixture_name = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .b_iso_mean = 6.921559633027523, .bounds_minimum = .{ -3.097, -0.516, -7.422 }, .bounds_maximum = .{ 24.284, 20.937, 19.58 }, .group_atom_rows = 327, .heavy_atom_rows = 327, .label_asym_count = 1, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 46, .struct_conf_rows = 2, .sheet_range_rows = 2 },
-    .{ .block_name = "1D3Z", .fixture_name = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .b_iso_mean = 6.500641754671001, .bounds_minimum = .{ 35.63, -95.405, -29.806 }, .bounds_maximum = .{ 68.279, -64.988, 17.911 }, .group_atom_rows = 12_310, .hydrogen_rows = 6_290, .heavy_atom_rows = 6_020, .label_asym_count = 1, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .struct_conf_rows = 3, .sheet_range_rows = 5 },
-    .{ .block_name = "1UBQ", .fixture_name = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .b_iso_mean = 14.316651515151527, .bounds_minimum = .{ 14.882, 13.048, -1.744 }, .bounds_maximum = .{ 45.747, 46.814, 36.251 }, .group_atom_rows = 602, .group_hetatm_rows = 58, .heavy_atom_rows = 660, .label_asym_count = 2, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .nonpoly_scheme_rows = 58, .struct_conf_rows = 2, .sheet_range_rows = 5 },
-    .{ .block_name = "4HHB", .fixture_name = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .b_iso_mean = 24.796112157355036, .bounds_minimum = .{ -24.242, -15.297, 10.19 }, .bounds_maximum = .{ 46.081, 41.915, 70.977 }, .group_atom_rows = 4_384, .group_hetatm_rows = 395, .heavy_atom_rows = 4_779, .label_asym_count = 14, .auth_asym_count = 4, .struct_conn_rows = 4, .unobserved_atom_rows = 8, .entity_poly_seq_rows = 287, .nonpoly_scheme_rows = 227, .struct_conf_rows = 32, .sheet_range_rows = 0 },
-    .{ .block_name = "5PTI", .fixture_name = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .has_altloc = true, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .b_iso_mean = 19.09660326086957, .bounds_minimum = .{ 15.833, -4.018, -15.922 }, .bounds_maximum = .{ 41.738, 24.661, 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 58, .nonpoly_scheme_rows = 65, .struct_conf_rows = 2, .sheet_range_rows = 3 },
+    .{ .block_name = "1CRN", .fixture_name = "1crn", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 327, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 3.38, .b_iso_maximum = 28.98, .b_iso_mean = 6.921559633027523, .bounds_minimum = .{ -3.097, -0.516, -7.422 }, .bounds_maximum = .{ 24.284, 20.937, 19.58 }, .group_atom_rows = 327, .heavy_atom_rows = 327, .label_asym_count = 1, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 46, .struct_conf_rows = 2, .sheet_range_rows = 2, .sheet_order_rows = 1, .sheet_order_antiparallel_rows = 1 },
+    .{ .block_name = "1D3Z", .fixture_name = "1d3z", .entity_count = 1, .struct_asym_count = 1, .atom_rows = 12_310, .model_count = 10, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 0, .b_iso_maximum = 42.75, .b_iso_mean = 6.500641754671001, .bounds_minimum = .{ 35.63, -95.405, -29.806 }, .bounds_maximum = .{ 68.279, -64.988, 17.911 }, .group_atom_rows = 12_310, .hydrogen_rows = 6_290, .heavy_atom_rows = 6_020, .label_asym_count = 1, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .struct_conf_rows = 3, .sheet_range_rows = 5, .sheet_order_rows = 4, .sheet_order_parallel_rows = 1, .sheet_order_antiparallel_rows = 3 },
+    .{ .block_name = "1UBQ", .fixture_name = "1ubq", .entity_count = 2, .struct_asym_count = 2, .atom_rows = 660, .model_count = 1, .occupancy_minimum = 0.25, .occupancy_maximum = 1, .b_iso_minimum = 2, .b_iso_maximum = 46.9, .b_iso_mean = 14.316651515151527, .bounds_minimum = .{ 14.882, 13.048, -1.744 }, .bounds_maximum = .{ 45.747, 46.814, 36.251 }, .group_atom_rows = 602, .group_hetatm_rows = 58, .heavy_atom_rows = 660, .label_asym_count = 2, .auth_asym_count = 1, .entity_poly_seq_rows = 76, .nonpoly_scheme_rows = 58, .struct_conf_rows = 2, .sheet_range_rows = 5, .sheet_order_rows = 4, .sheet_order_parallel_rows = 1, .sheet_order_antiparallel_rows = 3 },
+    .{ .block_name = "4HHB", .fixture_name = "4hhb", .entity_count = 5, .struct_asym_count = 14, .atom_rows = 4_779, .model_count = 1, .occupancy_minimum = 1, .occupancy_maximum = 1, .b_iso_minimum = 4.91, .b_iso_maximum = 80.12, .b_iso_mean = 24.796112157355036, .bounds_minimum = .{ -24.242, -15.297, 10.19 }, .bounds_maximum = .{ 46.081, 41.915, 70.977 }, .group_atom_rows = 4_384, .group_hetatm_rows = 395, .heavy_atom_rows = 4_779, .label_asym_count = 14, .auth_asym_count = 4, .struct_conn_rows = 4, .unobserved_atom_rows = 8, .entity_poly_seq_rows = 287, .nonpoly_scheme_rows = 227, .struct_conf_rows = 32, .sheet_range_rows = 0, .sheet_order_rows = null },
+    .{ .block_name = "5PTI", .fixture_name = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .has_altloc = true, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .b_iso_mean = 19.09660326086957, .bounds_minimum = .{ 15.833, -4.018, -15.922 }, .bounds_maximum = .{ 41.738, 24.661, 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 58, .nonpoly_scheme_rows = 65, .struct_conf_rows = 2, .sheet_range_rows = 3, .sheet_order_rows = 2, .sheet_order_antiparallel_rows = 2 },
 };
 
 test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
@@ -103,7 +107,11 @@ fn expectMetadataGoldenRows(conn: *pg.Conn) !void {
         \\       c.entity_poly_seq_row_count, n.scheme_row_count,
         \\       s.struct_conf_row_count, s.struct_sheet_range_row_count,
         \\       (select coalesce(sum(e.row_count), 0)::int8
-        \\        from zmine_struct_conn_edge e where e.block_name = c.block_name)
+        \\        from zmine_struct_conn_edge e where e.block_name = c.block_name),
+        \\       s.struct_sheet_order_row_count,
+        \\       s.struct_sheet_order_parallel_row_count,
+        \\       s.struct_sheet_order_antiparallel_row_count,
+        \\       s.struct_sheet_order_unknown_sense_row_count
         \\from zmine_composition_summary c
         \\join zmine_struct_conn_summary sc using (block_name)
         \\join zmine_unobserved_summary u using (block_name)
@@ -122,6 +130,10 @@ fn expectMetadataGoldenRows(conn: *pg.Conn) !void {
         try std.testing.expectEqual(want.struct_conf_rows, try row.get(i64, 5));
         try std.testing.expectEqual(want.sheet_range_rows, (try row.get(?i64, 6)) orelse 0);
         try std.testing.expectEqual(want.struct_conn_rows, try row.get(i64, 7));
+        try std.testing.expectEqual(want.sheet_order_rows, try row.get(?i64, 8));
+        try std.testing.expectEqual(want.sheet_order_parallel_rows, try row.get(i64, 9));
+        try std.testing.expectEqual(want.sheet_order_antiparallel_rows, try row.get(i64, 10));
+        try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 11));
     }
     try std.testing.expectEqual(null, try result.next());
 }
@@ -165,7 +177,7 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
     _ = try zmine.postgres.importResults(conn, &results, .{
         .provenance = .{
             .source = path,
-            .profile_name = "core-summary-v3",
+            .profile_name = "core-summary-v4",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },

@@ -28,6 +28,9 @@ unambiguous.
 - `valid/metadata_composition_assembly.cif` covers entity/asym/polymer joins,
   declared polymer-sequence rows, non-polymer components, and assembly
   definition/generator/operator inventories.
+- `valid/sheet_order_sense.cif` covers the `struct_sheet_order` sense buckets:
+  both dictionary values, mixed letter case, an unhyphenated spelling that is
+  not recognized, and both CIF null markers.
 
 `expected/valid.json` contains semantic assertions rather than parser event
 objects so it does not freeze the eventual Zig API. Every CIF value in those

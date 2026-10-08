@@ -268,13 +268,13 @@ const InspectBlock = struct {
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 4,
+    schema_version: u8 = 5,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 4,
+    schema_version: u8 = 5,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -443,18 +443,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v3" };
-    try std.testing.expectEqualStrings("core-summary-v3", parse(&show_named).command.profile_show);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v4" };
+    try std.testing.expectEqualStrings("core-summary-v4", parse(&show_named).command.profile_show);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v3", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v4", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v3", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v4", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v3",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v4",
     };
-    try std.testing.expectEqualStrings("core-summary-v3", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v4", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -535,7 +535,7 @@ test "inspect JSON is compact and deterministic" {
     try std.testing.expect(std.mem.startsWith(
         u8,
         json,
-        "{\"schema_version\":4,\"source\":\"demo.cif\"",
+        "{\"schema_version\":5,\"source\":\"demo.cif\"",
     ));
     try std.testing.expect(std.mem.indexOf(u8, json, "\"metadata_summary\":{") != null);
     try std.testing.expect(std.mem.indexOf(

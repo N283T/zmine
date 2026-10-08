@@ -14,7 +14,7 @@ const metadata = @import("summary/metadata.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 8;
+pub const schema_version: i64 = 9;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -427,10 +427,19 @@ pub const create_schema_sql =
     \\    struct_sheet_range_row_count bigint check (struct_sheet_range_row_count >= 0),
     \\    struct_sheet_order_state text not null check (struct_sheet_order_state in ('not_reported', 'reported')),
     \\    struct_sheet_order_row_count bigint check (struct_sheet_order_row_count >= 0),
+    \\    struct_sheet_order_parallel_row_count bigint not null check (struct_sheet_order_parallel_row_count >= 0),
+    \\    struct_sheet_order_antiparallel_row_count bigint not null check (struct_sheet_order_antiparallel_row_count >= 0),
+    \\    struct_sheet_order_unknown_sense_row_count bigint not null check (struct_sheet_order_unknown_sense_row_count >= 0),
     \\    check ((struct_conf_state = 'reported') = (struct_conf_row_count is not null)),
     \\    check ((struct_sheet_state = 'reported') = (struct_sheet_row_count is not null)),
     \\    check ((struct_sheet_range_state = 'reported') = (struct_sheet_range_row_count is not null)),
-    \\    check ((struct_sheet_order_state = 'reported') = (struct_sheet_order_row_count is not null))
+    \\    check ((struct_sheet_order_state = 'reported') = (struct_sheet_order_row_count is not null)),
+    \\    check (
+    \\        struct_sheet_order_parallel_row_count
+    \\            + struct_sheet_order_antiparallel_row_count
+    \\            + struct_sheet_order_unknown_sense_row_count
+    \\            = coalesce(struct_sheet_order_row_count, 0)
+    \\    )
     \\);
     \\create table if not exists zmine_entry (
     \\    block_name text not null references zmine_block(block_name) on delete cascade,
@@ -639,7 +648,10 @@ const copy_secondary_structure_summary_sql =
     \\    block_name, struct_conf_state, struct_conf_row_count,
     \\    struct_sheet_state, struct_sheet_row_count,
     \\    struct_sheet_range_state, struct_sheet_range_row_count,
-    \\    struct_sheet_order_state, struct_sheet_order_row_count
+    \\    struct_sheet_order_state, struct_sheet_order_row_count,
+    \\    struct_sheet_order_parallel_row_count,
+    \\    struct_sheet_order_antiparallel_row_count,
+    \\    struct_sheet_order_unknown_sense_row_count
     \\) from stdin binary
 ;
 
@@ -1404,6 +1416,9 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
             ?i64,
             []const u8,
             ?i64,
+            i64,
+            i64,
+            i64,
         });
         defer copy.deinit();
         try copy.writeRow(.{
@@ -1416,6 +1431,9 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
             try optionalCount(secondary.struct_sheet_range.row_count),
             metadataStateName(secondary.struct_sheet_order.state),
             try optionalCount(secondary.struct_sheet_order.row_count),
+            try toI64(secondary.struct_sheet_order.parallel_row_count),
+            try toI64(secondary.struct_sheet_order.antiparallel_row_count),
+            try toI64(secondary.struct_sheet_order.unknown_sense_row_count),
         });
         try expectCopied(1, try copy.finish());
     }
