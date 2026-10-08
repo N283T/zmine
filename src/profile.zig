@@ -165,6 +165,19 @@ pub fn jsonAlloc(allocator: std.mem.Allocator, resolved: Resolved) ![]u8 {
     return std.json.Stringify.valueAlloc(allocator, resolved, .{});
 }
 
+const Sha256 = std.crypto.hash.sha2.Sha256;
+pub const digest_hex_length = Sha256.digest_length * 2;
+
+/// Lowercase hexadecimal SHA-256 of a resolved profile's canonical JSON, as
+/// returned by `canonicalJsonAlloc` and printed by `zmine profile show`
+/// without the trailing newline. It identifies the complete resolved record
+/// independently of the profile's name.
+pub fn digestHex(canonical_json: []const u8) [digest_hex_length]u8 {
+    var digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(canonical_json, &digest, .{});
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
 test "default profile resolves to the complete deterministic record" {
     const resolved = try resolve(default_name);
     try std.testing.expectEqualStrings(default_name, resolved.name);
@@ -177,6 +190,19 @@ test "default profile resolves to the complete deterministic record" {
     const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name);
     defer std.testing.allocator.free(canonical);
     try std.testing.expectEqualStrings(json, canonical);
+}
+
+test "profile digest is the lowercase hexadecimal SHA-256 of the JSON" {
+    try std.testing.expectEqualStrings(
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        &digestHex(""),
+    );
+    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name);
+    defer std.testing.allocator.free(canonical);
+    const first = digestHex(canonical);
+    const second = digestHex(canonical);
+    try std.testing.expectEqualStrings(&first, &second);
+    try std.testing.expect(!std.mem.eql(u8, &first, &digestHex("")));
 }
 
 test "unknown profile is rejected" {

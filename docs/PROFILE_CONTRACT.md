@@ -19,8 +19,10 @@ dimensions:
 - optional enrichment record types produced by standalone ZBioKit tools.
 
 The resolved record, not only the user-facing profile name, is the provenance
-that must eventually be stored with a database/import run. Two runs with the
-same resolved record have the same selection semantics even if aliases differ.
+stored for every import run. Two runs with the same resolved record have the
+same selection semantics even if aliases differ. PostgreSQL stores each
+distinct record once, identified by the SHA-256 of its canonical JSON; see
+[`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#import-provenance-and-warnings).
 
 ## 2. Invariants
 

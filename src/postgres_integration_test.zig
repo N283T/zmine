@@ -259,9 +259,11 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
     try expectBlockWithoutAtomSite(allocator, &conn);
     try expectCaseInsensitiveBlockIdentity(allocator, &conn);
+    try expectSingleStoredProfile(allocator, &conn);
+    try expectHistoryPruning(&conn);
 }
 
-test "PostgreSQL schema version 6 fails closed under version 7 binary" {
+test "PostgreSQL schema version 7 fails closed under version 8 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -302,7 +304,7 @@ test "PostgreSQL schema version 6 fails closed under version 7 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 6 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 7 where schema_key = 'zmine'",
         .{},
     );
 
@@ -332,7 +334,7 @@ test "PostgreSQL schema version 6 fails closed under version 7 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 6), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 7), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -997,6 +999,99 @@ fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8, entry_id: []const u8)
     try std.testing.expectEqual(null, try result.next());
 }
 
+/// Every run made with one resolved profile references the same stored row.
+fn expectSingleStoredProfile(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
+    const canonical = try zmine.profile.canonicalJsonAlloc(allocator, zmine.profile.default_name);
+    defer allocator.free(canonical);
+    const digest = zmine.profile.digestHex(canonical);
+
+    var result = try conn.query(
+        \\select
+        \\    (select count(*) from zmine_profile)::int8,
+        \\    (select count(*) from zmine_import_run)::int8,
+        \\    (select count(distinct profile_id) from zmine_import_run)::int8,
+        \\    (select profile_digest from zmine_profile),
+        \\    (select profile_name from zmine_profile)
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingProfileRow;
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 0));
+    try std.testing.expect(try row.get(i64, 1) > 1);
+    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
+    try std.testing.expectEqualStrings(&digest, try row.get([]const u8, 3));
+    try std.testing.expectEqualStrings(zmine.profile.default_name, try row.get([]const u8, 4));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+/// The documented prune statement removes exactly the runs that no live block
+/// points to, with their block mappings and warnings, and nothing else.
+fn expectHistoryPruning(conn: *pg.Conn) !void {
+    const Counts = struct {
+        runs: i64,
+        current_runs: i64,
+        run_blocks: i64,
+        warnings: i64,
+        blocks: i64,
+
+        fn read(connection: *pg.Conn) !@This() {
+            var result = try connection.query(
+                \\select
+                \\    (select count(*) from zmine_import_run)::int8,
+                \\    (select count(distinct current_run_id) from zmine_block)::int8,
+                \\    (select count(*) from zmine_import_run_block)::int8,
+                \\    (select count(*) from zmine_import_warning)::int8,
+                \\    (select count(*) from zmine_block)::int8
+            , .{});
+            defer result.deinit();
+            const row = (try result.next()) orelse return error.MissingHistoryCounts;
+            const counts: @This() = .{
+                .runs = try row.get(i64, 0),
+                .current_runs = try row.get(i64, 1),
+                .run_blocks = try row.get(i64, 2),
+                .warnings = try row.get(i64, 3),
+                .blocks = try row.get(i64, 4),
+            };
+            try std.testing.expectEqual(null, try result.next());
+            return counts;
+        }
+    };
+
+    const before = try Counts.read(conn);
+    // The earlier replacements left runs that no block points to any more.
+    try std.testing.expect(before.runs > before.current_runs);
+
+    // A run that produced a live block cannot be deleted.
+    try std.testing.expectError(error.PG, conn.exec(
+        "delete from zmine_import_run where run_id in (select current_run_id from zmine_block)",
+        .{},
+    ));
+
+    const deleted = try conn.exec(
+        \\delete from zmine_import_run r
+        \\where not exists (
+        \\    select 1 from zmine_block b where b.current_run_id = r.run_id
+        \\)
+    , .{});
+    try std.testing.expectEqual(before.runs - before.current_runs, deleted.?);
+
+    const after = try Counts.read(conn);
+    try std.testing.expectEqual(before.current_runs, after.runs);
+    try std.testing.expectEqual(before.current_runs, after.current_runs);
+    try std.testing.expectEqual(before.blocks, after.blocks);
+    try std.testing.expect(after.run_blocks < before.run_blocks);
+    // The warnings belong to the run that still owns the `copy` block.
+    try std.testing.expectEqual(before.warnings, after.warnings);
+
+    var orphans = try conn.query(
+        \\select count(*)::int8 from zmine_import_run_block rb
+        \\where not exists (select 1 from zmine_import_run r where r.run_id = rb.run_id)
+    , .{});
+    defer orphans.deinit();
+    const orphan_row = (try orphans.next()) orelse return error.MissingOrphanCount;
+    try std.testing.expectEqual(@as(i64, 0), try orphan_row.get(i64, 0));
+    try std.testing.expectEqual(null, try orphans.next());
+}
+
 fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
     var result = try conn.query(
         \\select b.block_ordinal, b.current_run_id,
@@ -1027,12 +1122,13 @@ fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
 fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !void {
     var runs = try conn.query(
         \\select run_id, source, manifest_source, input_ordinal, on_conflict, block_count,
-        \\       profile_name, resolved_profile ->> 'name',
-        \\       jsonb_array_length(resolved_profile -> 'source_items')::int8,
-        \\       jsonb_array_length(resolved_profile -> 'derived_fields')::int8,
+        \\       p.profile_name, p.resolved_profile ->> 'name',
+        \\       jsonb_array_length(p.resolved_profile -> 'source_items')::int8,
+        \\       jsonb_array_length(p.resolved_profile -> 'derived_fields')::int8,
         \\       tool, tool_version, schema_version,
         \\       (select count(*) from zmine_import_warning w where w.run_id = r.run_id)::int8
         \\from zmine_import_run r
+        \\join zmine_profile p using (profile_id)
         \\order by run_id
     , .{});
     defer runs.deinit();

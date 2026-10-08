@@ -177,8 +177,20 @@ byte-identical to the fixed-window output at 1, 8, and 12 jobs apart from the
 `jobs` field. `load` no longer improves past eight jobs on this machine, which
 has eight performance cores and one serial database writer.
 
-One thing stands out and is not yet investigated further:
-`zmine_import_run` is the largest table at 518 MB, about a quarter of the
-database. Each of its 250,059 rows carries the complete resolved profile
-document, which is the likely reason; column sizes were not measured.
-`zmine_struct_asym` (455 MB) and `zmine_struct_conn_edge` (296 MB) follow.
+In both runs `zmine_import_run` was the largest table at 518 MB, about a
+quarter of the database. On the sample, 1,677 of the 1,992 bytes in an average
+run row were the resolved profile document, repeated in every row. Schema
+version 8 stores each resolved profile once. A third load of the same
+inventory under version 8, otherwise with the ordered-pipeline conditions,
+took 727.3 s, loaded the same 250,059 inputs, and produced:
+
+| Measure | Schema version 7 | Schema version 8 |
+| --- | ---: | ---: |
+| database size | 1,997,706,943 bytes | 1,569,961,663 bytes |
+| `zmine_import_run` | 517,931,008 bytes | 84,484,096 bytes |
+| `zmine_block` (gains an index) | 32,636,928 bytes | 38,273,024 bytes |
+| `zmine_profile` | none | 49,152 bytes |
+
+The largest tables are now `zmine_struct_asym` (455 MB),
+`zmine_struct_conn_edge` (296 MB), and `zmine_entity` (182 MB), which hold
+source records and reported edges rather than provenance.

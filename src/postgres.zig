@@ -14,7 +14,7 @@ const metadata = @import("summary/metadata.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 7;
+pub const schema_version: i64 = 8;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -72,6 +72,16 @@ const create_metadata_sql =
 // Group and field names are the ones exported by `summary/atom_site.zig`,
 // `summary/metadata.zig`, and the inspect JSON document.
 pub const create_schema_sql =
+    \\create table if not exists zmine_profile (
+    \\    profile_id bigint generated always as identity primary key,
+    \\    profile_digest text not null unique check (profile_digest ~ '^[0-9a-f]{64}$'),
+    \\    profile_name text not null,
+    \\    resolved_profile jsonb not null,
+    \\    check (jsonb_typeof(resolved_profile) = 'object'),
+    \\    check (resolved_profile ? 'name'),
+    \\    check (resolved_profile ->> 'name' is not null),
+    \\    check (resolved_profile ->> 'name' = profile_name)
+    \\);
     \\create table if not exists zmine_import_run (
     \\    run_id bigint generated always as identity primary key,
     \\    source text not null,
@@ -79,16 +89,11 @@ pub const create_schema_sql =
     \\    input_ordinal bigint check (input_ordinal is null or input_ordinal >= 0),
     \\    on_conflict text not null check (on_conflict in ('error', 'replace')),
     \\    block_count bigint not null check (block_count >= 0),
-    \\    profile_name text not null,
-    \\    resolved_profile jsonb not null,
+    \\    profile_id bigint not null references zmine_profile(profile_id),
     \\    tool text not null,
     \\    tool_version text not null,
     \\    schema_version bigint not null check (schema_version > 0),
     \\    recorded_at timestamptz not null default transaction_timestamp(),
-    \\    check (jsonb_typeof(resolved_profile) = 'object'),
-    \\    check (resolved_profile ? 'name'),
-    \\    check (resolved_profile ->> 'name' is not null),
-    \\    check (resolved_profile ->> 'name' = profile_name),
     \\    check ((manifest_source is null) = (input_ordinal is null))
     \\);
     \\create table if not exists zmine_block (
@@ -96,6 +101,8 @@ pub const create_schema_sql =
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
     \\);
+    \\create index if not exists zmine_block_current_run_id_idx
+    \\    on zmine_block (current_run_id);
     \\create unique index if not exists zmine_block_name_ci_key
     \\    on zmine_block (lower(block_name collate "C"));
     \\create table if not exists zmine_atom_site_summary (
@@ -516,6 +523,7 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_atom_site_summary;
     \\drop table if exists zmine_block;
     \\drop table if exists zmine_import_run;
+    \\drop table if exists zmine_profile;
     \\drop table if exists zmine_schema_metadata;
 ;
 
@@ -774,12 +782,28 @@ fn insertImportRun(
         try toI64(ordinal)
     else
         null;
+    // Each distinct resolved profile is stored once and referenced by its
+    // runs. The first run with a profile inserts it; later runs find it by
+    // digest. Writers are serialized, so the lookup cannot race the insert.
+    const profile_digest = profile.digestHex(resolved_profile_json);
     var result = try conn.query(
+        \\with new_profile as (
+        \\    insert into zmine_profile (profile_digest, profile_name, resolved_profile)
+        \\    values ($6, $7, $8::jsonb)
+        \\    on conflict (profile_digest) do nothing
+        \\    returning profile_id
+        \\)
         \\insert into zmine_import_run (
         \\    source, manifest_source, input_ordinal, on_conflict, block_count,
-        \\    profile_name, resolved_profile, tool, tool_version,
-        \\    schema_version
-        \\) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+        \\    profile_id, tool, tool_version, schema_version
+        \\) values (
+        \\    $1, $2, $3, $4, $5,
+        \\    coalesce(
+        \\        (select profile_id from new_profile),
+        \\        (select profile_id from zmine_profile where profile_digest = $6)
+        \\    ),
+        \\    $9, $10, $11
+        \\)
         \\returning run_id
     , .{
         options.provenance.source,
@@ -787,6 +811,7 @@ fn insertImportRun(
         input_ordinal,
         conflictPolicyName(options.on_conflict),
         try toI64(block_count),
+        @as([]const u8, &profile_digest),
         options.provenance.profile_name,
         resolved_profile_json,
         options.provenance.tool,
@@ -857,8 +882,8 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_unobserved_summary', 'zmine_composition_summary',
         \\        'zmine_nonpoly_summary', 'zmine_assembly_summary',
         \\        'zmine_secondary_structure_summary',
-        \\        'zmine_import_run', 'zmine_import_run_block',
-        \\        'zmine_import_warning'
+        \\        'zmine_profile', 'zmine_import_run',
+        \\        'zmine_import_run_block', 'zmine_import_warning'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
@@ -891,6 +916,7 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
         \\        to_regclass('zmine_nonpoly_summary'),
         \\        to_regclass('zmine_assembly_summary'),
         \\        to_regclass('zmine_secondary_structure_summary'),
+        \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
@@ -909,10 +935,11 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
         \\        to_regclass('zmine_nonpoly_summary'),
         \\        to_regclass('zmine_assembly_summary'),
         \\        to_regclass('zmine_secondary_structure_summary'),
+        \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
-        \\    ) = 16
+        \\    ) = 17
     , .{});
     defer result.deinit();
 
