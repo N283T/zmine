@@ -104,7 +104,7 @@ fixtures, and behavior for missing values.
   backpressure, deterministic optional progress rows, cooperative input-boundary
   cancellation, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
   driver exist.
-- **M5:** the first profile is executable and inspectable; schema version 7,
+- **M5:** the first profile is executable and inspectable; schema version 8,
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Table and column
   names follow one documented rule, and block identity, replacement

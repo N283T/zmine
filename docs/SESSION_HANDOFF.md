@@ -79,7 +79,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v3` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 7 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 8 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -112,9 +112,14 @@ fast-forwarded and pushed to the private `origin` repository.
   (`scripts/assert.sh`), because bash 3.2 does not abort on a failing
   `[[ ]]`.
 - The complete local legacy mirror (250,059 entries, 2.93 billion atom rows)
-  loaded without a single failure on 2026-10-08, producing a 2.0 GB database.
-  It took 31 minutes with eight jobs under the old fixed parse windows and 12
-  minutes with the ordered pipeline.
+  loaded without a single failure on 2026-10-08. It took 31 minutes with
+  eight jobs under the old fixed parse windows and 12 minutes with the
+  ordered pipeline, and produces a 1.6 GB database under schema version 8.
+- Schema version 8 stores each resolved profile once in `zmine_profile`,
+  identified by the SHA-256 of its canonical JSON; runs reference it. That
+  cut `zmine_import_run` from 518 MB to 84 MB on the full mirror. Run history
+  is kept indefinitely; `POSTGRES_LIFECYCLE.md` gives the tested statement
+  for pruning runs that no live block points to.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -133,8 +138,7 @@ is too slow or the database holds data that cannot be reproduced.
    rebuild.
 2. Define the first warning producers together with the warning table's shape
    (see `POSTGRES_LIFECYCLE.md`).
-3. Decide whether committed-run history needs retention/pruning controls before
-   mirror-scale incremental synchronization. The full-mirror load showed that
-   `zmine_import_run` is already a quarter of the database, most likely
-   because each run stores the whole resolved profile; storing each distinct
-   profile once is the obvious first thing to evaluate.
+3. Design incremental mirror synchronization: which inputs changed since the
+   last load, and loading only those with `replace`. Run history then grows
+   by one run per changed entry; add a prune command only if the manual
+   statement proves insufficient.

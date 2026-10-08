@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 7 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 8 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -19,7 +19,7 @@ different search-path or temporary namespace. A temporary, `pg_catalog`, or
 
 The policy is **rebuild, not migrate**. Any change to the table layout
 increments the schema version, and a binary accepts exactly one version.
-Version 6 and earlier databases are rejected by the current binary. There is
+Version 7 and earlier databases are rejected by the current binary. There is
 no in-place upgrade command and no ordered migration system, by decision
 rather than omission.
 
@@ -48,20 +48,22 @@ closed, and new derived fields can be added at the cost of a rebuild.
 
 For scale: on 2026-10-08 one rebuild of the complete local legacy mirror
 (250,059 entries, 80.6 GiB compressed) took 12 minutes with eight jobs on one
-workstation and produced a 2.0 GB database. The conditions and caveats are in
+workstation and produced a 1.6 GB database. The conditions and caveats are in
 [`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-load-observation).
 
 Version 6 stored the version-5 facts under one naming rule. It renamed tables
 and columns, moved the atom-site summary and the non-polymer inventory into
 their own tables, and added the missing consistency constraints. Version 7
-adds the case-insensitive block-name uniqueness described below. Neither adds
-a derived field, so the resolved profile is unchanged.
+added the case-insensitive block-name uniqueness described below. Version 8
+stores each resolved profile once in `zmine_profile` instead of in every run
+row, and indexes `zmine_block.current_run_id`. None of them adds a derived
+field, so the resolved profile is unchanged.
 
 ## Tables
 
 | Kind | Tables |
 | --- | --- |
-| lifecycle | `zmine_schema_metadata`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning` |
+| lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning` |
 | block identity | `zmine_block` |
 | selected source records | `zmine_entry`, `zmine_struct`, `zmine_entity`, `zmine_struct_asym` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_struct_conn_summary`, `zmine_struct_conn_edge`, `zmine_unobserved_summary`, `zmine_composition_summary`, `zmine_nonpoly_summary`, `zmine_assembly_summary`, `zmine_secondary_structure_summary` |
@@ -176,11 +178,20 @@ import fails as a database error and changes nothing.
 
 `zmine_import_run` represents one successfully committed input import. It
 records the input source, paired nullable manifest source and input ordinal,
-conflict policy, resolved profile name and complete validated JSON, tool
-identity/version, schema version, and database timestamp. Single-file loads
-store both manifest fields as null; manifest loads store both. A failed
-transaction leaves no run row; run existence is therefore the committed status
-rather than a caller-supplied status string.
+conflict policy, the resolved profile it used, tool identity/version, schema
+version, and database timestamp. Single-file loads store both manifest fields
+as null; manifest loads store both. A failed transaction leaves no run row;
+run existence is therefore the committed status rather than a caller-supplied
+status string.
+
+`zmine_profile` holds each distinct resolved profile once: its name, the
+complete validated JSON, and `profile_digest`. Runs reference it through
+`profile_id`. The digest is the lowercase hexadecimal SHA-256 of the canonical
+JSON, the bytes `zmine profile show` prints without the trailing newline, so
+the profile behind a run can be checked against a binary and compared between
+databases. Identity is by content, not by name: a profile name that resolves
+to a different record gets its own row. The first run that uses a profile
+inserts it in the same transaction as the run.
 
 `zmine_import_run_block` retains every source-block name, its
 `source_block_ordinal`, and its `block_ordinal` for that run. It is historical
@@ -219,6 +230,30 @@ block or warning in that input fails, its run, warnings, run-block mappings,
 and all block changes roll back together. Earlier successful manifest inputs
 remain committed and later inputs continue.
 
+## Run history growth and pruning
+
+History is kept until someone removes it. Each committed input adds one
+`zmine_import_run` row and one `zmine_import_run_block` row per block, and
+`replace` does not delete the runs it supersedes. In the full-mirror load a
+run cost about 340 bytes including its index, with a 62-byte input path and a
+manifest path of about 140 bytes, plus about 125 bytes of block mapping per
+block. A thousand replaced entries therefore add roughly half a megabyte.
+
+zmine has no retention setting and no prune command. Runs that no live block
+points to can be removed with:
+
+```sql
+delete from zmine_import_run r
+where not exists (
+    select 1 from zmine_block b where b.current_run_id = r.run_id
+);
+```
+
+Their block mappings and warnings are removed by cascade. A run that produced
+a live block cannot be deleted, because `zmine_block.current_run_id`
+references it, and stored profiles are untouched. Run the statement while no
+load is in progress; it does not take the writer lock described above.
+
 ## Tested failure behavior
 
 - unknown schema versions reject writes without changing metadata or data;
@@ -236,6 +271,10 @@ remain committed and later inputs continue.
   replaces the existing block under `replace`;
 - an import waits for another writer's metadata-row lock and fails without
   changes when `lock_timeout` expires;
+- runs made with one resolved profile share one `zmine_profile` row whose
+  digest matches the binary's canonical JSON;
+- the prune statement removes exactly the runs no live block points to, with
+  their mappings, and deleting a run that owns a live block fails;
 - inconsistent atom-site and non-atom summary rows are rejected by check
   constraints; and
 - zero-warning and located/unlocated warning records round-trip through a real
