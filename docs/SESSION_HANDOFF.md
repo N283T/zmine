@@ -131,14 +131,33 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Decide which deeper non-atom expansions are worth adding next
+The ingestion core, schema rules, and batch layer are in place. What the
+database can answer is now the limiting factor, more than how it is built.
+
+1. Decide the next selected source records. The database holds entry,
+   struct, entity, and struct_asym fields plus derived summaries, but not the
+   entry-level facts most queries start from: experimental method,
+   resolution, deposition and release dates, source organism, keywords, and
+   cell/symmetry. This is a product-scope decision for the user (which
+   categories, and whether they belong in the default profile or an optional
+   one), so it has not been started.
+2. Profile single-file ingest before optimizing it. On 2026-10-08, three
+   large entries (`4v6x`, `7k00`, `1aon`) ingested at roughly 120 MB/s of
+   uncompressed CIF in ReleaseFast, with gzip decompression about a sixth of
+   the time. Tokenizing, projection, and summarizing therefore dominate, and
+   no profile has yet said which of them.
+3. Decide which deeper non-atom expansions are worth adding next
    (symmetry-aware connection identity, assembly expression expansion,
    sequence-position/microheterogeneity, or secondary structure coverage).
    Each needs its own scientific contract first, then a new profile version
    and a rebuild; the sense buckets in `core-summary-v4` show the mechanics.
-2. Define the first warning producers together with the warning table's shape
-   (see `POSTGRES_LIFECYCLE.md`).
-3. Design incremental mirror synchronization: which inputs changed since the
-   last load, and loading only those with `replace`. Run history then grows
-   by one run per changed entry; add a prune command only if the manual
-   statement proves insufficient.
+
+Deliberately not next, with the reason:
+
+- Incremental mirror synchronization. A full rebuild takes 12 minutes, so
+  loading only changed inputs would save minutes per update at the cost of
+  change detection and removal handling. Revisit if the corpus or the
+  per-entry work grows.
+- Warning producers and the warning table's shape (see
+  `POSTGRES_LIFECYCLE.md`). The summaries already count the conditions a
+  warning would report, and nothing consumes warnings yet.
