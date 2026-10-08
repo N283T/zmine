@@ -254,62 +254,64 @@ fn runInspectBatch(
     defer manifest.deinit();
 
     var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, manifest.entries.len);
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs) catch |err| {
+        try writeInternalFailure(init.io, err);
+        summary.internal_failed = manifest.entries.len;
+        summary.completed = summary.total;
+        try writeBatchSummary(init, summary);
+        return batchExitCode(summary);
+    };
+    defer pipeline.deinit();
+
     var cancel_exit: ?u8 = null;
-    var start: usize = 0;
-    batch_loop: while (start < manifest.entries.len) {
+    for (manifest.entries) |entry| {
         if (observeCancellation(&summary)) |exit_code| {
             cancel_exit = exit_code;
+            pipeline.stop();
             break;
         }
-        const end = @min(start + jobs, manifest.entries.len);
-        var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
-            try writeInternalFailure(init.io, err);
-            summary.internal_failed += manifest.entries.len - start;
-            summary.completed = summary.total;
+        const item = pipeline.take().?;
+        defer pipeline.release();
+        // Waiting for this result may have taken a while; do not start
+        // consuming it if cancellation arrived in the meantime.
+        if (observeCancellation(&summary)) |exit_code| {
+            cancel_exit = exit_code;
+            pipeline.stop();
             break;
-        };
-        defer window.deinit();
-
-        for (manifest.entries[start..end], window.results) |entry, *item| {
-            if (observeCancellation(&summary)) |exit_code| {
-                cancel_exit = exit_code;
-                break :batch_loop;
-            }
-            switch (item.*) {
-                .failure => |failure| {
-                    try writeBatchInputFailure(init, manifest_path, entry, failure);
-                    if (failure.stage == .memory)
-                        summary.internal_failed += 1
-                    else
-                        summary.input_failed += 1;
-                },
-                .outcome => |*outcome| switch (outcome.*) {
-                    .results => |*results| {
-                        const json = cli.inspectBatchJson(init.gpa, entry.ordinal, entry.path, results) catch |err| {
-                            try writeBatchInternalFailure(init, manifest_path, entry, err);
-                            summary.internal_failed += 1;
-                            try finishBatchEntry(init, &summary, emit_progress);
-                            continue;
-                        };
-                        defer init.gpa.free(json);
-                        try writeStdout(init.io, json);
-                        try writeStdout(init.io, "\n");
-                        summary.succeeded += 1;
-                        summary.blocks_processed += results.blocks.len;
-                    },
-                    .parser_diagnostic => |diagnostic| {
-                        try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
-                        summary.data_failed += 1;
-                    },
-                    .summary_diagnostic => |diagnostic| {
-                        try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
-                        summary.data_failed += 1;
-                    },
-                },
-            }
-            try finishBatchEntry(init, &summary, emit_progress);
         }
-        start = end;
+        switch (item.*) {
+            .failure => |failure| {
+                try writeBatchInputFailure(init, manifest_path, entry, failure);
+                if (failure.stage == .memory)
+                    summary.internal_failed += 1
+                else
+                    summary.input_failed += 1;
+            },
+            .outcome => |*outcome| switch (outcome.*) {
+                .results => |*results| {
+                    const json = cli.inspectBatchJson(init.gpa, entry.ordinal, entry.path, results) catch |err| {
+                        try writeBatchInternalFailure(init, manifest_path, entry, err);
+                        summary.internal_failed += 1;
+                        try finishBatchEntry(init, &summary, emit_progress);
+                        continue;
+                    };
+                    defer init.gpa.free(json);
+                    try writeStdout(init.io, json);
+                    try writeStdout(init.io, "\n");
+                    summary.succeeded += 1;
+                    summary.blocks_processed += results.blocks.len;
+                },
+                .parser_diagnostic => |diagnostic| {
+                    try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                    summary.data_failed += 1;
+                },
+                .summary_diagnostic => |diagnostic| {
+                    try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                    summary.data_failed += 1;
+                },
+            },
+        }
+        try finishBatchEntry(init, &summary, emit_progress);
     }
 
     if (cancel_exit == null) cancel_exit = observeCancellation(&summary);
@@ -380,127 +382,129 @@ fn runLoadBatch(
         return Exit.database_error;
     };
 
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs) catch |err| {
+        try writeInternalFailure(init.io, err);
+        summary.internal_failed = manifest.entries.len;
+        summary.completed = summary.total;
+        try writeBatchSummary(init, summary);
+        return batchExitCode(summary);
+    };
+    defer pipeline.deinit();
+
     var block_ordinal: usize = 0;
-    var start: usize = 0;
-    batch_loop: while (start < manifest.entries.len) {
+    for (manifest.entries) |entry| {
         if (observeCancellation(&summary)) |exit_code| {
             cancel_exit = exit_code;
+            pipeline.stop();
             break;
         }
-        const end = @min(start + jobs, manifest.entries.len);
-        var window = batch.parseWindow(init.gpa, init.io, manifest.entries[start..end]) catch |err| {
-            try writeInternalFailure(init.io, err);
-            summary.internal_failed += manifest.entries.len - start;
-            summary.completed = summary.total;
+        const item = pipeline.take().?;
+        defer pipeline.release();
+        // Waiting for this result may have taken a while; do not open a
+        // transaction for it if cancellation arrived in the meantime.
+        if (observeCancellation(&summary)) |exit_code| {
+            cancel_exit = exit_code;
+            pipeline.stop();
             break;
-        };
-        defer window.deinit();
-
-        for (manifest.entries[start..end], window.results) |entry, *item| {
-            if (observeCancellation(&summary)) |exit_code| {
-                cancel_exit = exit_code;
-                break :batch_loop;
-            }
-            switch (item.*) {
-                .failure => |failure| {
-                    try writeBatchInputFailure(init, manifest_path, entry, failure);
-                    if (failure.stage == .memory)
-                        summary.internal_failed += 1
-                    else
-                        summary.input_failed += 1;
-                },
-                .outcome => |*outcome| switch (outcome.*) {
-                    .results => |*results| {
-                        const next_block_ordinal = std.math.add(
-                            usize,
-                            block_ordinal,
-                            results.blocks.len,
-                        ) catch {
-                            try writeBatchInternalFailure(
-                                init,
-                                manifest_path,
-                                entry,
-                                error.ValueOutOfRange,
-                            );
-                            summary.internal_failed += 1;
-                            try finishBatchEntry(init, &summary, emit_progress);
-                            continue;
-                        };
-                        const receipt = zmine.postgres.importResults(&conn, results, .{
-                            .provenance = .{
-                                .source = entry.path,
-                                .manifest_source = manifest_path,
-                                .profile_name = profile_name,
-                                .tool = "zmine",
-                                .tool_version = build_options.version,
-                            },
-                            .on_conflict = postgresPolicy(conflict_policy),
-                            .input_ordinal = entry.ordinal,
-                            .first_block_ordinal = block_ordinal,
-                        }) catch |err| {
-                            try writeBatchDatabaseFailure(init, manifest_path, entry, err);
-                            for (results.blocks) |*block_result| {
-                                try writeBatchBlockResult(
-                                    init,
-                                    entry,
-                                    block_result.name,
-                                    "failed",
-                                    null,
-                                    profile_name,
-                                    conflict_name,
-                                );
-                            }
-                            summary.database_failed += 1;
-                            try writeBatchLoadResult(
-                                init,
-                                entry,
-                                null,
-                                0,
-                                results.blocks.len,
-                                profile_name,
-                                conflict_name,
-                            );
-                            block_ordinal = next_block_ordinal;
-                            try finishBatchEntry(init, &summary, emit_progress);
-                            continue;
-                        };
+        }
+        switch (item.*) {
+            .failure => |failure| {
+                try writeBatchInputFailure(init, manifest_path, entry, failure);
+                if (failure.stage == .memory)
+                    summary.internal_failed += 1
+                else
+                    summary.input_failed += 1;
+            },
+            .outcome => |*outcome| switch (outcome.*) {
+                .results => |*results| {
+                    const next_block_ordinal = std.math.add(
+                        usize,
+                        block_ordinal,
+                        results.blocks.len,
+                    ) catch {
+                        try writeBatchInternalFailure(
+                            init,
+                            manifest_path,
+                            entry,
+                            error.ValueOutOfRange,
+                        );
+                        summary.internal_failed += 1;
+                        try finishBatchEntry(init, &summary, emit_progress);
+                        continue;
+                    };
+                    const receipt = zmine.postgres.importResults(&conn, results, .{
+                        .provenance = .{
+                            .source = entry.path,
+                            .manifest_source = manifest_path,
+                            .profile_name = profile_name,
+                            .tool = "zmine",
+                            .tool_version = build_options.version,
+                        },
+                        .on_conflict = postgresPolicy(conflict_policy),
+                        .input_ordinal = entry.ordinal,
+                        .first_block_ordinal = block_ordinal,
+                    }) catch |err| {
+                        try writeBatchDatabaseFailure(init, manifest_path, entry, err);
                         for (results.blocks) |*block_result| {
                             try writeBatchBlockResult(
                                 init,
                                 entry,
                                 block_result.name,
-                                "loaded",
-                                receipt.run_id,
+                                "failed",
+                                null,
                                 profile_name,
                                 conflict_name,
                             );
                         }
-                        summary.blocks_processed += receipt.blocks_loaded;
-                        summary.succeeded += 1;
+                        summary.database_failed += 1;
                         try writeBatchLoadResult(
                             init,
                             entry,
-                            receipt.run_id,
-                            receipt.blocks_loaded,
+                            null,
                             0,
+                            results.blocks.len,
                             profile_name,
                             conflict_name,
                         );
                         block_ordinal = next_block_ordinal;
-                    },
-                    .parser_diagnostic => |diagnostic| {
-                        try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
-                        summary.data_failed += 1;
-                    },
-                    .summary_diagnostic => |diagnostic| {
-                        try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
-                        summary.data_failed += 1;
-                    },
+                        try finishBatchEntry(init, &summary, emit_progress);
+                        continue;
+                    };
+                    for (results.blocks) |*block_result| {
+                        try writeBatchBlockResult(
+                            init,
+                            entry,
+                            block_result.name,
+                            "loaded",
+                            receipt.run_id,
+                            profile_name,
+                            conflict_name,
+                        );
+                    }
+                    summary.blocks_processed += receipt.blocks_loaded;
+                    summary.succeeded += 1;
+                    try writeBatchLoadResult(
+                        init,
+                        entry,
+                        receipt.run_id,
+                        receipt.blocks_loaded,
+                        0,
+                        profile_name,
+                        conflict_name,
+                    );
+                    block_ordinal = next_block_ordinal;
                 },
-            }
-            try finishBatchEntry(init, &summary, emit_progress);
+                .parser_diagnostic => |diagnostic| {
+                    try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                    summary.data_failed += 1;
+                },
+                .summary_diagnostic => |diagnostic| {
+                    try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                    summary.data_failed += 1;
+                },
+            },
         }
-        start = end;
+        try finishBatchEntry(init, &summary, emit_progress);
     }
 
     if (cancel_exit == null) cancel_exit = observeCancellation(&summary);

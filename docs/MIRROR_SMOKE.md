@@ -120,15 +120,18 @@ smoke evidence, not a performance comparison or a stable golden baseline.
 
 ## Full-mirror load observation
 
-On 2026-10-08 the complete legacy inventory was loaded once into a fresh
-database to learn how long a rebuild takes. This is a single engineering
-observation, not a result under [`BENCHMARK_CONTRACT.md`](BENCHMARK_CONTRACT.md):
-it has one sample, no per-file checksums, and no golden comparison.
+On 2026-10-08 the complete legacy inventory was loaded into a fresh database
+twice, before and after the batch layer changed from fixed parse windows to
+the ordered pipeline, to learn how long a rebuild takes. These are engineering
+observations, not results under
+[`BENCHMARK_CONTRACT.md`](BENCHMARK_CONTRACT.md): each has one sample, no
+per-file checksums, and no golden comparison.
 
 Conditions:
 
-- revision `6736805`, `zig build -Doptimize=ReleaseFast`, schema version 7,
-  profile `core-summary-v3`;
+- revision `6736805` for the fixed-window run and the ordered-pipeline change
+  on top of it for the second, `zig build -Doptimize=ReleaseFast`, schema
+  version 7, profile `core-summary-v3`;
 - Apple M2 Max (8 performance and 4 efficiency cores), 96 GiB memory,
   macOS 26.6.2, internal storage;
 - PostgreSQL 18.4 from Pixi with its default configuration, in the ephemeral
@@ -141,29 +144,41 @@ Conditions:
 
 Result:
 
-| Measure | Value |
-| --- | ---: |
-| inputs loaded / failed | 250,059 / 0 |
-| `atom_site` rows summarized | 2,931,141,531 |
-| wall time (three loads summed) | 1,860.8 s (31.0 min) |
-| user CPU time | 4,076 s |
-| peak RSS per load | 25 to 31 MiB |
-| database size | 1,997,764,287 bytes |
+| Measure | Fixed windows | Ordered pipeline |
+| --- | ---: | ---: |
+| inputs loaded / failed | 250,059 / 0 | 250,059 / 0 |
+| `atom_site` rows summarized | 2,931,141,531 | 2,931,141,531 |
+| reported connection edges | 2,031,402 | 2,031,402 |
+| wall time (three loads summed) | 1,860.8 s (31.0 min) | 719.2 s (12.0 min) |
+| user CPU time | 4,076 s | 4,291 s |
+| peak RSS per load | 25 to 31 MiB | 26 to 31 MiB |
+| database size | 1,997,764,287 bytes | 1,997,706,943 bytes |
 
-That is about 134 inputs, 1.6 million atom rows, and 44 MiB of compressed
-input per second. Every entry in the inventory parsed and loaded without a
-diagnostic.
+With the ordered pipeline that is about 348 inputs, 4.1 million atom rows,
+and 115 MiB of compressed input per second. Every entry in the inventory
+parsed and loaded without a diagnostic in both runs.
 
-Two things stand out and are not yet investigated further:
+The fixed-window run used only 2.2 cores' worth of CPU with eight jobs. A
+2,000-entry stratified sample of the same inventory explains why and shows
+the effect of the change (median of three runs, seconds):
 
-- User CPU time is only 2.2 times wall time with eight jobs. A 2,000-entry
-  stratified sample measured the same day showed the same shape: `load` took
-  33.2 s, 21.7 s, 17.1 s, and 15.3 s at 1, 4, 8, and 12 jobs, and `inspect`
-  was about 3 s faster at each level. The batch layer parses one window of
-  inputs and waits for the whole window before starting the next, so one
-  large entry is expected to hold back its window; that explanation has not
-  been confirmed by profiling.
-- `zmine_import_run` is the largest table at 518 MB, about a quarter of the
-  database. Each of its 250,059 rows carries the complete resolved profile
-  document, which is the likely reason; column sizes were not measured.
-  `zmine_struct_asym` (455 MB) and `zmine_struct_conn_edge` (296 MB) follow.
+| Jobs | `inspect` windows | `inspect` pipeline | `load` windows | `load` pipeline |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 30.1 | 30.2 | 33.2 | 30.5 |
+| 4 | 18.8 | 8.1 | 21.7 | 8.1 |
+| 8 | 14.3 | 4.4 | 17.1 | 5.1 |
+| 12 | 12.5 | 3.9 | 15.3 | 5.1 |
+
+Fixed windows waited for each whole window, so a window cost as much as its
+largest entry. Modelling that with time proportional to compressed size
+predicted 18.3 s, 13.7 s, and 11.7 s for `inspect` at 4, 8, and 12 jobs, within
+7% of the measurements. The pipeline's `inspect` output for the sample is
+byte-identical to the fixed-window output at 1, 8, and 12 jobs apart from the
+`jobs` field. `load` no longer improves past eight jobs on this machine, which
+has eight performance cores and one serial database writer.
+
+One thing stands out and is not yet investigated further:
+`zmine_import_run` is the largest table at 518 MB, about a quarter of the
+database. Each of its 250,059 rows carries the complete resolved profile
+document, which is the likely reason; column sizes were not measured.
+`zmine_struct_asym` (455 MB) and `zmine_struct_conn_edge` (296 MB) follow.

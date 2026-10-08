@@ -66,8 +66,9 @@ fast-forwarded and pushed to the private `origin` repository.
   gzip input with deterministic JSON success output and staged exit codes.
 - A generated 1,000-to-1,000,000-row `atom_site` test enforces a common 64 KiB
   live-allocation cap, and a ReleaseFast raw ingestion benchmark is available.
-- Manifest batch inspect/load provides bounded concurrent parsing, ordered
-  JSONL/diagnostics, and serialized PostgreSQL backpressure.
+- Manifest batch inspect/load runs an ordered, bounded parse pipeline: up to
+  `jobs` workers parse ahead of one in-order consumer by at most `16 * jobs`
+  results, with ordered JSONL/diagnostics and serialized PostgreSQL writes.
 - A reproducible benchmark driver captures repeated fresh-process samples,
   peak RSS, statistics, checksums, and run metadata without making a speedup
   claim.
@@ -111,8 +112,9 @@ fast-forwarded and pushed to the private `origin` repository.
   (`scripts/assert.sh`), because bash 3.2 does not abort on a failing
   `[[ ]]`.
 - The complete local legacy mirror (250,059 entries, 2.93 billion atom rows)
-  loaded without a single failure on 2026-10-08 in 31 minutes with eight
-  jobs, producing a 2.0 GB database.
+  loaded without a single failure on 2026-10-08, producing a 2.0 GB database.
+  It took 31 minutes with eight jobs under the old fixed parse windows and 12
+  minutes with the ordered pipeline.
 
 The initial internal vertical slice now works through PostgreSQL and has
 operational single-file and bounded manifest CLI paths. Profile semantics are
@@ -124,18 +126,14 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Look at batch scheduling. A full-mirror load took 31 minutes with eight
-   jobs but used only 2.2 cores' worth of CPU; the window-at-a-time batch
-   layer is the suspected cause (see `MIRROR_SMOKE.md`). Profile before
-   changing it.
-2. Decide which deeper non-atom expansions are worth adding next
+1. Decide which deeper non-atom expansions are worth adding next
    (`_struct_sheet_order.sense` buckets, symmetry-aware connection identity,
    assembly expression expansion, sequence-position/microheterogeneity, or
    secondary structure coverage). Each needs a new profile version and a
    rebuild.
-3. Define the first warning producers together with the warning table's shape
+2. Define the first warning producers together with the warning table's shape
    (see `POSTGRES_LIFECYCLE.md`).
-4. Decide whether committed-run history needs retention/pruning controls before
+3. Decide whether committed-run history needs retention/pruning controls before
    mirror-scale incremental synchronization. The full-mirror load showed that
    `zmine_import_run` is already a quarter of the database, most likely
    because each run stores the whole resolved profile; storing each distinct
