@@ -1,6 +1,6 @@
 # `atom_site` derived-summary contract
 
-Status: **definition version 1 implemented by `core-summary-v3`; public names remain provisional**.
+Status: **definition version 1 implemented by `core-summary-v4`; public names remain provisional**.
 
 This contract defines useful facts derived online from `_atom_site` when raw atom
 rows are not retained. It extends the original row/model/alternate-location
@@ -126,9 +126,9 @@ make every identifier distinct.
 
 ## 10. Versioned surfaces
 
-- Resolved profile: `core-summary-v3`, profile version 3; every exported field
+- Resolved profile: `core-summary-v4`, profile version 4; every exported field
   above has definition version 1.
-- Inspect JSON document schema: version 4.
-- PostgreSQL schema: version 8, table `zmine_atom_site_summary`. Its columns
+- Inspect JSON document schema: version 5.
+- PostgreSQL schema: version 9, table `zmine_atom_site_summary`. Its columns
   are the resolved profile's `atom_site.<column>` derived-field names. Earlier
   schema versions fail closed and must be rebuilt.

@@ -72,8 +72,11 @@ With no manifest argument, the runner creates and verifies a temporary one.
 
 ## Baseline observation
 
-All 20 anchors passed the current CLI on 2026-08-19. The observed atom-row
-counts were:
+All 20 anchors passed the current CLI on 2026-08-19, and again on 2026-10-08
+with the same counts. Between those dates the runner still required inspect
+document version 1 and so rejected every entry once the document version
+advanced; it now requires the current version. The observed atom-row counts
+were:
 
 | ID | Atom rows | ID | Atom rows |
 | --- | ---: | --- | ---: |

@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 8 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 9 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -19,7 +19,7 @@ different search-path or temporary namespace. A temporary, `pg_catalog`, or
 
 The policy is **rebuild, not migrate**. Any change to the table layout
 increments the schema version, and a binary accepts exactly one version.
-Version 7 and earlier databases are rejected by the current binary. There is
+Version 8 and earlier databases are rejected by the current binary. There is
 no in-place upgrade command and no ordered migration system, by decision
 rather than omission.
 
@@ -56,8 +56,9 @@ and columns, moved the atom-site summary and the non-polymer inventory into
 their own tables, and added the missing consistency constraints. Version 7
 added the case-insensitive block-name uniqueness described below. Version 8
 stores each resolved profile once in `zmine_profile` instead of in every run
-row, and indexes `zmine_block.current_run_id`. None of them adds a derived
-field, so the resolved profile is unchanged.
+row, and indexes `zmine_block.current_run_id`. None of those adds a derived
+field. Version 9 adds the sheet-order sense columns to
+`zmine_secondary_structure_summary` for profile `core-summary-v4`.
 
 ## Tables
 

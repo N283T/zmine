@@ -153,11 +153,21 @@ pub const AssemblySummary = struct {
     operator_list: CategoryCount,
 };
 
+pub const SheetOrderSense = enum { parallel, antiparallel, unknown };
+
+pub const StructSheetOrderSummary = struct {
+    state: CategoryState = .not_reported,
+    row_count: ?u64 = null,
+    parallel_row_count: u64 = 0,
+    antiparallel_row_count: u64 = 0,
+    unknown_sense_row_count: u64 = 0,
+};
+
 pub const SecondaryStructureSummary = struct {
     struct_conf: CategoryCount,
     struct_sheet: CategoryCount,
     struct_sheet_range: CategoryCount,
-    struct_sheet_order: CategoryCount,
+    struct_sheet_order: StructSheetOrderSummary,
 };
 
 pub const NonpolySummary = struct {
@@ -537,11 +547,20 @@ pub const Accumulator = struct {
     }
 
     pub fn markStructSheetOrder(self: *Accumulator) void {
-        self.secondary_structure.struct_sheet_order.mark();
+        const order = &self.secondary_structure.struct_sheet_order;
+        order.state = .reported;
+        if (order.row_count == null) order.row_count = 0;
     }
 
-    pub fn addStructSheetOrder(self: *Accumulator) void {
-        self.secondary_structure.struct_sheet_order.addRow();
+    pub fn addStructSheetOrder(self: *Accumulator, sense: Value) void {
+        const order = &self.secondary_structure.struct_sheet_order;
+        order.state = .reported;
+        order.row_count = (order.row_count orelse 0) + 1;
+        switch (classifySheetOrderSense(sense)) {
+            .parallel => order.parallel_row_count += 1,
+            .antiparallel => order.antiparallel_row_count += 1,
+            .unknown => order.unknown_sense_row_count += 1,
+        }
     }
 
     pub fn markNonpolyEntityMapping(self: *Accumulator) void {
@@ -635,6 +654,12 @@ fn classifyEntityType(value: Value) EntityType {
     if (matchesIgnoreCase(value, "macrolide")) return .macrolide;
     if (matchesIgnoreCase(value, "water")) return .water;
     if (matchesIgnoreCase(value, "branched")) return .branched;
+    return .unknown;
+}
+
+fn classifySheetOrderSense(value: Value) SheetOrderSense {
+    if (matchesIgnoreCase(value, "parallel")) return .parallel;
+    if (matchesIgnoreCase(value, "anti-parallel")) return .antiparallel;
     return .unknown;
 }
 
@@ -813,6 +838,31 @@ test "category presence distinguishes not-reported from reported zero rows" {
     try std.testing.expectEqual(CategoryState.reported, actual.nonpoly.scheme.state);
 }
 
+test "sheet-order sense buckets partition reported rows" {
+    var accumulator = Accumulator.init(std.testing.allocator);
+    defer accumulator.deinit();
+
+    accumulator.addStructSheetOrder(Value.fromPresent("parallel"));
+    accumulator.addStructSheetOrder(Value.fromPresent("anti-parallel"));
+    accumulator.addStructSheetOrder(Value.fromPresent("Anti-Parallel"));
+    // The dictionary spells the value with a hyphen; anything else is not
+    // guessed at.
+    accumulator.addStructSheetOrder(Value.fromPresent("antiparallel"));
+    accumulator.addStructSheetOrder(Value.fromPresent(""));
+    accumulator.addStructSheetOrder(.unknown);
+    accumulator.addStructSheetOrder(.not_applicable);
+    accumulator.addStructSheetOrder(.absent);
+
+    var actual = try accumulator.result();
+    defer actual.deinit();
+    const order = actual.secondary_structure.struct_sheet_order;
+    try std.testing.expectEqual(CategoryState.reported, order.state);
+    try std.testing.expectEqual(@as(u64, 8), order.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), order.parallel_row_count);
+    try std.testing.expectEqual(@as(u64, 2), order.antiparallel_row_count);
+    try std.testing.expectEqual(@as(u64, 5), order.unknown_sense_row_count);
+}
+
 test "struct_conn buckets and canonical edges are deterministic" {
     var accumulator = Accumulator.init(std.testing.allocator);
     defer accumulator.deinit();
@@ -915,7 +965,7 @@ test "polymer and annotation row buckets avoid scientific over-inference" {
     accumulator.addStructSheet();
     accumulator.addStructSheetRange();
     accumulator.addStructSheetRange();
-    accumulator.addStructSheetOrder();
+    accumulator.addStructSheetOrder(Value.fromPresent("anti-parallel"));
 
     var actual = try accumulator.result();
     defer actual.deinit();

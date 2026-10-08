@@ -193,6 +193,7 @@ const Column = enum {
     unobserved_atom_occupancy_flag,
     unobserved_atom_polymer_flag,
     entity_poly_type,
+    struct_sheet_order_sense,
     nonpoly_mapping_comp_id,
     nonpoly_scheme_comp_id,
 };
@@ -221,6 +222,7 @@ const MetadataRowScratch = struct {
     unobserved_atom_occupancy_flag: Field = .absent,
     unobserved_atom_polymer_flag: Field = .absent,
     entity_poly_type: Field = .absent,
+    struct_sheet_order_sense: Field = .absent,
     nonpoly_mapping_comp_id: Field = .absent,
     nonpoly_scheme_comp_id: Field = .absent,
 
@@ -257,6 +259,7 @@ const MetadataRowScratch = struct {
             .unobserved_atom_occupancy_flag => try replaceField(allocator, &self.unobserved_atom_occupancy_flag, value),
             .unobserved_atom_polymer_flag => try replaceField(allocator, &self.unobserved_atom_polymer_flag, value),
             .entity_poly_type => try replaceField(allocator, &self.entity_poly_type, value),
+            .struct_sheet_order_sense => try replaceField(allocator, &self.struct_sheet_order_sense, value),
             .nonpoly_mapping_comp_id => try replaceField(allocator, &self.nonpoly_mapping_comp_id, value),
             .nonpoly_scheme_comp_id => try replaceField(allocator, &self.nonpoly_scheme_comp_id, value),
             else => {},
@@ -286,7 +289,9 @@ const MetadataRowScratch = struct {
         if (self.has_struct_conf) accumulator.addStructConf();
         if (self.has_struct_sheet) accumulator.addStructSheet();
         if (self.has_struct_sheet_range) accumulator.addStructSheetRange();
-        if (self.has_struct_sheet_order) accumulator.addStructSheetOrder();
+        if (self.has_struct_sheet_order) accumulator.addStructSheetOrder(
+            metadataValue(&self.struct_sheet_order_sense),
+        );
         if (self.has_nonpoly_mapping) try accumulator.addNonpolyEntityMapping(
             metadataValue(&self.nonpoly_mapping_comp_id),
         );
@@ -305,6 +310,7 @@ const MetadataRowScratch = struct {
         self.unobserved_atom_occupancy_flag.deinit(allocator);
         self.unobserved_atom_polymer_flag.deinit(allocator);
         self.entity_poly_type.deinit(allocator);
+        self.struct_sheet_order_sense.deinit(allocator);
         self.nonpoly_mapping_comp_id.deinit(allocator);
         self.nonpoly_scheme_comp_id.deinit(allocator);
         self.struct_conn_type = .absent;
@@ -316,6 +322,7 @@ const MetadataRowScratch = struct {
         self.unobserved_atom_occupancy_flag = .absent;
         self.unobserved_atom_polymer_flag = .absent;
         self.entity_poly_type = .absent;
+        self.struct_sheet_order_sense = .absent;
         self.nonpoly_mapping_comp_id = .absent;
         self.nonpoly_scheme_comp_id = .absent;
     }
@@ -407,6 +414,7 @@ const LoopContext = struct {
                 .unobserved_atom_occupancy_flag,
                 .unobserved_atom_polymer_flag,
                 .entity_poly_type,
+                .struct_sheet_order_sense,
                 .nonpoly_mapping_comp_id,
                 .nonpoly_scheme_comp_id,
                 => {},
@@ -477,6 +485,7 @@ const LoopContext = struct {
             .unobserved_atom_occupancy_flag,
             .unobserved_atom_polymer_flag,
             .entity_poly_type,
+            .struct_sheet_order_sense,
             .nonpoly_mapping_comp_id,
             .nonpoly_scheme_comp_id,
             => try self.metadata_row.accept(self.allocator, column, value.value),
@@ -678,6 +687,7 @@ const BlockBuilder = struct {
             .unobserved_atom_occupancy_flag,
             .unobserved_atom_polymer_flag,
             .entity_poly_type,
+            .struct_sheet_order_sense,
             .nonpoly_mapping_comp_id,
             .nonpoly_scheme_comp_id,
             => try self.scalar_metadata.accept(self.allocator, column, item.value),
@@ -1014,6 +1024,7 @@ fn classifyColumn(name: []const u8) Column {
         .{ "_struct_sheet_order.sheet_id", Column.metadata_marker },
         .{ "_struct_sheet_order.range_id_1", Column.metadata_marker },
         .{ "_struct_sheet_order.range_id_2", Column.metadata_marker },
+        .{ "_struct_sheet_order.sense", Column.struct_sheet_order_sense },
         .{ "_pdbx_entity_nonpoly.entity_id", Column.metadata_marker },
         .{ "_pdbx_entity_nonpoly.comp_id", Column.nonpoly_mapping_comp_id },
         .{ "_pdbx_nonpoly_scheme.asym_id", Column.metadata_marker },
@@ -1392,6 +1403,27 @@ test "numeric summary diagnostic fixtures preserve field and location" {
     }
 }
 
+test "sheet-order sense fixture fills the three sense buckets" {
+    const path = "tests/fixtures/synthetic/valid/sheet_order_sense.cif";
+    const input = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        path,
+        std.testing.allocator,
+        .limited(64 * 1024),
+    );
+    defer std.testing.allocator.free(input);
+    var reader = std.Io.Reader.fixed(input);
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, path));
+    defer results.deinit();
+
+    const order = results.blocks[0].metadata_summary.secondary_structure.struct_sheet_order;
+    try std.testing.expectEqual(metadata.CategoryState.reported, order.state);
+    try std.testing.expectEqual(@as(u64, 6), order.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), order.parallel_row_count);
+    try std.testing.expectEqual(@as(u64, 2), order.antiparallel_row_count);
+    try std.testing.expectEqual(@as(u64, 3), order.unknown_sense_row_count);
+}
+
 test "non-atom metadata fixtures produce reported inventories and connectivity" {
     const annotations_path = "tests/fixtures/synthetic/valid/metadata_annotations.cif";
     const annotations_input = try std.Io.Dir.cwd().readFileAlloc(
@@ -1416,6 +1448,12 @@ test "non-atom metadata fixtures produce reported inventories and connectivity" 
     try std.testing.expectEqual(@as(u64, 3), annotation_summary.unobserved_atoms.row_count.?);
     try std.testing.expectEqual(@as(u64, 2), annotation_summary.secondary_structure.struct_conf.row_count.?);
     try std.testing.expectEqual(@as(u64, 3), annotation_summary.secondary_structure.struct_sheet_range.row_count.?);
+    // This fixture does not report struct_sheet_order at all.
+    try std.testing.expectEqual(
+        metadata.CategoryState.not_reported,
+        annotation_summary.secondary_structure.struct_sheet_order.state,
+    );
+    try std.testing.expectEqual(null, annotation_summary.secondary_structure.struct_sheet_order.row_count);
 
     const composition_path = "tests/fixtures/synthetic/valid/metadata_composition_assembly.cif";
     const composition_input = try std.Io.Dir.cwd().readFileAlloc(

@@ -6,7 +6,7 @@
 
 const std = @import("std");
 
-pub const default_name = "core-summary-v3";
+pub const default_name = "core-summary-v4";
 
 pub const DerivedField = struct {
     name: []const u8,
@@ -62,6 +62,7 @@ const core_source_items = [_][]const u8{
     "_struct_sheet_order.sheet_id",
     "_struct_sheet_order.range_id_1",
     "_struct_sheet_order.range_id_2",
+    "_struct_sheet_order.sense",
     "_pdbx_entity_nonpoly.entity_id",
     "_pdbx_entity_nonpoly.comp_id",
     "_pdbx_nonpoly_scheme.asym_id",
@@ -134,7 +135,7 @@ const core_derived_fields = [_]DerivedField{
     .{ .name = "metadata.entity_poly_composition", .definition_version = 1 },
     .{ .name = "metadata.entity_poly_seq_inventory", .definition_version = 1 },
     .{ .name = "metadata.assembly_inventory", .definition_version = 1 },
-    .{ .name = "metadata.secondary_structure_inventory", .definition_version = 1 },
+    .{ .name = "metadata.secondary_structure_inventory", .definition_version = 2 },
     .{ .name = "metadata.nonpoly_component_inventory", .definition_version = 1 },
 };
 
@@ -142,7 +143,7 @@ const no_features = [_][]const u8{};
 
 const core: Resolved = .{
     .name = default_name,
-    .profile_version = 3,
+    .profile_version = 4,
     .source_items = &core_source_items,
     .derived_fields = &core_derived_fields,
     .raw_atom_site = false,
@@ -181,7 +182,7 @@ pub fn digestHex(canonical_json: []const u8) [digest_hex_length]u8 {
 test "default profile resolves to the complete deterministic record" {
     const resolved = try resolve(default_name);
     try std.testing.expectEqualStrings(default_name, resolved.name);
-    try std.testing.expectEqual(@as(usize, 55), resolved.source_items.len);
+    try std.testing.expectEqual(@as(usize, 56), resolved.source_items.len);
     try std.testing.expectEqual(@as(usize, 52), resolved.derived_fields.len);
     try std.testing.expect(!resolved.raw_atom_site);
 

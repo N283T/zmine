@@ -1,7 +1,9 @@
 # Non-`atom_site` summary contract
 
-Status: **definition version 1 implemented by `core-summary-v3`; public names
-remain provisional**. This document defines the metadata-summary slice derived
+Status: **implemented by `core-summary-v4`; public names remain
+provisional**. The secondary-structure inventory is at definition version 2,
+which added the sheet-order sense buckets; every other summary here is at
+definition version 1. This document defines the metadata-summary slice derived
 from reported PDBx/mmCIF categories other than `atom_site`. It does not freeze
 the CLI JSON shape, the public Zig API, or the PostgreSQL schema.
 
@@ -349,8 +351,8 @@ The minimal inventory selects:
 - `_struct_conf.id`;
 - `_struct_sheet.id`;
 - `_struct_sheet_range.sheet_id` and `_struct_sheet_range.id`; and
-- `_struct_sheet_order.sheet_id`, `_struct_sheet_order.range_id_1`, and
-  `_struct_sheet_order.range_id_2`.
+- `_struct_sheet_order.sheet_id`, `_struct_sheet_order.range_id_1`,
+  `_struct_sheet_order.range_id_2`, and `_struct_sheet_order.sense`.
 
 `struct_conf` reports backbone-conformation segments whose criteria are
 described by `struct_conf_type`; it is not inherently a helix-only category.
@@ -361,12 +363,19 @@ hydrogen bonding. `struct_sheet_order` reports pairwise adjacent range links.
 
 - `secondary_structure.struct_conf.state` and `.row_count`;
 - `secondary_structure.struct_sheet.state` and `.row_count`;
-- `secondary_structure.struct_sheet_range.state` and `.row_count`; and
-- `secondary_structure.struct_sheet_order.state` and `.row_count`.
+- `secondary_structure.struct_sheet_range.state` and `.row_count`;
+- `secondary_structure.struct_sheet_order.state` and `.row_count`;
+- `secondary_structure.struct_sheet_order.parallel_row_count` for `parallel`;
+- `secondary_structure.struct_sheet_order.antiparallel_row_count` for
+  `anti-parallel`; and
+- `secondary_structure.struct_sheet_order.unknown_sense_row_count`.
 
 These are four independent category inventories. `_struct_sheet_order.sense`
-is not selected by `core-summary-v3`, so v1 has no parallel/anti-parallel
-partition of sheet-order rows; see Section 10.
+is matched ASCII case-insensitively against the two dictionary values, and
+the three sense buckets partition reported `struct_sheet_order` rows. A
+missing sense and any other spelling, including an unhyphenated
+`antiparallel`, count as unknown. A sense bucket counts pairwise range links,
+not strands or sheets.
 
 ### 7.3 Interpretation limits
 
@@ -474,7 +483,7 @@ contracts are accepted:
 - biological-assembly expression expansion and generated composition;
 - biological-assembly atom counts, mass, stoichiometry, contacts, or surfaces;
 - helix counts inferred from all `struct_conf` rows;
-- parallel/anti-parallel buckets from `_struct_sheet_order.sense`;
+- classifying a whole sheet as parallel, anti-parallel, or mixed;
 - secondary-structure residue counts, interval unions, or coverage fractions;
 - ligand, drug, ion, buffer, or solvent classification;
 - a separate count of non-polymer rows with a missing component identifier;
