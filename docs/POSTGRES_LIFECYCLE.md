@@ -46,6 +46,11 @@ This policy is to be revisited when either holds:
 Until then a schema version carries no compatibility promise beyond failing
 closed, and new derived fields can be added at the cost of a rebuild.
 
+For scale: on 2026-10-08 one rebuild of the complete local legacy mirror
+(250,059 entries, 80.6 GiB compressed) took 31 minutes with eight jobs on one
+workstation and produced a 2.0 GB database. The conditions and caveats are in
+[`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-load-observation).
+
 Version 6 stored the version-5 facts under one naming rule. It renamed tables
 and columns, moved the atom-site summary and the non-polymer inventory into
 their own tables, and added the missing consistency constraints. Version 7

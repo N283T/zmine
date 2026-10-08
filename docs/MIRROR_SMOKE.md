@@ -117,3 +117,53 @@ On 2026-08-20, repeated selection produced identical manifests. The 100-entry
 sample contained 100 blocks and 1,000,029 `atom_site` rows; jobs 1, 4, and 8
 produced the same semantic digest. These observations are parser/concurrency
 smoke evidence, not a performance comparison or a stable golden baseline.
+
+## Full-mirror load observation
+
+On 2026-10-08 the complete legacy inventory was loaded once into a fresh
+database to learn how long a rebuild takes. This is a single engineering
+observation, not a result under [`BENCHMARK_CONTRACT.md`](BENCHMARK_CONTRACT.md):
+it has one sample, no per-file checksums, and no golden comparison.
+
+Conditions:
+
+- revision `6736805`, `zig build -Doptimize=ReleaseFast`, schema version 7,
+  profile `core-summary-v3`;
+- Apple M2 Max (8 performance and 4 efficiency cores), 96 GiB memory,
+  macOS 26.6.2, internal storage;
+- PostgreSQL 18.4 from Pixi with its default configuration, in the ephemeral
+  cluster from `scripts/with-test-postgres.sh`, over the Unix socket;
+- `zmine load --manifest ... --jobs 8` with the default `error` policy; and
+- 250,059 inputs totalling 86,582,984,849 compressed bytes, split in sorted
+  order into manifests of 90,000, 90,000, and 70,059 paths because a manifest
+  is limited to 100,000 inputs. The three loads ran back to back into one
+  database. The file cache was not controlled.
+
+Result:
+
+| Measure | Value |
+| --- | ---: |
+| inputs loaded / failed | 250,059 / 0 |
+| `atom_site` rows summarized | 2,931,141,531 |
+| wall time (three loads summed) | 1,860.8 s (31.0 min) |
+| user CPU time | 4,076 s |
+| peak RSS per load | 25 to 31 MiB |
+| database size | 1,997,764,287 bytes |
+
+That is about 134 inputs, 1.6 million atom rows, and 44 MiB of compressed
+input per second. Every entry in the inventory parsed and loaded without a
+diagnostic.
+
+Two things stand out and are not yet investigated further:
+
+- User CPU time is only 2.2 times wall time with eight jobs. A 2,000-entry
+  stratified sample measured the same day showed the same shape: `load` took
+  33.2 s, 21.7 s, 17.1 s, and 15.3 s at 1, 4, 8, and 12 jobs, and `inspect`
+  was about 3 s faster at each level. The batch layer parses one window of
+  inputs and waits for the whole window before starting the next, so one
+  large entry is expected to hold back its window; that explanation has not
+  been confirmed by profiling.
+- `zmine_import_run` is the largest table at 518 MB, about a quarter of the
+  database. Each of its 250,059 rows carries the complete resolved profile
+  document, which is the likely reason; column sizes were not measured.
+  `zmine_struct_asym` (455 MB) and `zmine_struct_conn_edge` (296 MB) follow.
