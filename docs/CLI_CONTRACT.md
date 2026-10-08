@@ -102,11 +102,14 @@ the database identifies blocks by name, they fail under the default conflict
 policy and replace in ordinal order under explicit `replace`.
 
 `--jobs` bounds the number of files parsed at once (default 4, range 1–32).
-The implementation parses one window concurrently, consumes its results in
-manifest order, and releases the whole window before starting the next. Load
-uses one PostgreSQL connection and one serial transaction per parsed input, so
-the database sink supplies backpressure rather than accumulating every parsed
-entry. All blocks from one input commit or roll back together.
+Parsing runs on that many worker threads while one thread consumes the results
+in manifest order. Workers may parse ahead of the consumer, but no more than
+`16 * jobs` results exist at once, complete or in flight, so a slow consumer
+or one large entry bounds retained results instead of letting every parsed
+entry accumulate. Load uses one PostgreSQL connection and one serial
+transaction per parsed input. All blocks from one input commit or roll back
+together. Output does not depend on `--jobs` apart from the `jobs` field of
+the summary.
 
 Batch standard output is JSON Lines:
 
@@ -137,10 +140,11 @@ Committed batch provenance stores the supplied manifest path together with the
 input's zero-based manifest ordinal. Single-file provenance stores neither.
 
 On POSIX systems the manifest commands handle the first `SIGINT` or `SIGTERM`
-cooperatively. In-flight parsing finishes its current bounded window. A load
-already inside an input transaction is allowed to commit or roll back and emit
-its terminal rows; no later input is started. Parsed but unconsumed window
-results are released. The final summary sets `cancelled: true`, names the
+cooperatively. The request is observed between inputs, in manifest order. A
+load already inside an input transaction is allowed to commit or roll back and
+emit its terminal rows; no later input is consumed, and workers start no
+further parse once the request has been observed. Parses already in flight
+finish, and parsed but unconsumed results are released. The final summary sets `cancelled: true`, names the
 signal, and reports how many inputs reached a terminal state before returning
 the conventional signal-derived exit code. This preserves input-level database
 atomicity and deterministic final output rather than terminating inside COPY.

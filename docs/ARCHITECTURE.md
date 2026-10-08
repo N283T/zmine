@@ -77,11 +77,17 @@ source discovery / explicit paths
 - progress, cancellation, retry, and diagnostics
 - no hidden global state
 
-The first operational batch implementation uses fixed-size parse windows. At
-most `jobs` complete entry results are retained, results are consumed in source
-ordinal order, and PostgreSQL writes are serialized through one connection.
-This is a deliberately simple backpressure boundary; a later work-stealing or
-channel pipeline must preserve the same boundedness and deterministic output.
+The batch implementation is an ordered, bounded pipeline. Up to `jobs` worker
+threads parse manifest entries, results are consumed in source ordinal order
+by one thread, and PostgreSQL writes are serialized through one connection.
+Workers may run ahead of the consumer, but at most `16 * jobs` results exist
+at once, complete or in flight; that bound is the backpressure boundary. Any
+replacement must preserve the same boundedness and deterministic output.
+
+The lookahead exists because entry sizes are heavy-tailed. An earlier version
+parsed fixed windows of `jobs` entries and waited for each whole window, so
+every window cost as much as its largest entry and eight jobs used about two
+cores' worth of CPU on the PDB archive.
 The current POSIX signal bridge publishes only an atomic cancellation request;
 orchestration observes it between input results. It never performs allocation,
 I/O, parser teardown, or transaction control from the signal handler.

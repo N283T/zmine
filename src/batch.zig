@@ -1,8 +1,9 @@
 //! Provisional manifest-driven batch parsing support for the CLI.
 //!
-//! A window contains at most `jobs` complete ingest results. The caller must
-//! consume and release a window before starting another one, which provides a
-//! simple bounded backpressure boundary for the serialized database sink.
+//! `Pipeline` parses manifest entries on up to `jobs` worker threads and hands
+//! the results to one consumer in manifest order. Workers may run ahead of the
+//! consumer by a bounded number of entries, which is the backpressure boundary
+//! for the serialized database sink.
 
 const std = @import("std");
 const input = @import("input.zig");
@@ -98,85 +99,186 @@ pub fn parseManifestText(
     };
 }
 
-pub const Window = struct {
-    allocator: std.mem.Allocator,
-    results: []input.Result,
+/// Results that may exist at once, complete or in flight, per parse job.
+/// Workers stop claiming entries once they are this far ahead of the consumer,
+/// so one slow entry does not idle the other workers until it is this many
+/// entries behind.
+pub const lookahead_per_job: usize = 16;
 
-    pub fn deinit(self: *Window) void {
-        for (self.results) |*item| switch (item.*) {
-            .outcome => |*outcome| switch (outcome.*) {
-                .results => |*results| results.deinit(),
-                .parser_diagnostic, .summary_diagnostic => {},
-            },
-            .failure => {},
-        };
-        self.allocator.free(self.results);
-        self.* = undefined;
+fn deinitResult(result: *input.Result) void {
+    switch (result.*) {
+        .outcome => |*outcome| switch (outcome.*) {
+            .results => |*results| results.deinit(),
+            .parser_diagnostic, .summary_diagnostic => {},
+        },
+        .failure => {},
     }
-};
-
-const WorkerContext = struct {
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    path: []const u8,
-    output: *input.Result,
-};
-
-fn parseOne(context: *const WorkerContext) void {
-    context.output.* = input.ingestPath(context.allocator, context.io, context.path);
 }
 
-/// Parse one already-bounded manifest window concurrently. Results always use
-/// the same indices as `entries`, regardless of worker completion order.
-pub fn parseWindow(
+/// Ordered, bounded parse pipeline over a manifest.
+///
+/// `take` returns results strictly in manifest order regardless of worker
+/// completion order, and `release` frees the taken result. At most
+/// `capacity` results exist between the consumer position and the furthest
+/// claimed entry. One thread consumes; `take` and `release` are not
+/// thread-safe against each other.
+pub const Pipeline = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     entries: []const Entry,
-) !Window {
-    const results = try allocator.alloc(input.Result, entries.len);
-    errdefer allocator.free(results);
-    const contexts = try allocator.alloc(WorkerContext, entries.len);
-    defer allocator.free(contexts);
-    const threads = try allocator.alloc(std.Thread, entries.len);
-    defer allocator.free(threads);
+    /// Ring of result slots; entry `i` uses slot `i % slots.len`.
+    slots: []Slot,
+    threads: []std.Thread,
+    spawned: usize = 0,
 
-    var spawned: usize = 0;
-    var synchronous_from: usize = entries.len;
-    for (entries, 0..) |entry, index| {
-        contexts[index] = .{
+    mutex: std.Io.Mutex = .init,
+    /// Signalled when a worker completes a result.
+    ready: std.Io.Condition = .init,
+    /// Signalled when the consumer releases a slot or the pipeline stops.
+    space: std.Io.Condition = .init,
+    /// Next entry a worker will claim. Guarded by `mutex`.
+    next_claim: usize = 0,
+    /// Entries released by the consumer. Guarded by `mutex`.
+    released: usize = 0,
+    stopping: bool = false,
+
+    const Slot = struct {
+        done: bool = false,
+        result: input.Result = undefined,
+    };
+
+    /// Start up to `jobs` workers. If no thread can be created the pipeline
+    /// still works: `take` then parses on the calling thread.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        entries: []const Entry,
+        jobs: usize,
+    ) !*Pipeline {
+        return initWithWorkers(allocator, io, entries, jobs, jobs);
+    }
+
+    fn initWithWorkers(
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        entries: []const Entry,
+        jobs: usize,
+        workers: usize,
+    ) !*Pipeline {
+        std.debug.assert(jobs != 0);
+        const capacity = @max(1, @min(entries.len, jobs * lookahead_per_job));
+        const self = try allocator.create(Pipeline);
+        errdefer allocator.destroy(self);
+        const slots = try allocator.alloc(Slot, capacity);
+        errdefer allocator.free(slots);
+        @memset(slots, .{});
+        const threads = try allocator.alloc(std.Thread, @min(workers, entries.len));
+        errdefer allocator.free(threads);
+
+        self.* = .{
             .allocator = allocator,
             .io = io,
-            .path = entry.path,
-            .output = &results[index],
+            .entries = entries,
+            .slots = slots,
+            .threads = threads,
         };
-        threads[spawned] = std.Thread.spawn(.{}, parseOne, .{&contexts[index]}) catch {
-            synchronous_from = index;
-            break;
-        };
-        spawned += 1;
+        for (threads) |*thread| {
+            thread.* = std.Thread.spawn(.{}, workerMain, .{self}) catch break;
+            self.spawned += 1;
+        }
+        return self;
     }
 
-    // Thread creation failure degrades deterministically to synchronous work;
-    // already-created workers continue filling their disjoint result slots.
-    if (synchronous_from != entries.len) {
-        for (
-            contexts[synchronous_from..],
-            entries[synchronous_from..],
-            synchronous_from..,
-        ) |*context, entry, index| {
-            context.* = .{
-                .allocator = allocator,
-                .io = io,
-                .path = entry.path,
-                .output = &results[index],
-            };
-            parseOne(context);
+    /// Start no further entries. Parses already in flight run to completion.
+    pub fn stop(self: *Pipeline) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.stopping = true;
+        self.space.broadcast(self.io);
+    }
+
+    /// Stop, wait for in-flight parses, and free every result that was not
+    /// released.
+    pub fn deinit(self: *Pipeline) void {
+        self.stop();
+        for (self.threads[0..self.spawned]) |thread| thread.join();
+
+        // Every claimed entry is complete once the workers have exited.
+        for (self.released..self.next_claim) |index| {
+            deinitResult(&self.slots[index % self.slots.len].result);
+        }
+        const allocator = self.allocator;
+        allocator.free(self.threads);
+        allocator.free(self.slots);
+        allocator.destroy(self);
+    }
+
+    /// Block until the next manifest-order result is complete. The pointer is
+    /// valid until `release`. Returns null after the last entry.
+    pub fn take(self: *Pipeline) ?*input.Result {
+        const index = self.released;
+        if (index == self.entries.len) return null;
+        const slot = &self.slots[index % self.slots.len];
+
+        if (self.spawned == 0) {
+            if (!slot.done) {
+                slot.result = input.ingestPath(self.allocator, self.io, self.entries[index].path);
+                slot.done = true;
+                self.next_claim = index + 1;
+            }
+            return &slot.result;
+        }
+
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        while (!slot.done) self.ready.waitUncancelable(self.io, &self.mutex);
+        return &slot.result;
+    }
+
+    /// Free the result returned by the last `take` and let workers reuse its
+    /// slot.
+    pub fn release(self: *Pipeline) void {
+        const slot = &self.slots[self.released % self.slots.len];
+        std.debug.assert(slot.done);
+        deinitResult(&slot.result);
+
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        slot.done = false;
+        self.released += 1;
+        self.space.broadcast(self.io);
+    }
+
+    fn workerMain(self: *Pipeline) void {
+        while (true) {
+            self.mutex.lockUncancelable(self.io);
+            while (!self.stopping and
+                self.next_claim < self.entries.len and
+                self.next_claim - self.released >= self.slots.len)
+            {
+                self.space.waitUncancelable(self.io, &self.mutex);
+            }
+            if (self.stopping or self.next_claim == self.entries.len) {
+                self.mutex.unlock(self.io);
+                return;
+            }
+            const index = self.next_claim;
+            self.next_claim += 1;
+            self.mutex.unlock(self.io);
+
+            // The slot is free: its previous entry is more than a ring behind
+            // the consumer and was released before this index became claimable.
+            const result = input.ingestPath(self.allocator, self.io, self.entries[index].path);
+
+            self.mutex.lockUncancelable(self.io);
+            const slot = &self.slots[index % self.slots.len];
+            slot.result = result;
+            slot.done = true;
+            self.ready.broadcast(self.io);
+            self.mutex.unlock(self.io);
         }
     }
-    for (threads[0..spawned]) |thread| thread.join();
-
-    return .{ .allocator = allocator, .results = results };
-}
+};
 
 pub const Summary = struct {
     schema_version: u8 = 1,
@@ -309,36 +411,101 @@ test "progress JSON is a deterministic summary snapshot" {
     );
 }
 
-test "concurrent parse window retains manifest result order" {
-    const entries = [_]Entry{
-        .{
-            .ordinal = 8,
-            .line = 10,
-            .path = @constCast("tests/fixtures/synthetic/valid/scalars.cif"),
-        },
-        .{
-            .ordinal = 9,
-            .line = 11,
-            .path = @constCast("tests/fixtures/synthetic/valid/atom_summary.cif"),
-        },
-    };
-    var window = try parseWindow(std.testing.allocator, std.testing.io, &entries);
-    defer window.deinit();
+const test_paths = [_][]const u8{
+    "tests/fixtures/synthetic/valid/scalars.cif",
+    "tests/fixtures/synthetic/valid/atom_summary.cif",
+    "tests/fixtures/synthetic/valid/does-not-exist.cif",
+};
+const test_block_names = [_]?[]const u8{ "scalars", "atom_summary", null };
 
-    const first = switch (window.results[0]) {
-        .outcome => |outcome| switch (outcome) {
-            .results => |results| results.blocks[0].name,
-            else => return error.UnexpectedDiagnostic,
-        },
-        .failure => return error.UnexpectedInputFailure,
+fn testEntries(allocator: std.mem.Allocator, count: usize) ![]Entry {
+    const entries = try allocator.alloc(Entry, count);
+    for (entries, 0..) |*entry, index| entry.* = .{
+        .ordinal = index,
+        .line = index + 1,
+        .path = @constCast(test_paths[index % test_paths.len]),
     };
-    const second = switch (window.results[1]) {
-        .outcome => |outcome| switch (outcome) {
-            .results => |results| results.blocks[0].name,
-            else => return error.UnexpectedDiagnostic,
-        },
-        .failure => return error.UnexpectedInputFailure,
-    };
-    try std.testing.expectEqualStrings("scalars", first);
-    try std.testing.expectEqualStrings("atom_summary", second);
+    return entries;
+}
+
+fn expectTestResult(index: usize, result: *const input.Result) !void {
+    if (test_block_names[index % test_block_names.len]) |name| {
+        const results = switch (result.*) {
+            .outcome => |outcome| switch (outcome) {
+                .results => |results| results,
+                else => return error.UnexpectedDiagnostic,
+            },
+            .failure => return error.UnexpectedInputFailure,
+        };
+        try std.testing.expectEqualStrings(name, results.blocks[0].name);
+    } else {
+        try std.testing.expect(result.* == .failure);
+        try std.testing.expect(result.failure.stage == .open);
+    }
+}
+
+test "pipeline returns every result in manifest order beyond its lookahead" {
+    // More entries than slots, so workers must wait for the consumer.
+    const jobs = 3;
+    const entries = try testEntries(std.testing.allocator, jobs * lookahead_per_job * 3 + 1);
+    defer std.testing.allocator.free(entries);
+
+    // Zero workers exercises the same contract on the calling thread, which
+    // is what the pipeline falls back to when no thread can be created.
+    for ([_]usize{ jobs, 1, 0 }) |workers| {
+        const pipeline = try Pipeline.initWithWorkers(
+            std.testing.allocator,
+            std.testing.io,
+            entries,
+            jobs,
+            workers,
+        );
+        defer pipeline.deinit();
+        try std.testing.expectEqual(jobs * lookahead_per_job, pipeline.slots.len);
+
+        var index: usize = 0;
+        while (pipeline.take()) |result| : (index += 1) {
+            defer pipeline.release();
+            try expectTestResult(index, result);
+        }
+        try std.testing.expectEqual(entries.len, index);
+        try std.testing.expectEqual(null, pipeline.take());
+    }
+}
+
+test "pipeline releases unconsumed results when stopped early" {
+    const entries = try testEntries(std.testing.allocator, 200);
+    defer std.testing.allocator.free(entries);
+
+    for ([_]usize{ 4, 0 }) |workers| {
+        const pipeline = try Pipeline.initWithWorkers(
+            std.testing.allocator,
+            std.testing.io,
+            entries,
+            4,
+            workers,
+        );
+        // One result is released, one is taken but never released, and the
+        // rest are parsed ahead or never started. The testing allocator fails
+        // the test if deinit leaks any of them.
+        defer pipeline.deinit();
+        try expectTestResult(0, pipeline.take().?);
+        pipeline.release();
+        try expectTestResult(1, pipeline.take().?);
+    }
+}
+
+test "pipeline over fewer entries than jobs" {
+    const entries = try testEntries(std.testing.allocator, 2);
+    defer std.testing.allocator.free(entries);
+    const pipeline = try Pipeline.init(std.testing.allocator, std.testing.io, entries, 8);
+    defer pipeline.deinit();
+    try std.testing.expectEqual(@as(usize, 2), pipeline.slots.len);
+
+    var index: usize = 0;
+    while (pipeline.take()) |result| : (index += 1) {
+        defer pipeline.release();
+        try expectTestResult(index, result);
+    }
+    try std.testing.expectEqual(@as(usize, 2), index);
 }
