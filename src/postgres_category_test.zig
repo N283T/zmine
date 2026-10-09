@@ -140,6 +140,14 @@ test "selected categories load into typed tables named after them" {
         \\select count(*) from pg_indexes
         \\where schemaname = current_schema() and tablename = 'entity'
     , 1);
+    // No category table references another table.
+    try expectCount(&conn,
+        \\select count(*) from pg_constraint k
+        \\join pg_class c on c.oid = k.conrelid
+        \\join pg_namespace n on n.oid = c.relnamespace
+        \\where k.contype = 'f' and n.nspname = current_schema()
+        \\  and c.relname not like 'zmine\_%'
+    , 0);
     {
         var result = try conn.query(
             \\select column_name::text, data_type::text
@@ -267,6 +275,27 @@ test "selected categories load into typed tables named after them" {
     try expectCount(&conn, "select count(*) from em_specimen", 0);
     try expectCount(&conn, "select count(*) from pdbx_audit_revision_group", 0);
 
+    // A replacement that fails after the old rows were deleted restores
+    // them: the second block needs a category table that is gone.
+    _ = try conn.exec("drop table struct_conn", .{});
+    var failing = try ingestText(allocator, &selection,
+        \\data_CAT1
+        \\_entry.id CAT1
+        \\_entity.id 9
+        \\data_other
+        \\_struct_conn.id c1
+        \\
+    );
+    defer failing.deinit();
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &failing, importOptions(&selection, .replace)),
+    );
+    try expectCount(&conn, "select count(*) from entity where pdbid = 'cat1'", 2);
+    try expectCount(&conn, "select count(*) from entity", 2);
+    try expectCount(&conn, "select count(*) from zmine_block", 1);
+    try expectCount(&conn, "select count(*) from zmine_import_run", 2);
+
     // Dropping the schema removes the category tables it was created with.
     try zmine.postgres.dropSchema(&conn);
     try expectCount(&conn, "select count(*) from pg_tables where schemaname = current_schema()", 0);
@@ -324,7 +353,7 @@ test "a layout from before category selections is reported by its version" {
         \\    schema_version bigint not null check (schema_version > 0)
         \\)
     , .{});
-    _ = try conn.exec("insert into zmine_schema_metadata values ('zmine', 9)", .{});
+    _ = try conn.exec("insert into zmine_schema_metadata values ('zmine', 10)", .{});
 
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,

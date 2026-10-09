@@ -197,3 +197,37 @@ took 727.3 s, loaded the same 250,059 inputs, and produced:
 The largest tables are now `zmine_struct_asym` (455 MB),
 `zmine_struct_conn_edge` (296 MB), and `zmine_entity` (182 MB), which hold
 source records and reported edges rather than provenance.
+
+## Category load calibration
+
+On 2026-10-09 a 2,000-entry sample, every 125th path of the sorted inventory,
+was loaded with different category selections to see what category tables
+cost before running a full load. One sample per configuration, so these are
+engineering observations too. Conditions as for the full-mirror load above,
+except: schema versions 10 and 11, `--jobs 8`, the file cache warmed by an
+`inspect` of the same sample, and each configuration in its own database of
+one ephemeral cluster.
+
+| Selection | Category rows | Wall time | Database size |
+| --- | ---: | ---: | ---: |
+| none | 0 | 5.4 s | 21 MiB |
+| all but `atom_site_anisotrop`, foreign key to `zmine_block` (version 10) | 7,795,881 | 41.1 s | 756 MiB |
+| the same without the foreign key (version 11) | 7,795,881 | 22.8 s | 754 MiB |
+| the same without the foreign key and without the `pdbid` indexes | 7,795,881 | 15.8 s | 672 MiB |
+| version 11, also without the eight largest categories | 1,070,025 | 10.1 s | 173 MiB |
+
+The eight largest categories are `pdbx_poly_seq_scheme`, `chem_comp_bond`,
+`entity_poly_seq`, `chem_comp_atom`, `pdbx_nonpoly_scheme`,
+`pdbx_unobs_or_zero_occ_residues`, `struct_conn`, and
+`pdbx_unobs_or_zero_occ_atoms`.
+
+The foreign key from every category row to `zmine_block` cost as much as
+everything else together, which is why version 11 does not have it. Parsing
+used the same CPU time in every configuration, about 34 s summed over the
+workers, so the differences are the serialized database writer. Peak RSS was
+9 MiB with no category, 41 MiB without the eight largest, and about 120 MiB
+with all but `atom_site_anisotrop`.
+
+Scaled by 125 to the inventory, version 11 would take about 48 minutes and
+92 GB with all but `atom_site_anisotrop`, and about 21 minutes and 21 GB
+without the eight largest. A full load has not been run.

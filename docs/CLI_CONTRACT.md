@@ -87,7 +87,7 @@ case-insensitively. An input that opens the same name twice is a parse error
 (exit 4) for both `inspect` and `load`, before any database work.
 
 Loading a block whose name is already in the database fails by default.
-`--on-conflict replace` performs a whole-block cascade delete and binary COPY
+`--on-conflict replace` performs a whole-block delete and binary COPY
 replacement in one transaction; a failed replacement restores the previous
 block. It is valid only for `load`. Replacement is unconditional: zmine does
 not compare source revisions, so the caller decides which input should win by
