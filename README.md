@@ -13,7 +13,7 @@ is a standalone-first member of the
 > end: the categories named in a selection file are read and typed from a
 > dictionary-derived catalog and loaded into one table each, and without such
 > a file a default set of 224 categories is loaded. A full PDB mirror loads
-> with that default set in about twenty minutes. The CLI and database schema
+> with that default set in about 23 minutes. The CLI and database schema
 > are not a stable release surface.
 
 ## Goals
