@@ -1,51 +1,47 @@
 # zmine
 
-**zmine** is a planned standalone-first structural-bioinformatics database
-builder in the [ZBioKit](https://github.com/N283T/zbiokit-projects) family.
-
-It will parse PDBx/mmCIF data, transform and summarize structural records, and
-import selected data into PostgreSQL using a Zig-native, streaming pipeline.
+**zmine** renews [PDB Mine](https://doi.org/10.1093/database/baq021) and
+[`pdb-mine-builder`](https://github.com/N283T/pdb-mine-builder): it loads
+PDBx/mmCIF entries into PostgreSQL with a Zig-native, streaming pipeline. It
+is a standalone-first member of the
+[ZBioKit](https://github.com/N283T/zbiokit-projects) family.
 
 > [!NOTE]
-> zmine is in early implementation. The initial native path now runs from
-> plain/gzip PDBx/mmCIF through streaming transforms and PostgreSQL COPY, but
-> the CLI and database schema are not yet a stable release surface.
+> zmine is in early implementation. The native path runs from plain/gzip
+> PDBx/mmCIF through streaming transforms and PostgreSQL COPY, and a full PDB
+> mirror loads in about twelve minutes. General category loading with user
+> selection, the second goal below, is not implemented yet: today only four
+> hand-wired record tables and the derived summaries are loaded. The CLI and
+> database schema are not a stable release surface.
 
-## Why a new project?
+## Goals
 
-zmine is not a port, successor release, or compatibility rewrite of
-[`pdb-mine-builder`](https://github.com/N283T/pdb-mine-builder). It is a new
-project with a different scope:
+1. **Speed.** Parsing, transformation, and import run in Zig.
+2. **The user chooses what is loaded.** Mine has a table for every mmCIF
+   category, and many are rarely used. zmine loads the categories the user
+   selects. Tables follow mmCIF category names and columns follow item names,
+   as in Mine; types and NULL handling are revisited rather than copied.
+3. **More than the metadata.** Mine was built from no-atom metadata. zmine
+   reads the whole entry, coordinates included, and adds summaries the
+   metadata never had, without having to store every atom row.
+4. **A GUI**, once the database layer is settled.
 
-- Zig-native parsing, transformation, and import are the initial focus.
-- The database schema may intentionally diverge from the legacy Mine schema.
-- Low-value datasets and categories may be omitted.
-- Chemical-component data can eventually be unified under `chem`.
-- Information derived from `atom_site` can be summarized even when raw atom
-  coordinates are not stored.
-- Reported connectivity, composition, observation declarations, assembly,
-  secondary-structure, and non-polymer inventories can likewise be retained
-  without raw atom storage.
-- Future ZBioKit analyses and a GUI may be layered on top of the core database.
+`pdb-mine-builder` and the original Mine schema definitions remain the
+references for names, types, and behavior. A cross-language performance
+baseline is not a zmine deliverable.
 
-The existing Python project remains useful as a behavioral reference,
-correctness oracle, and fixture source. A cross-language performance baseline
-is not a zmine deliverable.
-
-## Initial objective
-
-Build one complete and measurable path:
+## Pipeline
 
 ```text
 .cif / .cif.gz
     -> Zig-native streaming PDBx/mmCIF parser
-    -> selected category transforms and streaming scientific summaries
+    -> selected category tables and streaming scientific summaries
     -> PostgreSQL bulk import
 ```
 
-The first implementation should prioritize correctness and observability over
-feature breadth. It does not need to reproduce all existing pipelines or all
-368 legacy tables.
+Correctness and observability come before feature breadth. zmine does not
+need to reproduce every `pdb-mine-builder` pipeline, and no deployment has to
+load every category.
 
 ## Planned capabilities
 
@@ -53,7 +49,8 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 
 - PDBx/mmCIF lexical and structural parsing in Zig
 - Streaming processing for large `atom_site` loops
-- Runtime selection of categories and derived summaries
+- General, catalog-driven loading of mmCIF categories into one table each
+- User selection of categories and derived summaries
 - Typed transformation and validation
 - Fast PostgreSQL import, preferably through COPY
 - Golden tests against representative real PDB entries
@@ -61,7 +58,7 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 
 ### Later
 
-- A redesigned, smaller default schema and configurable “lite” profiles
+- Default and optional category sets
 - Unified chemical data under a `chem` domain
 - Additional `atom_site`-derived summaries
 - Results produced by other standalone ZBioKit tools
@@ -71,7 +68,8 @@ feature breadth. It does not need to reproduce all existing pipelines or all
 ## Explicit non-goals
 
 - Reimplementing every `pdb-mine-builder` feature before the first release
-- Maintaining full Mine-schema compatibility
+- Copying Mine's types, NULL handling, or keys where current PostgreSQL
+  allows something better; category and item names are kept
 - Supporting EMDB or IHM as first-class pipelines
 - Building the GUI before the ingestion core and schema stabilize
 - Tightly coupling sibling ZBioKit repositories as implementation libraries

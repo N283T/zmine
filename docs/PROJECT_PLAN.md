@@ -2,19 +2,26 @@
 
 ## 1. Vision
 
-zmine will be a new structural-bioinformatics database builder centered on a
-fast, explicit, Zig-native ingestion engine. Its purpose is not to preserve the
-historical shape of PDB Mine, but to make PDB-derived data easier to ingest,
-select, summarize, query, and extend.
+zmine renews PDB Mine and `pdb-mine-builder` around a fast, explicit,
+Zig-native ingestion engine. It keeps Mine's idea of a relational table per
+mmCIF category, lets the user choose which categories are loaded, and adds
+summaries derived from the full entry, coordinates included, that the no-atom
+metadata never had. A GUI comes later.
 
-The long-term product can become a database platform for ZBioKit results, but
-the first milestone is intentionally narrower: make the expensive and awkward
-file-processing path correct, fast, and maintainable.
+The long-term product can become a database platform for ZBioKit results. The
+ingestion path came first: make the expensive and awkward file-processing
+correct, fast, and maintainable.
+
+This section and the principles below were corrected on 2026-10-09. Earlier
+text framed zmine as "a new project, not a port" with a deliberately small
+schema; that was not the owner's intent, and the milestones in section 5
+were written under it.
 
 ## 2. Product principles
 
-1. **New project, not a port.** Compatibility is useful only when it helps
-   validation or migration.
+1. **Mine's shape, renewed.** Tables follow mmCIF category names and columns
+   follow item names. Types and NULL handling are chosen for current
+   PostgreSQL rather than copied from Mine.
 2. **Native ingestion core.** Parsing, transformation, aggregation, and import
    orchestration should be implemented in Zig rather than delegated to Python
    libraries.
@@ -23,11 +30,12 @@ file-processing path correct, fast, and maintainable.
 4. **Correctness first.** PDBx/mmCIF syntax, null semantics, loops, quoting,
    multiline values, models, alternate locations, and malformed inputs require
    explicit tests and documented behavior.
-5. **Projection is a first-class feature.** Users should be able to exclude
-   categories and derived data they do not need.
-6. **Useful derived data over exhaustive storage.** Raw atom rows do not need
-   to be stored for every deployment, but valuable facts derived from them
-   should remain available.
+5. **The user chooses what is loaded.** Category loading is general and
+   catalog-driven, and the loaded set is a user selection, not a list wired
+   into the code.
+6. **Derived data beyond the metadata.** Raw atom rows do not need to be
+   stored for every deployment, but valuable facts derived from them should
+   remain available.
 7. **Standalone first.** zmine must remain useful independently of the future
    unified ZBioKit interface.
 8. **Loose ZBioKit integration.** Sibling tools should exchange stable records
@@ -187,10 +195,11 @@ matches golden queries.
 **Exit criterion:** the native path demonstrates a meaningful operational or
 performance benefit and preserves the defined correctness contract.
 
-### M5 — First independent schema release
+### M5 — General category loading and first schema release
 
-- Review which legacy tables are genuinely useful.
-- Define default and optional profiles.
+- Generate a catalog of mmCIF categories, items, and types.
+- Load any selected category into its own table.
+- Define default and optional category sets.
 - Document intentional differences from PDB Mine.
 - Stabilize configuration for an initial public release. The schema-change
   policy is rebuild-only (see `POSTGRES_LIFECYCLE.md`).
@@ -236,7 +245,7 @@ presentation separate, and by exposing deterministic machine-readable data.
 | Risk | Mitigation |
 | --- | --- |
 | PDBx/mmCIF edge cases make a native parser deceptively large | Event-based parser, real fixtures, dictionary-backed tests, differential checks |
-| Full schema recreation consumes the project | Start with a small independent schema; generate catalogs rather than hand-port models |
+| Covering every category by hand consumes the project | Generate the catalog and table definitions; never hand-port models item by item |
 | PostgreSQL client lacks robust COPY support | Time-box a transport spike before committing to a client |
 | Optimizing too early hides semantic errors | Freeze behavior and golden tests before benchmark-driven optimization |
 | “Lite” profiles create incompatible scientific results | Keep definitions stable; profiles select records/features rather than redefine them |
