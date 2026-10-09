@@ -380,5 +380,24 @@ version 14. One or two samples each.
 | all but `atom_site_anisotrop`, database size | 748 MiB | 1,127 MiB |
 
 With the default set the primary keys add about a tenth to the load time and
-a quarter to the database size. Scaled to the inventory that is roughly 24
-minutes and 27 GB; a full load with primary keys has not been run.
+a quarter to the database size.
+
+### Full-mirror load with primary keys
+
+On 2026-10-09 the complete inventory was loaded once more with the default
+set, at revision `b5b7dd9` and schema version 14, otherwise under the
+conditions of the full-mirror load with the default category set above.
+
+| Measure | `pdbid` index (version 13) | Primary keys (version 14) |
+| --- | ---: | ---: |
+| inputs loaded / failed | 250,059 / 0 | 250,059 / 0 |
+| category rows | 149,262,407 | 149,262,407 |
+| primary keys / tables indexed by `pdbid` only | 0 / 224 | 217 / 7 |
+| wall time (three loads summed) | 1,276.9 s (21.3 min) | 1,361.8 s (22.7 min) |
+| user CPU time | 4,303 s | 4,327 s |
+| peak RSS per load | 153 to 291 MiB | 146 to 301 MiB |
+| database size | 20,817,254,079 bytes | 26,647,443,135 bytes |
+| category indexes | 2,185,134,080 bytes | 8,014,651,392 bytes |
+
+No input broke a primary key, as the key survey predicted. The primary keys
+cost 7% more time and 28% more space, all of it index.

@@ -206,17 +206,16 @@ is too slow or the database holds data that cannot be reproduced.
      107 MiB of category rows, the pipeline also bounds retained results by
      bytes.
    - Tables, COPY, the selection file, and profile provenance exist.
-   - A full-mirror load with the default set took 21.3 minutes and produced
-     a 20.8 GB database with 149 million category rows and no warning
-     (`MIRROR_SMOKE.md`), against 12 minutes without category tables. That
-     is acceptable under the rebuild policy, so nothing is being optimized.
-     That load predates the primary keys, which on a sample add about a
-     tenth to the time and a quarter to the size; it has not been repeated.
-     If it has to be faster, one COPY per category table per input and the
-     primary key indexes are what is left; batching rows of several inputs per
-     table would change the per-input transaction and must be discussed
-     first. Every category but `atom_site_anisotrop` is estimated at 48
-     minutes and 92 GB from a sample and has not been run.
+   - A full-mirror load with the default set and primary keys took 22.7
+     minutes and produced a 26.6 GB database with 149 million category rows,
+     no failure, and no warning (`MIRROR_SMOKE.md`), against 12 minutes
+     without category tables. That is acceptable under the rebuild policy,
+     so nothing is being optimized. If it has to be faster, one COPY per
+     category table per input and the primary key indexes are what is left;
+     batching rows of several inputs per table would change the per-input
+     transaction and must be discussed first. Every category but
+     `atom_site_anisotrop` is estimated at about 55 minutes and 148 GB
+     from a sample and has not been run.
 2. Done: the four hand-wired record tables (`zmine_entry`, `zmine_struct`,
    `zmine_entity`, `zmine_struct_asym`) are removed, as decided with the
    owner on 2026-10-09; the category tables replace them. The category-count
@@ -234,7 +233,7 @@ Deliberately not next, with the reason:
 - Further derived summaries or summary-table polish. They do not serve
   goal 2, which is the part of the owner's intent that is missing.
 - Incremental mirror synchronization. A full rebuild with the default
-  category set takes 21 minutes; revisit when that is too slow for how often
+  category set takes 23 minutes; revisit when that is too slow for how often
   the database is refreshed.
 - Further warning producers. Type and undefined-name warnings exist; nothing
   consumes warnings yet beyond the count in the load output.
