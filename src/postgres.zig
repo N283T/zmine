@@ -19,7 +19,7 @@ const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 13;
+pub const schema_version: i64 = 14;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -703,6 +703,10 @@ fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
 /// from the catalog and matches `[a-z0-9_]+`; all are quoted because a few
 /// are reserved words.
 ///
+/// A table's primary key is `pdbid` plus the dictionary's category key,
+/// which every entry of the PDB archive satisfies. A category whose key
+/// cannot be indexed has a plain index on `pdbid` instead.
+///
 /// `pdbid` deliberately has no foreign key to `zmine_block`. The check it
 /// adds to every inserted row doubled the load time of a 2,000-entry sample
 /// with every category selected. Rows are only written together with their
@@ -721,10 +725,21 @@ pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Se
             writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), pgTypeName(item.column_type) }) catch
                 return error.OutOfMemory;
         }
-        writer.print(
-            "\n);\ncreate index on \"{s}\" (" ++ catalog.entry_key_column ++ ");\n",
-            .{category.name},
-        ) catch return error.OutOfMemory;
+        if (category.keyIsIndexable()) {
+            // The dictionary's category key, within one entry. Its index also
+            // serves lookups by entry, so the table needs no other.
+            writer.writeAll(",\n    primary key (" ++ catalog.entry_key_column) catch return error.OutOfMemory;
+            for (category.keys) |column| {
+                const item = category.items[category.findColumn(column).?];
+                writer.print(", \"{s}\"", .{item.storedColumn()}) catch return error.OutOfMemory;
+            }
+            writer.writeAll(")\n);\n") catch return error.OutOfMemory;
+        } else {
+            writer.print(
+                "\n);\ncreate index on \"{s}\" (" ++ catalog.entry_key_column ++ ");\n",
+                .{category.name},
+            ) catch return error.OutOfMemory;
+        }
     }
     return sql.toOwnedSlice();
 }
@@ -1654,7 +1669,11 @@ test "category table DDL quotes every identifier and types each column" {
     ) != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "references") == null);
     try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    \"asym_id_list\" text") != null);
+    // Its key has a free-text item, so it is indexed by entry only.
     try std.testing.expect(std.mem.indexOf(u8, sql, "create index on \"pdbx_struct_assembly_gen\" (pdbid);\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    primary key (pdbid, \"pdbid_item\")\n);\n") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, sql, "primary key ("));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, sql, "create index on "));
     // An item named like the entry key gets its own column name.
     try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    \"pdbid_item\" text") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "\"pdbid\"") == null);

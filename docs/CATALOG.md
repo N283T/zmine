@@ -173,9 +173,19 @@ set until the list is regenerated.
 ## Keys
 
 Each category records the columns of the dictionary's category key. Together
-with the entry identifier they are the natural primary key of the table. The
-tables do not declare it yet: whether every entry of the archive satisfies
-its keys has not been checked.
+with the entry identifier they are the primary key of the category's table.
+
+Over the complete local mirror on 2026-10-09, no row of any of the 232
+occurring categories broke its key: the key items were always reported,
+never `.` or `?`, and unique within the entry
+([`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-key-survey)).
+
+`Category.keyIsIndexable` is false for the seventeen categories whose key has
+an item of the dictionary type `text`. That type has no bounded length, and
+PostgreSQL's B-tree refuses index entries above about 2.7 KB. In the archive
+only `pdbx_struct_assembly_gen` exceeds it, with keys up to 24,833 bytes;
+the largest key of any other category is 148 bytes. Those seventeen tables
+have no primary key.
 
 ## Comparison with Mine
 
@@ -207,4 +217,3 @@ and also covers the 366 categories Mine does not have.
   dictionary's `yyyy-mm-dd` pattern allows, do not occur in the archive and
   stay rejected.
 - The conversion of the date-time codes.
-- Whether category tables declare the dictionary's keys as primary keys.

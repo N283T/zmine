@@ -101,8 +101,11 @@ fast-forwarded and pushed to the private `origin` repository.
   `atom_site` cannot be selected.
 - `load --categories FILE` reads a selection file of `+NAME` / `-NAME`
   directives and loads each selected category into a table named after it,
-  created from the catalog, with `pdbid`, typed nullable item columns, and an
-  index on `pdbid`. There is no foreign key to `zmine_block`, because the
+  created from the catalog, with `pdbid`, typed nullable item columns, and
+  the primary key `(pdbid, category key)`. Seventeen categories whose key
+  has a free-text item, which PostgreSQL cannot index at archive sizes, have
+  an index on `pdbid` instead. No row of the archive breaks a category key.
+  There is no foreign key to `zmine_block`, because the
   per-row check doubled the load time; a replacement deletes the old rows
   explicitly. The selection is part of the resolved profile and is fixed per
   schema (`zmine_schema_metadata.categories`); a different selection is
@@ -132,7 +135,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v5` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 13 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 14 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -206,8 +209,10 @@ is too slow or the database holds data that cannot be reproduced.
      a 20.8 GB database with 149 million category rows and no warning
      (`MIRROR_SMOKE.md`), against 12 minutes without category tables. That
      is acceptable under the rebuild policy, so nothing is being optimized.
+     That load predates the primary keys, which on a sample add about a
+     tenth to the time and a quarter to the size; it has not been repeated.
      If it has to be faster, one COPY per category table per input and the
-     `pdbid` index are what is left; batching rows of several inputs per
+     primary key indexes are what is left; batching rows of several inputs per
      table would change the per-input transaction and must be discussed
      first. Every category but `atom_site_anisotrop` is estimated at 48
      minutes and 92 GB from a sample and has not been run.

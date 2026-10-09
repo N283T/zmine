@@ -90,7 +90,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|13' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|14' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -215,6 +215,7 @@ _entry.id WARN
 _cell.length_a wide
 _cell.Z_PDB 2
 _local_note.text hello
+_cell.entry_id WARN
 CIF
     ./zig-out/bin/zmine load "$work/warnings.cif" >"$work/warnings.json"
     grep -q '"blocks_loaded":1,"warnings":2}' "$work/warnings.json"
@@ -224,4 +225,27 @@ CIF
     ./zig-out/bin/zmine load --manifest "$work/warnings-manifest.txt" --on-conflict replace \
         >"$work/warnings.ndjson"
     grep -q '"type":"load_result".*"blocks_loaded":1,"blocks_failed":0,"warnings":2}' "$work/warnings.ndjson"
+) || fail
+
+# A category key is the table's primary key. An input that repeats one is
+# rejected whole, and the server's reason is shown.
+(
+    export PGDATABASE=zmine_warnings
+    cat >"$work/duplicate-key.cif" <<'CIF'
+data_DUPKEY
+_entry.id DUPKEY
+loop_
+_entity.id
+_entity.type
+1 polymer
+1 water
+CIF
+    set +e
+    ./zig-out/bin/zmine load "$work/duplicate-key.cif" >"$work/duplicate-key.out" 2>"$work/duplicate-key.error"
+    duplicate_status=$?
+    set -e
+    [[ $duplicate_status -eq 5 ]] || fail
+    grep -q 'operation failed (PG): 23505 duplicate key value violates unique constraint "entity_pkey": Key (pdbid, id)=(DUPKEY, 1) already exists' "$work/duplicate-key.error"
+    [[ $(psql -X -Atqc "select count(*) from zmine_block where block_name = 'DUPKEY'") == 0 ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(attname, ',' order by k.ordinality) from pg_index i cross join lateral unnest(i.indkey) with ordinality as k(attnum, ordinality) join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum where i.indrelid = 'struct_conn'::regclass and i.indisprimary") == 'pdbid,id' ]] || fail
 ) || fail

@@ -161,6 +161,13 @@ Machine-readable success output goes to standard output. Diagnostics go to
 standard error and include the failing stage. Output is deterministic for the
 same path and input.
 
+A database failure that PostgreSQL itself reported is followed by its
+SQLSTATE, message, and detail, for example
+`operation failed (PG): 23505 duplicate key value violates unique constraint
+"entity_pkey": Key (pdbid, id)=(1ABC, 1) already exists.` An input whose rows
+break a category key fails this way, with exit 5, and nothing of it is
+loaded.
+
 | Exit | Meaning |
 | ---: | --- |
 | 0 | success |

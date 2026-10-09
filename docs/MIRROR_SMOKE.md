@@ -336,3 +336,49 @@ predicted 21 minutes and 21 GB.
 The largest tables are `struct_conn` (17.3 million rows, 2.6 GB),
 `ndb_struct_na_base_pair_step` (1.4 GB), `struct_conf` (1.4 GB),
 `struct_sheet_range` (1.2 GB), and `ndb_struct_na_base_pair` (1.1 GB).
+
+## Full-mirror key survey
+
+On 2026-10-09 `zmine survey` read the complete inventory twice more, at
+revisions `dc97e96` and `25f7b89`, to check every category against the
+dictionary's category key and to measure the keys. Conditions as for the
+category survey above; each run took 12.2 minutes.
+
+| Measure | Result |
+| --- | ---: |
+| inputs surveyed / failed | 250,059 / 0 |
+| categories checked | 232 |
+| rows checked | 1,470,179,212 |
+| rows in a block that lacks a key item | 0 |
+| rows with `.`, `?`, or a rejected value in a key item | 0 |
+| rows whose key repeats within the entry | 0 |
+| largest key, `pdbx_struct_assembly_gen` (`7y7a`) | 24,833 bytes |
+| largest key of any other category, `pdbx_nmr_exptl_sample` | 148 bytes |
+| categories whose largest key is at most 64 bytes | 224 |
+
+Keys were compared as stored, integers by value and text by exact bytes, as
+a PostgreSQL primary key compares them.
+
+The archive therefore satisfies every category key, but
+`pdbx_struct_assembly_gen` cannot have a primary key: its key includes
+`asym_id_list`, and PostgreSQL's B-tree refuses index entries above about
+2.7 KB. In the 2,000-entry sample, 4 entries failed to load for that reason
+when every table was given a primary key.
+
+### Primary key calibration
+
+The 2,000-entry sample, loaded as in the category load calibration above,
+with the `pdbid` index of schema version 13 against the primary keys of
+version 14. One or two samples each.
+
+| Selection | Index on `pdbid` | Primary key |
+| --- | ---: | ---: |
+| default set, wall time | 9.0 s, 9.6 s | 10.4 s, 10.3 s |
+| default set, database size | 177 MiB | 223 MiB |
+| default set, category indexes | 18 MiB | 63 MiB |
+| all but `atom_site_anisotrop`, wall time | 21.2 s | 26.7 s |
+| all but `atom_site_anisotrop`, database size | 748 MiB | 1,127 MiB |
+
+With the default set the primary keys add about a tenth to the load time and
+a quarter to the database size. Scaled to the inventory that is roughly 24
+minutes and 27 GB; a full load with primary keys has not been run.

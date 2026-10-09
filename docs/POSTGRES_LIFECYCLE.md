@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 13 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 14 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -70,7 +70,8 @@ record tables (`zmine_entry`, `zmine_struct`, `zmine_entity`,
 `zmine_struct_asym`), which the category tables `entry`, `struct`, `entity`,
 and `struct_asym` replace. Version 13 adds `block_name`, `data_name`, and
 `occurrences` to `zmine_import_warning` for the first warning producers.
-Version 12 and earlier databases are rejected.
+Version 14 declares the category keys as primary keys. Version 13 and earlier
+databases are rejected.
 
 ## Tables
 
@@ -93,8 +94,21 @@ no prefix. zmine's own tables keep the `zmine_` prefix, which no mmCIF
 category has.
 
 - `pdbid text not null` is the entry identifier. It is the data block name as
-  `zmine_block.block_name` stores it. An index on `pdbid` is the table's only
-  index.
+  `zmine_block.block_name` stores it.
+- The primary key is `pdbid` followed by the columns of the dictionary's
+  category key, for example `(pdbid, id)` for `entity`. Its index is the
+  table's only index and also serves lookups by `pdbid`. Every entry of the
+  PDB archive satisfies every category key
+  ([`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-key-survey)).
+- Seventeen categories have a key item of the dictionary's free-text type
+  `text`, among them `pdbx_struct_assembly_gen`, whose `asym_id_list`
+  reaches 24 KB in the archive. PostgreSQL cannot index values of that size,
+  so these tables have no primary key and a plain index on `pdbid` instead.
+- An input with a row that repeats a category key, lacks a key item, or has
+  `.`, `?`, or a rejected value in one is rejected whole: the COPY fails,
+  the input's transaction rolls back, and the load reports a database error
+  with PostgreSQL's message. A key value too long to index fails the same
+  way.
 - `pdbid` has no foreign key to `zmine_block`. The check a foreign key adds
   to every inserted row doubled the load time of a sample with every
   category selected
@@ -110,9 +124,8 @@ category has.
   `pdbid_item`.
 - CIF `.` and `?` are NULL, and so is an item the block did not report.
   Provisionally, a value that does not fit its column type is NULL too.
-- There is no primary key and no ordinal column yet. The dictionary's
-  category keys are in the catalog, but whether the archive satisfies them
-  has not been checked.
+- There is no ordinal column: rows are identified by their key, not by
+  their position in the file.
 - A category the block does not report has no rows for it. A table that
   exists and has no row for a block therefore means "not reported".
 
@@ -347,6 +360,8 @@ load is in progress; it does not take the writer lock described above.
 - replacing a block removes its rows from every category table, a failed
   duplicate import leaves them in place, and a replacement that fails after
   deleting them restores them;
+- an input that repeats a category key, or lacks a key item, is rejected
+  whole and leaves the database unchanged;
 - dropping the schema removes the category tables it was created with;
 - unversioned, incomplete, and cross-namespace layouts fail without being
   adopted or repaired;
