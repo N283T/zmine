@@ -26,12 +26,18 @@ pub const Request = struct {
     on_conflict: ConflictPolicy = .@"error",
 };
 
+pub const SurveyRequest = struct {
+    manifest: []const u8,
+    jobs: usize = batch.default_jobs,
+};
+
 pub const Command = union(enum) {
     help,
     version,
     profile_show: []const u8,
     inspect: Request,
     load: Request,
+    survey: SurveyRequest,
 };
 
 pub const ArgumentFailure = struct {
@@ -49,6 +55,7 @@ pub const ArgumentFailure = struct {
         invalid_profile_command,
         invalid_conflict_policy,
         on_conflict_requires_load,
+        survey_requires_manifest,
     },
     value: ?[]const u8 = null,
 };
@@ -83,14 +90,18 @@ pub fn parse(args: []const []const u8) ParseResult {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
     }
 
-    const command: enum { inspect, load } = if (std.mem.eql(u8, first, "inspect"))
+    const command: enum { inspect, load, survey } = if (std.mem.eql(u8, first, "inspect"))
         .inspect
     else if (std.mem.eql(u8, first, "load"))
         .load
+    else if (std.mem.eql(u8, first, "survey"))
+        .survey
     else
         return .{ .failure = .{ .kind = .unknown_command, .value = first } };
 
-    if (args.len == 1) return .{ .failure = .{ .kind = .missing_path } };
+    if (args.len == 1) return .{ .failure = .{
+        .kind = if (command == .survey) .survey_requires_manifest else .missing_path,
+    } };
 
     var path: ?[]const u8 = null;
     var manifest: ?[]const u8 = null;
@@ -107,6 +118,14 @@ pub fn parse(args: []const []const u8) ParseResult {
             path = option;
             index += 1;
             continue;
+        }
+        // A survey reads a manifest with every category selected and writes
+        // nothing, so the other options have no meaning for it.
+        if (command == .survey and
+            !std.mem.eql(u8, option, "--manifest") and
+            !std.mem.eql(u8, option, "--jobs"))
+        {
+            return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
         }
         if (std.mem.eql(u8, option, "--progress")) {
             if (progress_seen) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
@@ -152,6 +171,13 @@ pub fn parse(args: []const []const u8) ParseResult {
         }
         index += 2;
     }
+    if (command == .survey) {
+        if (path != null or manifest == null) return .{ .failure = .{ .kind = .survey_requires_manifest } };
+        return .{ .command = .{ .survey = .{
+            .manifest = manifest.?,
+            .jobs = jobs orelse batch.default_jobs,
+        } } };
+    }
     if (manifest != null and path != null) return .{ .failure = .{ .kind = .conflicting_input } };
     if (jobs != null and manifest == null) {
         return .{ .failure = .{ .kind = .jobs_require_manifest, .value = "--jobs" } };
@@ -173,6 +199,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
         .load => .{ .load = request },
+        .survey => unreachable,
     } };
 }
 
@@ -482,6 +509,31 @@ test "argument parser accepts manifest and bounded jobs in either order" {
 
     const defaults = [_][]const u8{ "load", "--manifest", "entries.txt" };
     try std.testing.expectEqual(batch.default_jobs, parse(&defaults).command.load.jobs);
+}
+
+test "argument parser accepts a survey of a manifest only" {
+    const args = [_][]const u8{ "survey", "--jobs", "8", "--manifest", "entries.txt" };
+    const request = parse(&args).command.survey;
+    try std.testing.expectEqualStrings("entries.txt", request.manifest);
+    try std.testing.expectEqual(@as(usize, 8), request.jobs);
+
+    const defaults = [_][]const u8{ "survey", "--manifest", "entries.txt" };
+    try std.testing.expectEqual(batch.default_jobs, parse(&defaults).command.survey.jobs);
+
+    for ([_][]const []const u8{
+        &.{"survey"},
+        &.{ "survey", "entry.cif" },
+        &.{ "survey", "--jobs", "2" },
+        &.{ "survey", "entry.cif", "--manifest", "entries.txt" },
+    }) |rejected| {
+        try std.testing.expectEqual(.survey_requires_manifest, parse(rejected).failure.kind);
+    }
+    for ([_][]const u8{ "--profile", "--progress", "--on-conflict" }) |option| {
+        const rejected = [_][]const u8{ "survey", "--manifest", "entries.txt", option, "x" };
+        const failure = parse(&rejected).failure;
+        try std.testing.expectEqual(.unknown_argument, failure.kind);
+        try std.testing.expectEqualStrings(option, failure.value.?);
+    }
 }
 
 test "argument parser reports missing and extra paths" {

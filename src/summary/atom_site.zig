@@ -646,7 +646,7 @@ fn canonicalZero(value: f64) f64 {
 /// Parses the PDBx dictionary float construct, including an optional
 /// parenthesized standard uncertainty such as `1.23(4)e2`. The returned value
 /// is the central value; the uncertainty is not retained by this summary.
-fn parsePdbxFloat(text: []const u8) !f64 {
+pub fn parsePdbxFloat(text: []const u8) !f64 {
     if (text.len == 0) return error.InvalidFloat;
 
     var index: usize = 0;

@@ -2,12 +2,21 @@
 //!
 //! `ingestReader` consumes parser events, copies selected record values, and
 //! streams `atom_site` rows into the bounded-retention summary accumulator.
+//! With a category selection it also collects the rows of those categories.
 //! Returned records are owned and independent of parser/tokenizer buffers.
 
 const std = @import("std");
 const cif = @import("cif/parser.zig");
 const atom_site = @import("summary/atom_site.zig");
 const metadata = @import("summary/metadata.zig");
+const category_rows = @import("category/rows.zig");
+const Selection = @import("category/selection.zig").Selection;
+
+pub const Options = struct {
+    /// Categories whose rows are collected into `BlockResult.categories`.
+    /// Borrowed for the duration of the call.
+    categories: ?*const Selection = null,
+};
 
 pub const Field = union(enum) {
     absent,
@@ -118,8 +127,11 @@ pub const BlockResult = struct {
     struct_asym: []StructAsymRecord,
     atom_summary: ?atom_site.Result,
     metadata_summary: metadata.Result,
+    /// Rows of the selected categories; empty without a selection.
+    categories: category_rows.BlockRows,
 
     pub fn deinit(self: *BlockResult) void {
+        self.categories.deinit();
         deinitRecords(EntryRecord, self.allocator, self.entries);
         deinitRecords(StructRecord, self.allocator, self.structs);
         deinitRecords(EntityRecord, self.allocator, self.entities);
@@ -561,17 +573,25 @@ const BlockBuilder = struct {
     scalar_atom_label_asym_id_location: ?cif.Location = null,
     scalar_atom_auth_asym_id: Field = .absent,
     scalar_atom_auth_asym_id_location: ?cif.Location = null,
+    categories: ?category_rows.Collector,
 
-    fn init(allocator: std.mem.Allocator, name: []const u8) !BlockBuilder {
+    fn init(allocator: std.mem.Allocator, name: []const u8, options: Options) !BlockBuilder {
+        const owned_name = try allocator.dupe(u8, name);
+        errdefer allocator.free(owned_name);
         return .{
             .allocator = allocator,
-            .name = try allocator.dupe(u8, name),
+            .name = owned_name,
             .atom_accumulator = atom_site.Accumulator.init(allocator),
             .metadata_accumulator = metadata.Accumulator.init(allocator),
+            .categories = if (options.categories) |selection|
+                try category_rows.Collector.init(allocator, selection, name)
+            else
+                null,
         };
     }
 
     fn deinit(self: *BlockBuilder) void {
+        if (self.categories) |*categories| categories.deinit();
         if (self.name) |name| self.allocator.free(name);
         deinitUnmanagedRecords(EntryRecord, self.allocator, &self.entries);
         deinitUnmanagedRecords(StructRecord, self.allocator, &self.structs);
@@ -588,6 +608,7 @@ const BlockBuilder = struct {
     }
 
     fn acceptScalar(self: *BlockBuilder, item: cif.ScalarItem) !void {
+        if (self.categories) |*categories| try categories.acceptScalar(item);
         const column = classifyColumn(item.name);
         self.markMetadataName(item.name);
         self.scalar_metadata.markName(item.name);
@@ -847,6 +868,11 @@ const BlockBuilder = struct {
         });
         var metadata_summary = try self.metadata_accumulator.result();
         errdefer metadata_summary.deinit();
+        var categories = if (self.categories) |*collector|
+            try collector.finish()
+        else
+            category_rows.BlockRows.empty(self.allocator);
+        errdefer categories.deinit();
         const name = self.name.?;
         self.name = null;
 
@@ -859,6 +885,7 @@ const BlockBuilder = struct {
             .struct_asym = struct_asym,
             .atom_summary = if (self.saw_atom_site) self.atom_accumulator.result() else null,
             .metadata_summary = metadata_summary,
+            .categories = categories,
         };
     }
 
@@ -903,6 +930,15 @@ pub fn ingestReader(
     reader: *std.Io.Reader,
     source: []const u8,
 ) Error!Outcome {
+    return ingestReaderWithOptions(allocator, reader, source, .{});
+}
+
+pub fn ingestReaderWithOptions(
+    allocator: std.mem.Allocator,
+    reader: *std.Io.Reader,
+    source: []const u8,
+    options: Options,
+) Error!Outcome {
     var parser = cif.Parser.init(allocator, reader, source);
     defer parser.deinit();
 
@@ -926,19 +962,25 @@ pub fn ingestReader(
         switch (event) {
             .block_start => |block| {
                 std.debug.assert(current == null);
-                current = try BlockBuilder.init(allocator, block.bytes);
+                current = try BlockBuilder.init(allocator, block.bytes, options);
             },
             .scalar_item => |item| try current.?.acceptScalar(item),
             .loop_start => |start| {
                 const projection = try loop.configure(start.headers);
                 defer allocator.free(projection);
                 current.?.markMetadataHeaders(start.headers);
+                if (current.?.categories) |*categories| {
+                    try categories.configureLoop(start.headers, projection);
+                }
                 parser.setProjection(projection) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.InvalidProjectionWidth, error.ProjectionLocked => unreachable,
                 };
             },
-            .loop_value => |value| try loop.acceptValue(value),
+            .loop_value => |value| {
+                try loop.acceptValue(value);
+                if (current.?.categories) |*categories| try categories.acceptLoopValue(value);
+            },
             .loop_row_end => current.?.finishRow(&loop) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.InvalidInteger, error.InvalidAltlocId, error.InvalidAsymId, error.InvalidFloat => {

@@ -164,3 +164,22 @@ cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
 
 : >"$tmp_root/empty.txt"
 expect_exit 3 "$zmine" inspect --manifest "$tmp_root/empty.txt"
+
+# A survey totals every category of a manifest and keeps going past an input
+# it cannot read.
+printf '%s\n' "$root/$fixture" "$root/tests/fixtures/pdb/4hhb.cif.gz" >"$tmp_root/survey.txt"
+"$zmine" survey --manifest "$tmp_root/survey.txt" --jobs 2 >"$tmp_root/survey.json"
+[[ $(wc -l <"$tmp_root/survey.json") -eq 1 ]] || fail
+grep -q '^{"schema_version":1,"type":"category_survey","dictionary_version":"' "$tmp_root/survey.json"
+grep -q '"inputs":{"total":2,"completed":2,"succeeded":2,"input_failed":0,"data_failed":0,"internal_failed":0,"cancelled":false},"blocks":2,' "$tmp_root/survey.json"
+grep -q '{"name":"entity_poly_seq","blocks":2,"rows":333,"max_rows":287,' "$tmp_root/survey.json"
+grep -q '"unknown_items":\[\]}$' "$tmp_root/survey.json"
+[[ $(grep -c '"name":"atom_site"' "$tmp_root/survey.json") -eq 0 ]] || fail
+
+printf '%s\n' "$root/$fixture" "$tmp_root/missing.cif" >"$tmp_root/survey-missing.txt"
+expect_exit 3 "$zmine" survey --manifest "$tmp_root/survey-missing.txt"
+grep -q '"inputs":{"total":2,"completed":2,"succeeded":1,"input_failed":1,' "$tmp_root/stdout"
+grep -q 'error: batch\[1\]: .*missing.cif: open failed' "$tmp_root/stderr"
+
+expect_exit 2 "$zmine" survey "$fixture"
+grep -q 'survey requires --manifest FILE' "$tmp_root/stderr"

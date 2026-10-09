@@ -49,10 +49,17 @@ source discovery / explicit paths
   see [`CATALOG.md`](CATALOG.md)
 - projection/profile resolution, once category loading uses the catalog
 
+### `category`
+
+- the selection of categories whose rows are kept
+- conversion of each value to its catalog column type, with `.` and `?` as
+  NULL
+- rows collected per block in PostgreSQL binary COPY tuple layout, so that
+  retained memory is counted in bytes and the sink sends rows unchanged
+- no knowledge of a connection or of table DDL
+
 ### `transform`
 
-- item null/unknown handling
-- type conversion
 - category-specific normalization
 - entry-level joins that cannot be represented as direct category rows
 
@@ -117,6 +124,8 @@ I/O, parser teardown, or transaction control from the signal handler.
 Tables follow mmCIF category names and columns follow item names. The
 selected source records implemented so far predate that rule and are four
 hand-wired tables; general category loading from the catalog replaces them.
+Rows of selected categories are already collected and typed from the
+catalog; creating and filling their tables is the next step.
 
 Catalog code is generated from the dictionary and kept apart from handwritten
 code. Generation must remain deterministic and reproducible.

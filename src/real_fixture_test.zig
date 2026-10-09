@@ -4,6 +4,8 @@ const std = @import("std");
 const compression = @import("compression.zig");
 const ingest = @import("ingest.zig");
 const atom_site = @import("summary/atom_site.zig");
+const catalog = @import("catalog.zig");
+const Selection = @import("category/selection.zig").Selection;
 
 const Expected = struct {
     entry: []const u8,
@@ -169,4 +171,83 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
 
 test {
     _ = atom_site;
+}
+
+fn rowCount(block: *const ingest.BlockResult, category: []const u8) u64 {
+    const index = catalog.findCategoryIndex(category).?;
+    var total: u64 = 0;
+    for (block.categories.tables) |table| {
+        if (table.category == index) total += table.row_count;
+    }
+    return total;
+}
+
+test "real cif.gz fixtures yield the rows of every category but atom_site" {
+    // Category and row totals were counted independently with Gemmi 0.7.5.
+    const cases = [_]struct {
+        entry: []const u8,
+        categories: usize,
+        rows: u64,
+        entity: u64,
+        entity_poly_seq: u64,
+        pdbx_poly_seq_scheme: u64,
+        chem_comp_atom: u64,
+        pdbx_validate_rmsd_angle: u64,
+    }{
+        .{ .entry = "1crn", .categories = 52, .rows = 730, .entity = 1, .entity_poly_seq = 46, .pdbx_poly_seq_scheme = 46, .chem_comp_atom = 274, .pdbx_validate_rmsd_angle = 2 },
+        .{ .entry = "1d3z", .categories = 54, .rows = 996, .entity = 1, .entity_poly_seq = 76, .pdbx_poly_seq_scheme = 76, .chem_comp_atom = 346, .pdbx_validate_rmsd_angle = 0 },
+        .{ .entry = "1ubq", .categories = 52, .rows = 1012, .entity = 2, .entity_poly_seq = 76, .pdbx_poly_seq_scheme = 76, .chem_comp_atom = 349, .pdbx_validate_rmsd_angle = 3 },
+        .{ .entry = "4hhb", .categories = 66, .rows = 5434, .entity = 5, .entity_poly_seq = 287, .pdbx_poly_seq_scheme = 574, .chem_comp_atom = 448, .pdbx_validate_rmsd_angle = 1479 },
+        .{ .entry = "5pti", .categories = 57, .rows = 1026, .entity = 4, .entity_poly_seq = 58, .pdbx_poly_seq_scheme = 58, .chem_comp_atom = 347, .pdbx_validate_rmsd_angle = 20 },
+    };
+    const selection = Selection.everything();
+    const atom_site_index = catalog.findCategoryIndex("atom_site").?;
+
+    for (cases) |expected| {
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "tests/fixtures/pdb/{s}.cif.gz", .{expected.entry});
+        const file = try std.Io.Dir.cwd().openFile(std.testing.io, path, .{});
+        defer file.close(std.testing.io);
+        var file_buffer: [64 * 1024]u8 = undefined;
+        var file_reader = file.reader(std.testing.io, &file_buffer);
+        var gzip: compression.GzipReader = undefined;
+        gzip.init(&file_reader.interface);
+
+        var results = switch (try ingest.ingestReaderWithOptions(
+            std.testing.allocator,
+            gzip.reader(),
+            path,
+            .{ .categories = &selection },
+        )) {
+            .results => |value| value,
+            else => return error.TestUnexpectedResult,
+        };
+        defer results.deinit();
+        const block = &results.blocks[0];
+        const rows = &block.categories;
+
+        // Every fixture reports each category once, so tables and categories
+        // correspond one to one and stay in catalog order.
+        try std.testing.expectEqual(expected.categories, rows.tables.len);
+        var total: u64 = 0;
+        for (rows.tables, 0..) |table, index| {
+            total += table.row_count;
+            try std.testing.expect(table.category != atom_site_index);
+            if (index != 0) try std.testing.expect(rows.tables[index - 1].category < table.category);
+        }
+        try std.testing.expectEqual(expected.rows, total);
+        try std.testing.expectEqual(@as(usize, 0), rows.issues.len);
+        try std.testing.expectEqual(@as(usize, 0), rows.unknown_items.len);
+
+        try std.testing.expectEqual(expected.entity, rowCount(block, "entity"));
+        try std.testing.expectEqual(expected.entity_poly_seq, rowCount(block, "entity_poly_seq"));
+        try std.testing.expectEqual(expected.pdbx_poly_seq_scheme, rowCount(block, "pdbx_poly_seq_scheme"));
+        try std.testing.expectEqual(expected.chem_comp_atom, rowCount(block, "chem_comp_atom"));
+        try std.testing.expectEqual(expected.pdbx_validate_rmsd_angle, rowCount(block, "pdbx_validate_rmsd_angle"));
+        // The hand-wired records and the collected rows agree.
+        try std.testing.expectEqual(block.entities.len, rowCount(block, "entity"));
+        try std.testing.expectEqual(block.struct_asym.len, rowCount(block, "struct_asym"));
+        // Collecting categories leaves the atom summary in place.
+        try std.testing.expect(block.atom_summary != null);
+    }
 }

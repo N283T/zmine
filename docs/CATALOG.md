@@ -1,6 +1,7 @@
 # Category catalog
 
-Status: **generated and tested; nothing loads from it yet**.
+Status: **generated and tested. Rows of the selected categories are
+collected and typed from it; no table is created from it yet**.
 
 The catalog lists every PDBx/mmCIF category and item, the key items of each
 category, and how zmine stores each item. It is the basis for loading any
@@ -69,6 +70,58 @@ whose values may be one number or `low-high`, and the date-time codes
 `yyyy-mm-dd:hh:mm` and `yyyy-mm-dd:hh:mm-flex`, whose conversion has not
 been defined.
 
+## Collected rows
+
+With a category selection, ingestion keeps the rows of the selected
+categories of each data block (`src/category/`). Every category of the
+catalog can be selected except `atom_site`, which is read as a stream and
+summarized instead.
+
+- A row starts with the entry identifier, which is the data block name, and
+  then has one field per item the block reported for that category.
+- CIF `.` and `?` both become NULL. A quoted `'?'` is a present value.
+- A category reported as scalar items is one row. A category reported in
+  several loops, or as scalar items and a loop, yields one group of rows per
+  appearance, each with its own item list.
+- A loop may mix categories; each gets its own rows.
+- A data name repeated within a loop, or repeated as a scalar item within a
+  block, keeps its first occurrence.
+- A data name that the catalog does not define is not stored. It is
+  recorded, unless its category is in the catalog and not selected.
+
+Rows are held in PostgreSQL's binary COPY tuple layout, so that they can be
+sent to the database unchanged and their memory use is the sum of their
+bytes.
+
+### Typed values
+
+| Column type | Accepted text | Stored as |
+| --- | --- | --- |
+| text | valid UTF-8 without a NUL byte | the bytes |
+| integer | an optional `+` or `-` and decimal digits, within 64 bits | `bigint` |
+| float | the PDBx float construct, finite as binary64; a parenthesized standard uncertainty is dropped | `double precision` |
+| date | `yyyy-mm-dd` with a four-digit year, a calendar date | `date` |
+| boolean | `YES` or `NO` | `boolean` |
+
+**Provisional:** a present value that does not fit its column type is stored
+as NULL and counted per item, with the position and text of the first such
+value in the block. Whether such a value should instead reject the entry is
+decided from a survey of the archive; see below.
+
+## Survey
+
+`zmine survey --manifest FILE` parses every input with all categories
+selected and prints one JSON document: for each category the blocks, rows,
+and bytes it accounts for and its largest block, for each item the rows,
+stored values, and rejected values with an example, and the data names the
+catalog does not define. It writes nothing to a database. The format is in
+[`CLI_CONTRACT.md`](CLI_CONTRACT.md#survey).
+
+On the five committed fixtures and on a 100-entry sample of the local mirror
+the category rows, item rows, and non-null counts equal those counted
+independently with Gemmi 0.7.5 (174 categories and 2,096 items in the
+sample), with no rejected value and no undefined data name.
+
 ## Keys
 
 Each category records the columns of the dictionary's category key. Together
@@ -102,7 +155,9 @@ and also covers the 366 categories Mine does not have.
 
 - What happens when a value does not fit its column type. The archive
   contains values that break the dictionary, and the choice between
-  rejecting the entry, storing NULL, and something else needs data from a
-  full-mirror run.
+  rejecting the entry, storing NULL, and something else needs the survey of
+  the full mirror. Until then the value becomes NULL and is counted.
+- Whether dates with a two-digit year or one-digit month or day, which the
+  dictionary's `yyyy-mm-dd` pattern allows, should be accepted.
 - The conversion of the date-time codes.
 - Which categories form the default set.

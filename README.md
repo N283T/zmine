@@ -10,9 +10,11 @@ is a standalone-first member of the
 > zmine is in early implementation. The native path runs from plain/gzip
 > PDBx/mmCIF through streaming transforms and PostgreSQL COPY, and a full PDB
 > mirror loads in about twelve minutes. General category loading with user
-> selection, the second goal below, is not implemented yet: today only four
-> hand-wired record tables and the derived summaries are loaded. The CLI and
-> database schema are not a stable release surface.
+> selection, the second goal below, is partly implemented: rows of any
+> category are read and typed from a dictionary-derived catalog and can be
+> surveyed over a corpus, but only four hand-wired record tables and the
+> derived summaries are loaded into the database so far. The CLI and database
+> schema are not a stable release surface.
 
 ## Goals
 
@@ -108,6 +110,7 @@ pixi run check
 pixi run test-memory
 pixi run test-integration
 zig build run -- inspect tests/fixtures/pdb/1crn.cif.gz
+zig build run -- survey --manifest corpus.txt
 zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
 pixi run bench-ingest-suite -- --generated 100000
 ```
