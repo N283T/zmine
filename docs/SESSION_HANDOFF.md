@@ -97,8 +97,19 @@ fast-forwarded and pushed to the private `origin` repository.
   categories of each block, typed from the catalog and held as PostgreSQL
   binary COPY tuples (`src/category/`). `.` and `?` are NULL; a value that
   does not fit its column type is provisionally NULL and counted.
-  `atom_site` cannot be selected. No table is created or filled from these
-  rows yet, and `inspect` and `load` do not select any category.
+  `atom_site` cannot be selected.
+- `load --categories FILE` reads a selection file of `+NAME` / `-NAME`
+  directives and loads each selected category into a table named after it,
+  created from the catalog, with `pdbid`, typed nullable item columns, a
+  cascading reference to `zmine_block`, and an index on `pdbid`. The
+  selection is part of the resolved profile and is fixed per schema
+  (`zmine_schema_metadata.categories`); a different selection is refused.
+  PostgreSQL schema version is 10. The default set is still empty, so a load
+  without the option creates no category table.
+- The tuples are sent through pg.zig by appending to the buffer of a `CopyIn`
+  opened with no column types (`copy._buf`), because pg.zig's public COPY
+  writer fixes column types at compile time. A public raw-write method in the
+  pg.zig fork would remove the reach into its internals.
 - `zmine survey --manifest FILE` totals categories, items, row bytes, and
   rejected values over a corpus without a database. Its counts equal
   Gemmi's on the fixtures and on a 100-entry mirror sample.
@@ -112,7 +123,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v4` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 9 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 10 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -176,12 +187,8 @@ is too slow or the database holds data that cannot be reproduced.
      to values that do not fit their column type, which date spellings are
      accepted, whether retained results need a byte bound, and the default
      category set.
-   - Create one table per selected category from the catalog and COPY the
-     collected tuples into it inside the per-input transaction; read the
-     selection from a configuration file and record it in the resolved
-     profile; bump `schema_version`. pg.zig's `CopyIn` fixes its column
-     types at compile time, so sending pre-encoded tuples needs a small
-     addition there or a raw writer on top of it.
+   - Tables, COPY, the selection file, profile provenance, and schema
+     version 10 exist.
    - Measure a full-mirror load before optimizing. The serialized writer
      will issue one COPY per category per input, and foreign keys from every
      category row to `zmine_block` add a per-row check; both are the first

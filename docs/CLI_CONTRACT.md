@@ -3,17 +3,19 @@
 Status: **operational, but not a stable public interface**.
 
 The provisional CLI exposes single-file and bounded manifest commands for
-exercising the native ingestion path. One profile is executable;
-configuration-file discovery remains future work.
+exercising the native ingestion path. One profile is executable. The mmCIF
+categories loaded as tables are chosen in a selection file that is always
+named explicitly; nothing is discovered from the environment or the working
+directory.
 
 ## Commands
 
 ```text
 zmine inspect PATH [--profile NAME]
-zmine load PATH [--profile NAME] [--on-conflict error|replace]
+zmine load PATH [--profile NAME] [--categories FILE] [--on-conflict error|replace]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
-zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--on-conflict error|replace]
-zmine profile show [NAME]
+zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--on-conflict error|replace]
+zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 ```
 
@@ -39,7 +41,46 @@ of loaded blocks.
 
 `profile show` emits the complete deterministic resolved record. The only
 implemented profile is `core-summary-v4`; it is also the default. Unknown names
-fail before input or database access.
+fail before input or database access. With `--categories FILE` the record
+lists the selected categories, exactly as a load with that file stores it.
+
+## Category selection
+
+`--categories FILE` names the mmCIF categories that `load` stores as tables,
+one table per category; see
+[`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#category-tables). Without the
+option the default set is loaded.
+
+The file has one directive per line, applied in order to the default set:
+
+| Directive | Effect |
+| --- | --- |
+| `+NAME` | add the category |
+| `-NAME` | remove the category; removing one that is not selected is allowed |
+| `+*` | add every category that can be stored |
+| `-*` | remove every category |
+
+Category names are compared ASCII case-insensitively. Spaces and tabs around
+a directive and after its sign are ignored, as are empty lines and lines
+whose first non-space byte is `#`. So `-*` followed by `+entity` selects
+exactly `entity`, and `+*` followed by `-atom_site_anisotrop` selects
+everything but that category.
+
+`atom_site` cannot be added: it is summarized, not stored as rows. `+*` does
+not include it.
+
+**Provisional:** the default set is empty until one has been chosen, so a
+load without `--categories` creates no category table.
+
+A file that cannot be read is an input error (exit 3). A line without a sign
+or a name, a name that is not in the mmCIF dictionary, and `+atom_site` are
+usage errors (exit 2) that name the file, the line, and the directive. Both
+are reported before any input or database access. A file is limited to
+1 MiB.
+
+A database schema keeps the selection it was created with. A load whose
+selection differs fails as a database error (exit 5,
+`CategorySelectionMismatch`) and changes nothing.
 
 A block is identified by its data block name, compared ASCII
 case-insensitively. An input that opens the same name twice is a parse error

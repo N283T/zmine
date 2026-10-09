@@ -24,6 +24,13 @@ pub const Request = struct {
     progress: bool = false,
     profile_name: []const u8 = profile.default_name,
     on_conflict: ConflictPolicy = .@"error",
+    /// Selection file naming the categories to load as tables.
+    categories_path: ?[]const u8 = null,
+};
+
+pub const ProfileShow = struct {
+    name: []const u8 = profile.default_name,
+    categories_path: ?[]const u8 = null,
 };
 
 pub const SurveyRequest = struct {
@@ -34,7 +41,7 @@ pub const SurveyRequest = struct {
 pub const Command = union(enum) {
     help,
     version,
-    profile_show: []const u8,
+    profile_show: ProfileShow,
     inspect: Request,
     load: Request,
     survey: SurveyRequest,
@@ -55,6 +62,7 @@ pub const ArgumentFailure = struct {
         invalid_profile_command,
         invalid_conflict_policy,
         on_conflict_requires_load,
+        categories_require_load,
         survey_requires_manifest,
     },
     value: ?[]const u8 = null,
@@ -83,8 +91,26 @@ pub fn parse(args: []const []const u8) ParseResult {
         if (args.len == 1 or !std.mem.eql(u8, args[1], "show")) {
             return .{ .failure = .{ .kind = .invalid_profile_command } };
         }
-        if (args.len > 3) return .{ .failure = .{ .kind = .extra_argument, .value = args[3] } };
-        return .{ .command = .{ .profile_show = if (args.len == 3) args[2] else profile.default_name } };
+        var show: ProfileShow = .{};
+        var name_seen = false;
+        var index: usize = 2;
+        while (index < args.len) : (index += 1) {
+            const argument = args[index];
+            if (std.mem.eql(u8, argument, "--categories")) {
+                if (show.categories_path != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+                if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+                index += 1;
+                show.categories_path = args[index];
+            } else if (std.mem.startsWith(u8, argument, "-")) {
+                return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
+            } else if (name_seen) {
+                return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+            } else {
+                show.name = argument;
+                name_seen = true;
+            }
+        }
+        return .{ .command = .{ .profile_show = show } };
     }
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
@@ -110,6 +136,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     var progress_seen = false;
     var profile_name: ?[]const u8 = null;
     var on_conflict: ?ConflictPolicy = null;
+    var categories_path: ?[]const u8 = null;
     var index: usize = 1;
     while (index < args.len) {
         const option = args[index];
@@ -137,6 +164,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         if (!std.mem.eql(u8, option, "--manifest") and
             !std.mem.eql(u8, option, "--jobs") and
             !std.mem.eql(u8, option, "--profile") and
+            !std.mem.eql(u8, option, "--categories") and
             !std.mem.eql(u8, option, "--on-conflict"))
         {
             return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
@@ -160,6 +188,9 @@ pub fn parse(args: []const []const u8) ParseResult {
         } else if (std.mem.eql(u8, option, "--profile")) {
             if (profile_name != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             profile_name = value;
+        } else if (std.mem.eql(u8, option, "--categories")) {
+            if (categories_path != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            categories_path = value;
         } else {
             if (on_conflict != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             on_conflict = if (std.mem.eql(u8, value, "error"))
@@ -188,6 +219,9 @@ pub fn parse(args: []const []const u8) ParseResult {
     if (command == .inspect and on_conflict != null) {
         return .{ .failure = .{ .kind = .on_conflict_requires_load } };
     }
+    if (command == .inspect and categories_path != null) {
+        return .{ .failure = .{ .kind = .categories_require_load } };
+    }
     if (manifest == null and path == null) return .{ .failure = .{ .kind = .missing_path } };
     const request: Request = .{
         .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
@@ -195,6 +229,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         .progress = progress,
         .profile_name = profile_name orelse profile.default_name,
         .on_conflict = on_conflict orelse .@"error",
+        .categories_path = categories_path,
     };
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
@@ -469,9 +504,9 @@ test "argument parser accepts operational commands" {
 
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
-    try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show);
+    try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show.name);
     const show_named = [_][]const u8{ "profile", "show", "core-summary-v4" };
-    try std.testing.expectEqualStrings("core-summary-v4", parse(&show_named).command.profile_show);
+    try std.testing.expectEqualStrings("core-summary-v4", parse(&show_named).command.profile_show.name);
 
     const single = [_][]const u8{ "inspect", "--profile", "core-summary-v4", "entry.cif" };
     const single_request = parse(&single).command.inspect;
@@ -509,6 +544,29 @@ test "argument parser accepts manifest and bounded jobs in either order" {
 
     const defaults = [_][]const u8{ "load", "--manifest", "entries.txt" };
     try std.testing.expectEqual(batch.default_jobs, parse(&defaults).command.load.jobs);
+}
+
+test "argument parser accepts a category selection file for load and profile show" {
+    const load_args = [_][]const u8{ "load", "entry.cif", "--categories", "selection.txt" };
+    try std.testing.expectEqualStrings("selection.txt", parse(&load_args).command.load.categories_path.?);
+    const batch_args = [_][]const u8{ "load", "--categories", "selection.txt", "--manifest", "entries.txt" };
+    try std.testing.expectEqualStrings("selection.txt", parse(&batch_args).command.load.categories_path.?);
+    const plain = [_][]const u8{ "load", "entry.cif" };
+    try std.testing.expectEqual(null, parse(&plain).command.load.categories_path);
+
+    const inspect_args = [_][]const u8{ "inspect", "entry.cif", "--categories", "selection.txt" };
+    try std.testing.expectEqual(.categories_require_load, parse(&inspect_args).failure.kind);
+    const twice = [_][]const u8{ "load", "entry.cif", "--categories", "a", "--categories", "b" };
+    try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
+
+    const show_args = [_][]const u8{ "profile", "show", "--categories", "selection.txt", "core-summary-v4" };
+    const show = parse(&show_args).command.profile_show;
+    try std.testing.expectEqualStrings("core-summary-v4", show.name);
+    try std.testing.expectEqualStrings("selection.txt", show.categories_path.?);
+    const show_missing = [_][]const u8{ "profile", "show", "--categories" };
+    try std.testing.expectEqual(.missing_option_value, parse(&show_missing).failure.kind);
+    const show_unknown = [_][]const u8{ "profile", "show", "--jobs", "2" };
+    try std.testing.expectEqual(.unknown_argument, parse(&show_unknown).failure.kind);
 }
 
 test "argument parser accepts a survey of a manifest only" {

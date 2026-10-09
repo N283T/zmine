@@ -10,6 +10,7 @@ const cli = @import("cli.zig");
 const input = @import("input.zig");
 const survey = @import("survey.zig");
 const profile = zmine.profile;
+const Selection = zmine.category.Selection;
 
 const usage =
     \\zmine - Zig-native PDBx/mmCIF ingestion
@@ -17,11 +18,12 @@ const usage =
     \\usage:
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
-    \\  zmine load PATH [--profile NAME] [--on-conflict error|replace]
+    \\  zmine load PATH [--profile NAME] [--categories FILE]
+    \\      [--on-conflict error|replace]
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
-    \\      [--on-conflict error|replace]
-    \\  zmine profile show [NAME]
+    \\      [--categories FILE] [--on-conflict error|replace]
+    \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
     \\
     \\commands:
@@ -32,6 +34,8 @@ const usage =
     \\  --progress       Emit a deterministic progress JSON row after each manifest input
     \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v4)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
+    \\  --categories F   Load the mmCIF categories selected in F as tables; one
+    \\                   +NAME or -NAME per line, +* and -* for all
     \\  profile show     Print one fully resolved profile as compact JSON
     \\  survey           Total the categories, items, and unstorable values of a manifest
     \\
@@ -102,7 +106,7 @@ pub fn main(init: std.process.Init) !u8 {
             try writeStdout(init.io, "zmine " ++ build_options.version ++ "\n");
             break :blk Exit.success;
         },
-        .profile_show => |name| runProfileShow(init, name),
+        .profile_show => |show| runProfileShow(init, show),
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
@@ -124,7 +128,7 @@ fn runInspect(init: std.process.Init, request: cli.Request) !u8 {
 }
 
 fn runInspectPath(init: std.process.Init, path: []const u8) !u8 {
-    var results = switch (try tryResults(init, path)) {
+    var results = switch (try tryResults(init, path, .{})) {
         .results => |value| value,
         .exit_code => |code| return code,
     };
@@ -142,8 +146,12 @@ fn runInspectPath(init: std.process.Init, path: []const u8) !u8 {
 
 fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
     if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
+    const selection = switch (try readSelection(init, request.categories_path)) {
+        .selection => |value| value,
+        .exit_code => |code| return code,
+    };
     return switch (request.input) {
-        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict),
+        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection),
         .manifest => |manifest| runLoadBatch(
             init,
             manifest,
@@ -151,16 +159,75 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
             request.progress,
             request.profile_name,
             request.on_conflict,
+            &selection,
         ),
     };
 }
 
-fn runProfileShow(init: std.process.Init, name: []const u8) !u8 {
-    const resolved = profile.resolve(name) catch {
-        try writeUnknownProfile(init.io, name);
+const SelectionOrExit = union(enum) {
+    selection: Selection,
+    exit_code: u8,
+};
+
+/// The category selection of a selection file, or the default selection
+/// when no file is named. A file that cannot be read is an input error and
+/// a directive that cannot be applied a usage error.
+fn readSelection(init: std.process.Init, path: ?[]const u8) !SelectionOrExit {
+    const file_path = path orelse return .{ .selection = Selection.default };
+    const text = std.Io.Dir.cwd().readFileAlloc(
+        init.io,
+        file_path,
+        init.gpa,
+        .limited(max_selection_bytes),
+    ) catch |err| {
+        if (err == error.OutOfMemory) {
+            try writeInternalFailure(init.io, err);
+            return .{ .exit_code = Exit.internal };
+        }
+        const message = try std.fmt.allocPrint(
+            init.gpa,
+            "error: categories: {s}: read failed ({s})\n",
+            .{ file_path, @errorName(err) },
+        );
+        defer init.gpa.free(message);
+        try writeStderr(init.io, message);
+        return .{ .exit_code = Exit.input_error };
+    };
+    defer init.gpa.free(text);
+
+    switch (Selection.parse(text)) {
+        .selection => |selection| return .{ .selection = selection },
+        .failure => |failure| {
+            const reason = switch (failure.reason) {
+                .missing_sign => "a directive must start with + or -",
+                .missing_name => "a directive must name a category or *",
+                .unknown_category => "the category is not in the mmCIF dictionary",
+                .summarized_only => "the category is summarized and cannot be loaded as rows",
+            };
+            const message = try std.fmt.allocPrint(
+                init.gpa,
+                "error: categories: {s}:{d}: {s}: {s}\n",
+                .{ file_path, failure.line, reason, failure.text },
+            );
+            defer init.gpa.free(message);
+            try writeStderr(init.io, message);
+            return .{ .exit_code = Exit.usage_error };
+        },
+    }
+}
+
+const max_selection_bytes = 1024 * 1024;
+
+fn runProfileShow(init: std.process.Init, show: cli.ProfileShow) !u8 {
+    _ = profile.resolve(show.name) catch {
+        try writeUnknownProfile(init.io, show.name);
         return Exit.usage_error;
     };
-    const json = profile.jsonAlloc(init.gpa, resolved) catch |err| {
+    const selection = switch (try readSelection(init, show.categories_path)) {
+        .selection => |value| value,
+        .exit_code => |code| return code,
+    };
+    const json = profile.canonicalJsonAlloc(init.gpa, show.name, &selection) catch |err| {
         try writeInternalFailure(init.io, err);
         return Exit.internal;
     };
@@ -183,8 +250,9 @@ fn runLoadPath(
     path: []const u8,
     profile_name: []const u8,
     conflict_policy: cli.ConflictPolicy,
+    selection: *const Selection,
 ) !u8 {
-    var results = switch (try tryResults(init, path)) {
+    var results = switch (try tryResults(init, path, .{ .categories = selection })) {
         .results => |value| value,
         .exit_code => |code| return code,
     };
@@ -202,7 +270,7 @@ fn runLoadPath(
     };
     defer conn.deinit();
 
-    zmine.postgres.createSchema(&conn) catch |err| {
+    zmine.postgres.createSchema(&conn, selection) catch |err| {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
     };
@@ -214,6 +282,7 @@ fn runLoadPath(
             .tool_version = build_options.version,
         },
         .on_conflict = postgresPolicy(conflict_policy),
+        .categories = selection,
     }) catch |err| {
         try writeDatabaseFailure(init.io, path, err);
         return Exit.database_error;
@@ -330,6 +399,7 @@ fn runLoadBatch(
     emit_progress: bool,
     profile_name: []const u8,
     conflict_policy: cli.ConflictPolicy,
+    selection: *const Selection,
 ) !u8 {
     var cancellation = cancel.Guard.install();
     defer cancellation.deinit();
@@ -378,7 +448,7 @@ fn runLoadBatch(
         try writeBatchSummary(init, summary);
         return exit_code;
     }
-    zmine.postgres.createSchema(&conn) catch |err| {
+    zmine.postgres.createSchema(&conn, selection) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err);
         summary.database_failed = manifest.entries.len;
         summary.completed = summary.total;
@@ -386,7 +456,7 @@ fn runLoadBatch(
         return Exit.database_error;
     };
 
-    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{}) catch |err| {
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{ .categories = selection }) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
         summary.completed = summary.total;
@@ -447,6 +517,7 @@ fn runLoadBatch(
                         .on_conflict = postgresPolicy(conflict_policy),
                         .input_ordinal = entry.ordinal,
                         .first_block_ordinal = block_ordinal,
+                        .categories = selection,
                     }) catch |err| {
                         try writeBatchDatabaseFailure(init, manifest_path, entry, err);
                         for (results.blocks) |*block_result| {
@@ -752,8 +823,8 @@ const ResultsOrExit = union(enum) {
     exit_code: u8,
 };
 
-fn tryResults(init: std.process.Init, path: []const u8) !ResultsOrExit {
-    const input_result = input.ingestPath(init.gpa, init.io, path, .{});
+fn tryResults(init: std.process.Init, path: []const u8, options: zmine.ingest.Options) !ResultsOrExit {
+    const input_result = input.ingestPath(init.gpa, init.io, path, options);
     switch (input_result) {
         .failure => |failure| {
             switch (failure.stage) {
@@ -873,6 +944,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
             .{failure.value.?},
         ),
         .on_conflict_requires_load => "error: --on-conflict is only valid with load\n",
+        .categories_require_load => "error: --categories is only valid with load and profile show\n",
         .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
     };
     try writeStderr(io, message);

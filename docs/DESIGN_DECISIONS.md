@@ -83,9 +83,15 @@ reader interface compression-agnostic.
 
 **Initial decision:** start CLI-first. The provisional commands accept an
 explicit input path and standard PostgreSQL environment variables. No legacy
-YAML compatibility or implicit configuration discovery is promised. Profiles,
-category selection, and a persisted configuration format remain open until the
-minimal schema and batch-loading requirements are better understood.
+YAML compatibility or implicit configuration discovery is promised. Profiles
+and a general persisted configuration format remain open until the schema and
+batch-loading requirements are better understood.
+
+Category selection is decided: a file of signed directives, one per line,
+applied to a default set and passed explicitly with `--categories`
+([`CLI_CONTRACT.md`](CLI_CONTRACT.md#category-selection)). A line format was
+chosen over TOML or YAML because the content is a list of names, the manifest
+already uses one path per line, and Zig's standard library parses neither.
 
 Manifest operation remains script-first: optional progress is typed JSONL in
 manifest order, without elapsed-time or worker-order fields. POSIX cancellation

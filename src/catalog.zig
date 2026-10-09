@@ -17,6 +17,9 @@ pub const dictionary_version = generated.dictionary_version;
 /// plain integers, floats, calendar dates, or YES/NO flags are stored as text.
 pub const ColumnType = enum { text, integer, float, date, boolean };
 
+/// Column that holds the entry identifier in every category table.
+pub const entry_key_column = "pdbid";
+
 pub const Item = struct {
     /// Item name without the category prefix, spelled as in the dictionary.
     name: []const u8,
@@ -27,6 +30,13 @@ pub const Item = struct {
     column_type: ColumnType,
     /// Whether the dictionary requires the item in every row.
     mandatory: bool,
+
+    /// Column of the category table that stores the item. It is `column`,
+    /// except that an item itself named like the entry key column is stored
+    /// as `pdbid_item`.
+    pub fn storedColumn(self: *const Item) []const u8 {
+        return if (std.mem.eql(u8, self.column, entry_key_column)) "pdbid_item" else self.column;
+    }
 };
 
 pub const Category = struct {
@@ -163,6 +173,20 @@ test "categories and items are found without regard to letter case" {
     // First and last categories exercise the search bounds.
     try std.testing.expect(findCategory(categories[0].name) != null);
     try std.testing.expect(findCategory(categories[categories.len - 1].name) != null);
+}
+
+test "only four validation categories have an item named like the entry key" {
+    var renamed: usize = 0;
+    for (categories) |category| {
+        for (category.items) |*item| {
+            if (std.mem.eql(u8, item.storedColumn(), item.column)) continue;
+            renamed += 1;
+            try std.testing.expect(std.mem.startsWith(u8, category.name, "pdbx_dcc_"));
+            try std.testing.expectEqual(null, category.findColumn(item.storedColumn()));
+        }
+        try std.testing.expectEqual(null, category.findColumn("pdbid_item"));
+    }
+    try std.testing.expectEqual(@as(usize, 4), renamed);
 }
 
 test "item names split at the first period" {

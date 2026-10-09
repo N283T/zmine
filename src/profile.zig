@@ -1,10 +1,12 @@
 //! Executable resolution for the provisional ingestion profile surface.
 //!
 //! Only one profile exists today. Keeping its complete resolved record in code
-//! makes explicit selection auditable without selecting a configuration-file
-//! syntax or stabilizing this as a public API.
+//! makes explicit selection auditable without stabilizing this as a public
+//! API. The categories loaded as tables are the one part a user chooses; they
+//! are added to the record when it is rendered.
 
 const std = @import("std");
+const Selection = @import("category/selection.zig").Selection;
 
 pub const default_name = "core-summary-v4";
 
@@ -19,6 +21,8 @@ pub const Resolved = struct {
     name: []const u8,
     profile_version: u8,
     source_items: []const []const u8,
+    /// Categories loaded as tables, in catalog order.
+    categories: []const []const u8 = &.{},
     derived_fields: []const DerivedField,
     raw_atom_site: bool,
     optional_indexes: []const []const u8,
@@ -158,8 +162,18 @@ pub fn resolve(name: []const u8) ResolveError!Resolved {
     return error.UnknownProfile;
 }
 
-pub fn canonicalJsonAlloc(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
-    return jsonAlloc(allocator, try resolve(name));
+/// The complete resolved record of a named profile with a category
+/// selection, as compact JSON.
+pub fn canonicalJsonAlloc(
+    allocator: std.mem.Allocator,
+    name: []const u8,
+    selection: *const Selection,
+) ![]u8 {
+    var resolved = try resolve(name);
+    const categories = try selection.namesAlloc(allocator);
+    defer allocator.free(categories);
+    resolved.categories = categories;
+    return jsonAlloc(allocator, resolved);
 }
 
 pub fn jsonAlloc(allocator: std.mem.Allocator, resolved: Resolved) ![]u8 {
@@ -188,9 +202,23 @@ test "default profile resolves to the complete deterministic record" {
 
     const json = try jsonAlloc(std.testing.allocator, resolved);
     defer std.testing.allocator.free(json);
-    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name);
+    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name, &Selection.none);
     defer std.testing.allocator.free(canonical);
     try std.testing.expectEqualStrings(json, canonical);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"categories\":[],") != null);
+}
+
+test "selected categories are part of the resolved record and its digest" {
+    var selection = Selection.none;
+    try selection.add("struct");
+    try selection.add("entity");
+    const selected = try canonicalJsonAlloc(std.testing.allocator, default_name, &selection);
+    defer std.testing.allocator.free(selected);
+    try std.testing.expect(std.mem.indexOf(u8, selected, "\"categories\":[\"entity\",\"struct\"],") != null);
+
+    const unselected = try canonicalJsonAlloc(std.testing.allocator, default_name, &Selection.none);
+    defer std.testing.allocator.free(unselected);
+    try std.testing.expect(!std.mem.eql(u8, &digestHex(selected), &digestHex(unselected)));
 }
 
 test "profile digest is the lowercase hexadecimal SHA-256 of the JSON" {
@@ -198,7 +226,7 @@ test "profile digest is the lowercase hexadecimal SHA-256 of the JSON" {
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         &digestHex(""),
     );
-    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name);
+    const canonical = try canonicalJsonAlloc(std.testing.allocator, default_name, &Selection.none);
     defer std.testing.allocator.free(canonical);
     const first = digestHex(canonical);
     const second = digestHex(canonical);
