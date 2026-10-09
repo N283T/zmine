@@ -748,7 +748,6 @@ fn dropCategoryTablesSqlAlloc(allocator: std.mem.Allocator, categories: []const 
 
 /// Room for the longest `copy` statement a category table can need.
 const max_copy_sql_bytes = 8 * 1024;
-const copy_chunk_bytes = 64 * 1024;
 
 fn categoryCopySql(buffer: []u8, table: *const category_rows.Table) ![]const u8 {
     const category = catalog.categories[table.category];
@@ -759,20 +758,12 @@ fn categoryCopySql(buffer: []u8, table: *const category_rows.Table) ![]const u8 
     return writer.buffered();
 }
 
-/// Send tuples that are already in binary COPY layout.
+/// Send tuples that are already in binary COPY layout. Their column types
+/// are only known at run time, so the COPY is opened without any.
 fn copyTuples(conn: *pg.Conn, sql: []const u8, bytes: []const u8, row_count: u64) !void {
-    // pg.zig encodes rows from column types fixed at compile time. Rows of a
-    // catalog table are encoded while parsing, so open a COPY with no column
-    // types and append the tuples to its buffer, after the header it wrote.
     var copy = try conn.copyIn(sql, .{});
     defer copy.deinit();
-    var rest = bytes;
-    while (rest.len != 0) {
-        const chunk = rest[0..@min(rest.len, copy_chunk_bytes)];
-        rest = rest[chunk.len..];
-        try copy._buf.write(chunk);
-        try copy.flush();
-    }
+    try copy.writeTuples(bytes);
     try expectCopied(row_count, try copy.finish());
 }
 

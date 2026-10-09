@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .pg = .{
-            .url = "git+https://github.com/N283T/pg.zig#74679620a169ae90e0ef4c3779185b9ca37ebea9",
-            .hash = "pg-0.2.0-Wp_7gYxTCQBExPqTXo63j8K2n4fawm1zOE3FBKA3DcWO",
+            .url = "git+https://github.com/N283T/pg.zig#d7a58a4e1acb48b11a46be413f2eb8d6c7aa2ed9",
+            .hash = "pg-0.2.0-Wp_7gTdpCQAPapysLjwXiBYXh3rc2-EiiiiErfBFmziA",
         },
     },
     .paths = .{
