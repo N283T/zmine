@@ -205,9 +205,10 @@ policy and replace in ordinal order under explicit `replace`.
 `--jobs` bounds the number of files parsed at once (default 4, range 1–32).
 Parsing runs on that many worker threads while one thread consumes the results
 in manifest order. Workers may parse ahead of the consumer, but no more than
-`16 * jobs` results exist at once, complete or in flight, so a slow consumer
-or one large entry bounds retained results instead of letting every parsed
-entry accumulate. Load uses one PostgreSQL connection and one serial
+`16 * jobs` results exist at once, complete or in flight, and no further file
+is started while the parsed, unconsumed results hold 256 MiB or more of
+category rows, so a slow consumer or a run of large entries bounds retained
+results instead of letting every parsed entry accumulate. Load uses one PostgreSQL connection and one serial
 transaction per parsed input. All blocks from one input commit or roll back
 together. Output does not depend on `--jobs` apart from the `jobs` field of
 the summary.

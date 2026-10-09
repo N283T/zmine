@@ -90,7 +90,8 @@ fast-forwarded and pushed to the private `origin` repository.
   live-allocation cap, and a ReleaseFast raw ingestion benchmark is available.
 - Manifest batch inspect/load runs an ordered, bounded parse pipeline: up to
   `jobs` workers parse ahead of one in-order consumer by at most `16 * jobs`
-  results, with ordered JSONL/diagnostics and serialized PostgreSQL writes.
+  results and 256 MiB of retained category rows, with ordered
+  JSONL/diagnostics and serialized PostgreSQL writes.
 - A category catalog generated from the mmCIF dictionary (604 categories,
   6,766 items, with key items and column types) is in `src/catalog/`; see
   `docs/CATALOG.md`.
@@ -201,9 +202,9 @@ is too slow or the database holds data that cannot be reproduced.
      further fifth. Decided with the owner from it: the default set above,
      and that a value that does not fit its column type stays NULL and is
      recorded as an import warning, which is implemented, together with a
-     warning for each undefined data name. Not decided:
-     whether the pipeline needs a byte bound on retained results (one entry
-     holds up to 107 MiB of category rows).
+     warning for each undefined data name. Because one entry holds up to
+     107 MiB of category rows, the pipeline also bounds retained results by
+     bytes.
    - Tables, COPY, the selection file, and profile provenance exist.
    - A full-mirror load with the default set took 21.3 minutes and produced
      a 20.8 GB database with 149 million category rows and no warning

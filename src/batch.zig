@@ -2,8 +2,9 @@
 //!
 //! `Pipeline` parses manifest entries on up to `jobs` worker threads and hands
 //! the results to one consumer in manifest order. Workers may run ahead of the
-//! consumer by a bounded number of entries, which is the backpressure boundary
-//! for the serialized database sink.
+//! consumer by a bounded number of entries and a bounded number of retained
+//! category-row bytes, which together are the backpressure boundary for the
+//! serialized database sink.
 
 const std = @import("std");
 const zmine = @import("zmine");
@@ -106,6 +107,28 @@ pub fn parseManifestText(
 /// entries behind.
 pub const lookahead_per_job: usize = 16;
 
+/// Category-row bytes that completed, unreleased results may hold before
+/// workers stop claiming entries. Entry sizes are heavy-tailed: an average
+/// entry holds well under 1 MiB of rows and the largest over 100 MiB, so a
+/// count alone lets a run of large entries retain gigabytes. The bound is
+/// soft. A result is counted once it is parsed, so the parses in flight and
+/// the result that crosses the budget come on top of it.
+pub const retained_byte_budget: usize = 256 * 1024 * 1024;
+
+/// Bytes a result keeps alive that grow with the size of its input.
+fn retainedBytes(result: *const input.Result) usize {
+    const results = switch (result.*) {
+        .outcome => |*outcome| switch (outcome.*) {
+            .results => |*results| results,
+            .parser_diagnostic, .summary_diagnostic => return 0,
+        },
+        .failure => return 0,
+    };
+    var total: usize = 0;
+    for (results.blocks) |*block| total += block.categories.byteCount();
+    return total;
+}
+
 fn deinitResult(result: *input.Result) void {
     switch (result.*) {
         .outcome => |*outcome| switch (outcome.*) {
@@ -121,8 +144,9 @@ fn deinitResult(result: *input.Result) void {
 /// `take` returns results strictly in manifest order regardless of worker
 /// completion order, and `release` frees the taken result. At most
 /// `capacity` results exist between the consumer position and the furthest
-/// claimed entry. One thread consumes; `take` and `release` are not
-/// thread-safe against each other.
+/// claimed entry, and no entry is claimed while the completed ones among
+/// them hold `byte_budget` bytes or more. One thread consumes; `take` and
+/// `release` are not thread-safe against each other.
 pub const Pipeline = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -143,11 +167,16 @@ pub const Pipeline = struct {
     next_claim: usize = 0,
     /// Entries released by the consumer. Guarded by `mutex`.
     released: usize = 0,
+    /// Bytes held by completed, unreleased results. Guarded by `mutex`.
+    retained_bytes: usize = 0,
+    byte_budget: usize,
     stopping: bool = false,
 
     const Slot = struct {
         done: bool = false,
         result: input.Result = undefined,
+        /// What the result added to `retained_bytes`.
+        bytes: usize = 0,
     };
 
     /// Start up to `jobs` workers. If no thread can be created the pipeline
@@ -159,7 +188,7 @@ pub const Pipeline = struct {
         jobs: usize,
         options: zmine.ingest.Options,
     ) !*Pipeline {
-        return initWithWorkers(allocator, io, entries, jobs, jobs, options);
+        return initWithWorkers(allocator, io, entries, jobs, jobs, options, retained_byte_budget);
     }
 
     fn initWithWorkers(
@@ -169,6 +198,7 @@ pub const Pipeline = struct {
         jobs: usize,
         workers: usize,
         options: zmine.ingest.Options,
+        byte_budget: usize,
     ) !*Pipeline {
         std.debug.assert(jobs != 0);
         const capacity = @max(1, @min(entries.len, jobs * lookahead_per_job));
@@ -187,6 +217,7 @@ pub const Pipeline = struct {
             .options = options,
             .slots = slots,
             .threads = threads,
+            .byte_budget = byte_budget,
         };
         for (threads) |*thread| {
             thread.* = std.Thread.spawn(.{}, workerMain, .{self}) catch break;
@@ -251,6 +282,8 @@ pub const Pipeline = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         slot.done = false;
+        self.retained_bytes -= slot.bytes;
+        slot.bytes = 0;
         self.released += 1;
         self.space.broadcast(self.io);
     }
@@ -258,9 +291,13 @@ pub const Pipeline = struct {
     fn workerMain(self: *Pipeline) void {
         while (true) {
             self.mutex.lockUncancelable(self.io);
+            // The entry the consumer waits for is always claimed already when
+            // either bound holds, so waiting here cannot starve it: both
+            // bounds need a claimed, unreleased entry.
             while (!self.stopping and
                 self.next_claim < self.entries.len and
-                self.next_claim - self.released >= self.slots.len)
+                (self.next_claim - self.released >= self.slots.len or
+                    self.retained_bytes >= self.byte_budget))
             {
                 self.space.waitUncancelable(self.io, &self.mutex);
             }
@@ -275,10 +312,13 @@ pub const Pipeline = struct {
             // The slot is free: its previous entry is more than a ring behind
             // the consumer and was released before this index became claimable.
             const result = input.ingestPath(self.allocator, self.io, self.entries[index].path, self.options);
+            const bytes = retainedBytes(&result);
 
             self.mutex.lockUncancelable(self.io);
             const slot = &self.slots[index % self.slots.len];
             slot.result = result;
+            slot.bytes = bytes;
+            self.retained_bytes += bytes;
             slot.done = true;
             self.ready.broadcast(self.io);
             self.mutex.unlock(self.io);
@@ -466,6 +506,7 @@ test "pipeline returns every result in manifest order beyond its lookahead" {
             jobs,
             workers,
             .{},
+            retained_byte_budget,
         );
         defer pipeline.deinit();
         try std.testing.expectEqual(jobs * lookahead_per_job, pipeline.slots.len);
@@ -492,6 +533,7 @@ test "pipeline releases unconsumed results when stopped early" {
             4,
             workers,
             .{},
+            retained_byte_budget,
         );
         // One result is released, one is taken but never released, and the
         // rest are parsed ahead or never started. The testing allocator fails
@@ -516,4 +558,50 @@ test "pipeline over fewer entries than jobs" {
         try expectTestResult(index, result);
     }
     try std.testing.expectEqual(@as(usize, 2), index);
+}
+
+test "pipeline stops claiming entries while retained rows exceed the byte budget" {
+    // Every entry yields category rows, so with a one-byte budget a worker
+    // may only claim while no completed result is waiting for the consumer.
+    const workers = 4;
+    const entries = try std.testing.allocator.alloc(Entry, 60);
+    defer std.testing.allocator.free(entries);
+    for (entries, 0..) |*entry, index| entry.* = .{
+        .ordinal = index,
+        .line = index + 1,
+        .path = @constCast(test_paths[0]),
+    };
+    const selection = zmine.category.Selection.everything();
+
+    const pipeline = try Pipeline.initWithWorkers(
+        std.testing.allocator,
+        std.testing.io,
+        entries,
+        workers,
+        workers,
+        .{ .categories = &selection },
+        1,
+    );
+    defer pipeline.deinit();
+    try std.testing.expectEqual(@as(usize, 60), pipeline.slots.len);
+
+    var index: usize = 0;
+    while (pipeline.take()) |result| : (index += 1) {
+        try std.testing.expect(retainedBytes(result) != 0);
+        {
+            pipeline.mutex.lockUncancelable(pipeline.io);
+            defer pipeline.mutex.unlock(pipeline.io);
+            try std.testing.expect(pipeline.retained_bytes != 0);
+            // The count bound alone would allow all 60 at once.
+            try std.testing.expect(pipeline.next_claim - pipeline.released <= workers);
+        }
+        pipeline.release();
+    }
+    try std.testing.expectEqual(entries.len, index);
+    try std.testing.expectEqual(@as(usize, 0), pipeline.retained_bytes);
+}
+
+test "a result that failed to parse retains nothing" {
+    var failed: input.Result = .{ .failure = .{ .stage = .open, .reason = error.FileNotFound } };
+    try std.testing.expectEqual(@as(usize, 0), retainedBytes(&failed));
 }
