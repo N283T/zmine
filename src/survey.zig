@@ -54,6 +54,10 @@ const KeyStats = struct {
     duplicate_blocks: u64 = 0,
     /// Owned; the first input with any of the three.
     source: ?[]u8 = null,
+    /// Most bytes the key items of one row hold together, as stored.
+    max_bytes: u64 = 0,
+    /// Owned; the input with that row.
+    max_bytes_source: ?[]u8 = null,
 };
 
 /// Key items of the widest category key in the catalog fit this.
@@ -121,6 +125,7 @@ pub const Survey = struct {
             if (category.max_rows_source) |source| self.allocator.free(source);
             if (category.max_bytes_source) |source| self.allocator.free(source);
             if (category.key.source) |source| self.allocator.free(source);
+            if (category.key.max_bytes_source) |source| self.allocator.free(source);
             self.allocator.free(category.key_items);
             const items = category.items orelse continue;
             for (items) |item| for (item.failures) |failure| {
@@ -186,6 +191,10 @@ pub const Survey = struct {
             stats.key.absent_blocks += @intFromBool(broken.absent_rows != 0);
             stats.key.null_blocks += @intFromBool(broken.null_rows != 0);
             stats.key.duplicate_blocks += @intFromBool(broken.duplicate_rows != 0);
+            if (broken.max_bytes > stats.key.max_bytes) {
+                stats.key.max_bytes = broken.max_bytes;
+                try self.replaceSource(&stats.key.max_bytes_source, source);
+            }
             if (stats.key.source == null and
                 broken.absent_rows + broken.null_rows + broken.duplicate_rows != 0)
             {
@@ -270,8 +279,10 @@ pub const Survey = struct {
             // neighbouring values cannot run together.
             var low = std.hash.Wyhash.init(0);
             var high = std.hash.Wyhash.init(0x9e3779b97f4a7c15);
+            var key_bytes: u64 = 0;
             const complete = for (key[0..stats.key_items.len]) |field| {
                 const bytes = field orelse break false;
+                key_bytes += bytes.len;
                 const length = std.mem.toBytes(@as(u64, bytes.len));
                 low.update(&length);
                 low.update(bytes);
@@ -282,6 +293,7 @@ pub const Survey = struct {
                 broken.null_rows += 1;
                 continue;
             }
+            broken.max_bytes = @max(broken.max_bytes, key_bytes);
             const hash = @as(u128, high.final()) << 64 | low.final();
             const entry = try self.seen_keys.getOrPut(self.allocator, hash);
             if (entry.found_existing) broken.duplicate_rows += 1;
@@ -364,6 +376,8 @@ pub const Survey = struct {
                     .duplicate_blocks = stats.key.duplicate_blocks,
                     .source = stats.key.source,
                 },
+                .key_max_bytes = stats.key.max_bytes,
+                .key_max_bytes_source = stats.key.max_bytes_source,
                 .blocks = stats.blocks,
                 .rows = stats.rows,
                 .max_rows = stats.max_rows,
@@ -443,6 +457,9 @@ const CategoryJson = struct {
         duplicate_blocks: u64,
         source: ?[]const u8,
     },
+    /// Most bytes the key items of one complete key hold together.
+    key_max_bytes: u64,
+    key_max_bytes_source: ?[]const u8,
     blocks: u64,
     rows: u64,
     max_rows: u64,
@@ -461,7 +478,7 @@ const UnknownJson = struct {
 };
 
 const DocumentJson = struct {
-    schema_version: u8 = 2,
+    schema_version: u8 = 3,
     type: []const u8 = "category_survey",
     dictionary_version: []const u8,
     inputs: InputCounts,
@@ -538,20 +555,20 @@ test "survey totals rows, stored values, failures, and unknown names" {
     const json = try survey.jsonAlloc(std.testing.allocator, .{ .total = 2, .completed = 2, .succeeded = 2 });
     defer std.testing.allocator.free(json);
     const expected =
-        "{\"schema_version\":2,\"type\":\"category_survey\",\"dictionary_version\":\"" ++ catalog.dictionary_version ++ "\"," ++
+        "{\"schema_version\":3,\"type\":\"category_survey\",\"dictionary_version\":\"" ++ catalog.dictionary_version ++ "\"," ++
         "\"inputs\":{\"total\":2,\"completed\":2,\"succeeded\":2,\"input_failed\":0,\"data_failed\":0,\"internal_failed\":0,\"cancelled\":false}," ++
         "\"blocks\":2," ++
         "\"block_bytes\":{\"total\":223,\"max\":114,\"max_source\":\"second.cif\",\"over_1_mib\":0,\"over_16_mib\":0,\"over_64_mib\":0,\"over_256_mib\":0}," ++
         "\"categories\":[" ++
         "{\"name\":\"entity\",\"key\":[\"id\"],\"key_violations\":{\"absent_rows\":0,\"absent_blocks\":0,\"null_rows\":0,\"null_blocks\":0,\"duplicate_rows\":0,\"duplicate_blocks\":0,\"source\":null}," ++
-        "\"blocks\":2,\"rows\":3,\"max_rows\":2,\"max_rows_source\":\"second.cif\"," ++
+        "\"key_max_bytes\":1,\"key_max_bytes_source\":\"first.cif\",\"blocks\":2,\"rows\":3,\"max_rows\":2,\"max_rows_source\":\"second.cif\"," ++
         "\"bytes\":70,\"max_bytes\":50,\"max_bytes_source\":\"second.cif\",\"items\":[" ++
         "{\"name\":\"formula_weight\",\"column\":\"formula_weight\",\"type\":\"float\",\"blocks\":2,\"rows\":3,\"stored\":1,\"failed\":1," ++
         "\"failures\":[{\"reason\":\"invalid_float\",\"count\":1,\"blocks\":1,\"example\":\"heavy\",\"source\":\"first.cif\",\"line\":3,\"column\":24}]}," ++
         "{\"name\":\"id\",\"column\":\"id\",\"type\":\"text\",\"blocks\":2,\"rows\":3,\"stored\":3,\"failed\":0,\"failures\":[]}]}," ++
         "{\"name\":\"entity_poly_seq\",\"key\":[\"entity_id\",\"num\",\"mon_id\"]," ++
         "\"key_violations\":{\"absent_rows\":0,\"absent_blocks\":0,\"null_rows\":3,\"null_blocks\":2,\"duplicate_rows\":0,\"duplicate_blocks\":0,\"source\":\"first.cif\"}," ++
-        "\"blocks\":2,\"rows\":5,\"max_rows\":3,\"max_rows_source\":\"first.cif\"," ++
+        "\"key_max_bytes\":12,\"key_max_bytes_source\":\"first.cif\",\"blocks\":2,\"rows\":5,\"max_rows\":3,\"max_rows_source\":\"first.cif\"," ++
         "\"bytes\":153,\"max_bytes\":89,\"max_bytes_source\":\"first.cif\",\"items\":[" ++
         "{\"name\":\"mon_id\",\"column\":\"mon_id\",\"type\":\"text\",\"blocks\":2,\"rows\":5,\"stored\":5,\"failed\":0,\"failures\":[]}," ++
         "{\"name\":\"entity_id\",\"column\":\"entity_id\",\"type\":\"text\",\"blocks\":2,\"rows\":5,\"stored\":5,\"failed\":0,\"failures\":[]}," ++
@@ -616,11 +633,13 @@ test "survey counts rows that break the category key" {
     // spans both loops of the block.
     try std.testing.expect(std.mem.indexOf(u8, json, "{\"name\":\"entity_poly_seq\",\"key\":[\"entity_id\",\"num\",\"mon_id\"]," ++
         "\"key_violations\":{\"absent_rows\":0,\"absent_blocks\":0,\"null_rows\":1,\"null_blocks\":1," ++
-        "\"duplicate_rows\":2,\"duplicate_blocks\":1,\"source\":\"keys.cif\"},\"blocks\":3,\"rows\":10,") != null);
+        "\"duplicate_rows\":2,\"duplicate_blocks\":1,\"source\":\"keys.cif\"}," ++
+        "\"key_max_bytes\":12,\"key_max_bytes_source\":\"clean.cif\",\"blocks\":3,\"rows\":10,") != null);
     // A table without its key item cannot satisfy the key at all.
     try std.testing.expect(std.mem.indexOf(u8, json, "{\"name\":\"struct_asym\",\"key\":[\"id\"]," ++
         "\"key_violations\":{\"absent_rows\":2,\"absent_blocks\":1,\"null_rows\":0,\"null_blocks\":0," ++
-        "\"duplicate_rows\":0,\"duplicate_blocks\":0,\"source\":\"keys.cif\"},\"blocks\":1,\"rows\":2,") != null);
+        "\"duplicate_rows\":0,\"duplicate_blocks\":0,\"source\":\"keys.cif\"}," ++
+        "\"key_max_bytes\":0,\"key_max_bytes_source\":null,\"blocks\":1,\"rows\":2,") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "{\"name\":\"entity\",\"key\":[\"id\"]," ++
         "\"key_violations\":{\"absent_rows\":0,\"absent_blocks\":0,\"null_rows\":0,\"null_blocks\":0," ++
         "\"duplicate_rows\":0,\"duplicate_blocks\":0,\"source\":null},") != null);
