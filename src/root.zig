@@ -5,6 +5,7 @@
 
 const std = @import("std");
 
+pub const catalog = @import("catalog.zig");
 pub const cif = @import("cif.zig");
 pub const compression = @import("compression.zig");
 pub const ingest = @import("ingest.zig");
@@ -18,6 +19,7 @@ test "library scaffold builds" {
     _ = compression;
     _ = ingest;
     _ = postgres;
+    _ = catalog;
     _ = profile;
     _ = summary;
 }

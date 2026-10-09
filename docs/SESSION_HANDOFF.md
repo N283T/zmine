@@ -90,6 +90,9 @@ fast-forwarded and pushed to the private `origin` repository.
 - Manifest batch inspect/load runs an ordered, bounded parse pipeline: up to
   `jobs` workers parse ahead of one in-order consumer by at most `16 * jobs`
   results, with ordered JSONL/diagnostics and serialized PostgreSQL writes.
+- A category catalog generated from the mmCIF dictionary (604 categories,
+  6,766 items, with key items and column types) is in `src/catalog/`; see
+  `docs/CATALOG.md`. Nothing loads from it yet.
 - A reproducible benchmark driver captures repeated fresh-process samples,
   peak RSS, statistics, checksums, and run metadata without making a speedup
   claim.
@@ -152,11 +155,15 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Design and build general category loading (goal 2). Open decisions to
-   settle with the owner first: lower-casing column names versus keeping
-   mmCIF letter case, the entry key column, whether `.` and `?` both become
-   SQL NULL, where the catalog comes from (the mmCIF dictionary, the Mine
-   schema definitions, or both), and how a selection is written down.
+1. Build general category loading (goal 2) on the catalog in
+   `docs/CATALOG.md`. Decided with the owner on 2026-10-09: compatibility
+   with Mine SQL is not needed, column names are lower case and quote-free,
+   the entry key column is `pdbid`, `.` and `?` both become SQL NULL, the
+   catalog comes from the mmCIF dictionary, and the selection is a list of
+   categories in a configuration file (a default set plus additions and
+   exclusions). Still open: what to do with values that do not fit their
+   column type, how rows reach PostgreSQL fast enough when an entry has
+   dozens of categories, and the default set.
 2. Decide what becomes of the four hand-wired record tables and the
    category-count summaries once general loading exists. The `atom_site`
    summary stays.

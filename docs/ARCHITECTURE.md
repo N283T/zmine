@@ -44,10 +44,10 @@ source discovery / explicit paths
 
 ### `catalog`
 
-- known categories and items
-- target data types
-- projection/profile resolution
-- eventually generated artifacts rather than thousands of handwritten fields
+- known categories and items, their key items, and target column types
+- generated from the PDBx/mmCIF dictionary into `src/catalog/generated.zig`;
+  see [`CATALOG.md`](CATALOG.md)
+- projection/profile resolution, once category loading uses the catalog
 
 ### `transform`
 
@@ -114,13 +114,12 @@ I/O, parser teardown, or transaction control from the signal handler.
 
 ## Schema strategy
 
-The first schema is intentionally small and independent. Compatibility views or
-migration utilities may be added later, but legacy table compatibility must not
-force the internal design.
+Tables follow mmCIF category names and columns follow item names. The
+selected source records implemented so far predate that rule and are four
+hand-wired tables; general category loading from the catalog replaces them.
 
-Schema/catalog code should be generated from a reviewable specification when
-the field count begins to grow. Generated code and migrations must remain
-deterministic and reproducible.
+Catalog code is generated from the dictionary and kept apart from handwritten
+code. Generation must remain deterministic and reproducible.
 
 ## Extension boundary
 

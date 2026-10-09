@@ -77,6 +77,7 @@ load every category.
 ## Documentation
 
 - [Project plan](docs/PROJECT_PLAN.md)
+- [Category catalog](docs/CATALOG.md)
 - [M0 correctness contract](docs/M0_CONTRACT.md)
 - [`atom_site` derived-summary contract](docs/ATOM_SITE_SUMMARY_CONTRACT.md)
 - [Non-`atom_site` summary contract](docs/NON_ATOM_SUMMARY_CONTRACT.md)
