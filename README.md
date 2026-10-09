@@ -8,13 +8,13 @@ is a standalone-first member of the
 
 > [!NOTE]
 > zmine is in early implementation. The native path runs from plain/gzip
-> PDBx/mmCIF through streaming transforms and PostgreSQL COPY, and a full PDB
-> mirror loads in about twelve minutes. General category loading with user
-> selection, the second goal below, works end to end: the categories named in
-> a selection file are read and typed from a dictionary-derived catalog and
-> loaded into one table each, and without such a file a default set of 224
-> categories is loaded. A full-mirror load with category tables has not been
-> measured yet. The CLI and database schema are not a stable release surface.
+> PDBx/mmCIF through streaming transforms and PostgreSQL COPY. General
+> category loading with user selection, the second goal below, works end to
+> end: the categories named in a selection file are read and typed from a
+> dictionary-derived catalog and loaded into one table each, and without such
+> a file a default set of 224 categories is loaded. A full PDB mirror loads
+> with that default set in about twenty minutes. The CLI and database schema
+> are not a stable release surface.
 
 ## Goals
 

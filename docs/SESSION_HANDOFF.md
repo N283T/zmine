@@ -203,13 +203,15 @@ is too slow or the database holds data that cannot be reproduced.
      whether the pipeline needs a byte bound on retained results (one entry
      holds up to 107 MiB of category rows).
    - Tables, COPY, the selection file, and profile provenance exist.
-   - Measure a full-mirror load with the chosen selection. A 2,000-entry
-     sample (`MIRROR_SMOKE.md`) puts every category but
-     `atom_site_anisotrop` at roughly four times the load time of no
-     category and about 90 GB. One COPY per category table per input and the
-     `pdbid` index are what is left to look at; batching rows of several
-     inputs per table would change the per-input transaction and must be
-     discussed first.
+   - A full-mirror load with the default set took 21.3 minutes and produced
+     a 20.8 GB database with 149 million category rows and no warning
+     (`MIRROR_SMOKE.md`), against 12 minutes without category tables. That
+     is acceptable under the rebuild policy, so nothing is being optimized.
+     If it has to be faster, one COPY per category table per input and the
+     `pdbid` index are what is left; batching rows of several inputs per
+     table would change the per-input transaction and must be discussed
+     first. Every category but `atom_site_anisotrop` is estimated at 48
+     minutes and 92 GB from a sample and has not been run.
 2. Done: the four hand-wired record tables (`zmine_entry`, `zmine_struct`,
    `zmine_entity`, `zmine_struct_asym`) are removed, as decided with the
    owner on 2026-10-09; the category tables replace them. The category-count
@@ -226,8 +228,8 @@ Deliberately not next, with the reason:
 
 - Further derived summaries or summary-table polish. They do not serve
   goal 2, which is the part of the owner's intent that is missing.
-- Incremental mirror synchronization. A full rebuild takes 12 minutes with
-  today's small schema; revisit once general category loading shows what a
-  rebuild costs.
+- Incremental mirror synchronization. A full rebuild with the default
+  category set takes 21 minutes; revisit when that is too slow for how often
+  the database is refreshed.
 - Further warning producers. Type and undefined-name warnings exist; nothing
   consumes warnings yet beyond the count in the load output.

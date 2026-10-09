@@ -298,4 +298,41 @@ with all but `atom_site_anisotrop`.
 
 Scaled by 125 to the inventory, version 11 would take about 48 minutes and
 92 GB with all but `atom_site_anisotrop`, and about 21 minutes and 21 GB
-without the eight largest. A full load has not been run.
+without the eight largest.
+
+## Full-mirror load with the default category set
+
+On 2026-10-09 the complete inventory was loaded once with the default set of
+224 categories into a fresh database. One sample, an engineering observation.
+
+Conditions: revision `3463518`, `zig build -Doptimize=ReleaseFast`, schema
+version 13, profile `core-summary-v5` with the default categories,
+`zmine load --manifest ... --jobs 8` with the default `error` policy, the
+machine, PostgreSQL, and inventory of the full-mirror load above, split in
+sorted order into manifests of 100,000, 100,000, and 50,059 paths loaded back
+to back into one database. Nothing else was running; the file cache was not
+controlled.
+
+| Measure | Result |
+| --- | ---: |
+| inputs loaded / failed | 250,059 / 0 |
+| category tables | 224 |
+| category rows | 149,262,407 |
+| import warnings | 0 |
+| wall time (three loads summed) | 1,276.9 s (21.3 min) |
+| user CPU time | 4,303 s |
+| peak RSS per load | 153 to 291 MiB |
+| database size | 20,817,254,079 bytes (19.4 GiB) |
+| category tables with their indexes | 19,953,598,464 bytes |
+| of which `pdbid` indexes | 2,185,134,080 bytes |
+| `zmine_*` tables | 844,972,032 bytes |
+
+The row count equals the survey's count for these 224 categories exactly.
+That is about 196 inputs and 117,000 category rows per second, against 348
+inputs per second for the schema without category tables, so the category
+tables take the load from 12 to 21 minutes. The 2,000-entry calibration
+predicted 21 minutes and 21 GB.
+
+The largest tables are `struct_conn` (17.3 million rows, 2.6 GB),
+`ndb_struct_na_base_pair_step` (1.4 GB), `struct_conf` (1.4 GB),
+`struct_sheet_range` (1.2 GB), and `ndb_struct_na_base_pair` (1.1 GB).

@@ -49,9 +49,10 @@ This policy is to be revisited when either holds:
 Until then a schema version carries no compatibility promise beyond failing
 closed, and new derived fields can be added at the cost of a rebuild.
 
-For scale: on 2026-10-08 one rebuild of the complete local legacy mirror
-(250,059 entries, 80.6 GiB compressed) took 12 minutes with eight jobs on one
-workstation and produced a 1.6 GB database. The conditions and caveats are in
+For scale: on 2026-10-09 one rebuild of the complete local legacy mirror
+(250,059 entries, 80.6 GiB compressed) with the default category set took 21
+minutes with eight jobs on one workstation and produced a 20.8 GB database.
+Without category tables it took 12 minutes and 1.6 GB on 2026-10-08. The conditions and caveats are in
 [`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-load-observation).
 
 Version 6 stored the version-5 facts under one naming rule. It renamed tables
