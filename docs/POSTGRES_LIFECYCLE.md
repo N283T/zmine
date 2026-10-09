@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 10 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 11 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -20,7 +20,7 @@ different search-path or temporary namespace. A temporary, `pg_catalog`, or
 
 The policy is **rebuild, not migrate**. Any change to the table layout
 increments the schema version, and a binary accepts exactly one version.
-Version 9 and earlier databases are rejected by the current binary. There is
+Version 10 and earlier databases are rejected by the current binary. There is
 no in-place upgrade command and no ordered migration system, by decision
 rather than omission.
 
@@ -63,7 +63,8 @@ row, and indexes `zmine_block.current_run_id`. None of those adds a derived
 field. Version 9 adds the sheet-order sense columns to
 `zmine_secondary_structure_summary` for profile `core-summary-v4`. Version 10
 adds one table per selected mmCIF category and records the selection in
-`zmine_schema_metadata.categories`.
+`zmine_schema_metadata.categories`. Version 11 removes the foreign key from
+the category tables to `zmine_block`.
 
 ## Tables
 
@@ -76,8 +77,9 @@ adds one table per selected mmCIF category and records the selection in
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
 `zmine_block` holds only the block name, its load-stream ordinal, and the run
-that produced its current contents. Every other data table is cascade-owned by
-its block.
+that produced its current contents. Every other `zmine_*` data table is
+cascade-owned by its block. Category tables belong to their block through
+`pdbid` without a foreign key; see below.
 
 ### Category tables
 
@@ -86,9 +88,16 @@ no prefix. zmine's own tables keep the `zmine_` prefix, which no mmCIF
 category has.
 
 - `pdbid text not null` is the entry identifier. It is the data block name as
-  `zmine_block.block_name` stores it, and references it with
-  `on delete cascade`, so replacing or deleting a block removes its rows from
-  every category table. An index on `pdbid` is the table's only index.
+  `zmine_block.block_name` stores it. An index on `pdbid` is the table's only
+  index.
+- `pdbid` has no foreign key to `zmine_block`. The check a foreign key adds
+  to every inserted row doubled the load time of a sample with every
+  category selected
+  ([`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#category-load-calibration)). zmine
+  writes category rows only in the transaction that writes their block, and
+  a replacement deletes the old block's rows from every selected category
+  table by the name it was stored under. Someone who deletes a row of
+  `zmine_block` by hand must delete that entry's category rows too.
 - Every item of the category in the catalog is a nullable column, in
   dictionary order, named and typed as in [`CATALOG.md`](CATALOG.md):
   `text`, `bigint`, `double precision`, `date`, or `boolean`. Four
@@ -202,7 +211,8 @@ The conflict policy is named `on_conflict` in the CLI option, the JSON output,
 the sink options, and `zmine_import_run.on_conflict`. The default policy is
 `error`: the uniqueness constraints reject a second import of the same block.
 The import layer also provides `replace`. Replacement deletes the existing
-block, matched case-insensitively, and its cascade-owned records, then
+block, matched case-insensitively, its cascade-owned records, and its rows
+in every selected category table, then
 performs the same binary COPY insertion in one PostgreSQL transaction. Any
 COPY or constraint failure rolls the transaction back and restores the
 complete previous block.
@@ -316,8 +326,9 @@ load is in progress; it does not take the writer lock described above.
   without changing anything;
 - a relation named like a selected category makes schema creation fail and
   create nothing, and a missing category table makes the layout incomplete;
-- replacing a block removes its rows from every category table, and a failed
-  duplicate import leaves them in place;
+- replacing a block removes its rows from every category table, a failed
+  duplicate import leaves them in place, and a replacement that fails after
+  deleting them restores them;
 - dropping the schema removes the category tables it was created with;
 - unversioned, incomplete, and cross-namespace layouts fail without being
   adopted or repaired;

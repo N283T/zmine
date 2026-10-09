@@ -263,7 +263,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectHistoryPruning(&conn);
 }
 
-test "PostgreSQL schema version 9 fails closed under version 10 binary" {
+test "PostgreSQL schema version 10 fails closed under version 11 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -304,7 +304,7 @@ test "PostgreSQL schema version 9 fails closed under version 10 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 9 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 10 where schema_key = 'zmine'",
         .{},
     );
 
@@ -334,7 +334,7 @@ test "PostgreSQL schema version 9 fails closed under version 10 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 9), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 10), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());

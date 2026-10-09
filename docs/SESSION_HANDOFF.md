@@ -100,11 +100,12 @@ fast-forwarded and pushed to the private `origin` repository.
   `atom_site` cannot be selected.
 - `load --categories FILE` reads a selection file of `+NAME` / `-NAME`
   directives and loads each selected category into a table named after it,
-  created from the catalog, with `pdbid`, typed nullable item columns, a
-  cascading reference to `zmine_block`, and an index on `pdbid`. The
-  selection is part of the resolved profile and is fixed per schema
-  (`zmine_schema_metadata.categories`); a different selection is refused.
-  PostgreSQL schema version is 10. The default set is still empty, so a load
+  created from the catalog, with `pdbid`, typed nullable item columns, and an
+  index on `pdbid`. There is no foreign key to `zmine_block`, because the
+  per-row check doubled the load time; a replacement deletes the old rows
+  explicitly. The selection is part of the resolved profile and is fixed per
+  schema (`zmine_schema_metadata.categories`); a different selection is
+  refused. PostgreSQL schema version is 11. The default set is still empty, so a load
   without the option creates no category table.
 - The tuples are sent through pg.zig by appending to the buffer of a `CopyIn`
   opened with no column types (`copy._buf`), because pg.zig's public COPY
@@ -123,7 +124,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v4` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 10 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 11 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -189,10 +190,13 @@ is too slow or the database holds data that cannot be reproduced.
      category set.
    - Tables, COPY, the selection file, profile provenance, and schema
      version 10 exist.
-   - Measure a full-mirror load before optimizing. The serialized writer
-     will issue one COPY per category per input, and foreign keys from every
-     category row to `zmine_block` add a per-row check; both are the first
-     things to look at if it is too slow.
+   - Measure a full-mirror load with the chosen selection. A 2,000-entry
+     sample (`MIRROR_SMOKE.md`) puts every category but
+     `atom_site_anisotrop` at roughly four times the load time of no
+     category and about 90 GB. One COPY per category table per input and the
+     `pdbid` index are what is left to look at; batching rows of several
+     inputs per table would change the per-input transaction and must be
+     discussed first.
 2. Decide what becomes of the four hand-wired record tables and the
    category-count summaries once general loading exists. The `atom_site`
    summary stays.

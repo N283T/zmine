@@ -19,7 +19,7 @@ const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 10;
+pub const schema_version: i64 = 11;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -772,6 +772,11 @@ fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
 /// DDL for the tables of the selected categories. Every identifier comes
 /// from the catalog and matches `[a-z0-9_]+`; all are quoted because a few
 /// are reserved words.
+///
+/// `pdbid` deliberately has no foreign key to `zmine_block`. The check it
+/// adds to every inserted row doubled the load time of a 2,000-entry sample
+/// with every category selected. Rows are only written together with their
+/// block, and `deleteBlock` removes them with it.
 pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
     var sql: std.Io.Writer.Allocating = .init(allocator);
     defer sql.deinit();
@@ -779,8 +784,7 @@ pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Se
     for (catalog.categories, 0..) |category, index| {
         if (!selection.contains(index)) continue;
         writer.print(
-            "create table \"{s}\" (\n    " ++ catalog.entry_key_column ++
-                " text not null references zmine_block(block_name) on delete cascade",
+            "create table \"{s}\" (\n    " ++ catalog.entry_key_column ++ " text not null",
             .{category.name},
         ) catch return error.OutOfMemory;
         for (category.items) |*item| {
@@ -879,13 +883,8 @@ pub fn importResults(
             options.first_block_ordinal,
             source_block_ordinal,
         ) catch return error.ValueOutOfRange;
-        try copyBlockWithPolicy(
-            conn,
-            block,
-            block_ordinal,
-            run_id,
-            options.on_conflict,
-        );
+        if (options.on_conflict == .replace) try deleteBlock(conn, block.name, options.categories);
+        try copyBlockRecords(conn, block, block_ordinal, run_id);
     }
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
 
@@ -893,19 +892,60 @@ pub fn importResults(
     return .{ .run_id = run_id, .blocks_loaded = results.blocks.len };
 }
 
-fn copyBlockWithPolicy(
+/// Delete the live block with this name, compared ASCII case-insensitively,
+/// and everything it owns. The zmine tables follow by cascade; the category
+/// tables have no foreign key and are cleared here, by the name the block
+/// was stored under.
+fn deleteBlock(conn: *pg.Conn, name: []const u8, categories: *const Selection) !void {
+    const allocator = std.heap.page_allocator;
+    const stored_name = blk: {
+        var result = try conn.query(
+            \\delete from zmine_block
+            \\where lower(block_name collate "C") = lower($1::text collate "C")
+            \\returning block_name
+        , .{name});
+        defer result.deinit();
+        const row = (try result.next()) orelse return;
+        const copy = try allocator.dupe(u8, try row.get([]const u8, 0));
+        errdefer allocator.free(copy);
+        // The case-insensitive unique index allows one such block at most.
+        if (try result.next() != null) return error.InvalidBlockIdentity;
+        break :blk copy;
+    };
+    defer allocator.free(stored_name);
+    if (categories.count() == 0) return;
+
+    const sql = try deleteCategoryRowsSqlAlloc(allocator, categories);
+    defer allocator.free(sql);
+    _ = try conn.exec(sql, .{@as([]const u8, stored_name)});
+}
+
+/// One statement that deletes an entry's rows from every selected category
+/// table; `$1` is the entry identifier.
+fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    defer sql.deinit();
+    const writer = &sql.writer;
+    var first = true;
+    for (catalog.categories, 0..) |category, index| {
+        if (!selection.contains(index)) continue;
+        writer.print("{s} d{d} as (delete from \"{s}\" where " ++ catalog.entry_key_column ++ " = $1)", .{
+            if (first) "with" else ",",
+            index,
+            category.name,
+        }) catch return error.OutOfMemory;
+        first = false;
+    }
+    writer.writeAll(" select 1") catch return error.OutOfMemory;
+    return sql.toOwnedSlice();
+}
+
+fn copyBlockRecords(
     conn: *pg.Conn,
     block: *const ingest.BlockResult,
     block_ordinal: usize,
     run_id: i64,
-    on_conflict: ConflictPolicy,
 ) !void {
-    if (on_conflict == .replace) {
-        _ = try conn.exec(
-            "delete from zmine_block where lower(block_name collate \"C\") = lower($1::text collate \"C\")",
-            .{@as([]const u8, block.name)},
-        );
-    }
     try copyBlock(conn, block, block_ordinal, run_id);
     try copyAtomSiteSummary(conn, block);
     try copyMetadataSummaries(conn, block);
@@ -1747,9 +1787,10 @@ test "category table DDL quotes every identifier and types each column" {
 
     try std.testing.expect(std.mem.indexOf(u8, sql,
         \\create table "pdbx_struct_assembly_gen" (
-        \\    pdbid text not null references zmine_block(block_name) on delete cascade,
+        \\    pdbid text not null,
         \\    "
     ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "references") == null);
     try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    \"asym_id_list\" text") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "create index on \"pdbx_struct_assembly_gen\" (pdbid);\n") != null);
     // An item named like the entry key gets its own column name.
@@ -1788,6 +1829,21 @@ test "every category's widest copy statement fits the statement buffer" {
     });
     try std.testing.expect(std.mem.startsWith(u8, sql, "copy \"entity\" (pdbid, \""));
     try std.testing.expect(std.mem.endsWith(u8, sql, "\") from stdin binary"));
+}
+
+test "one statement deletes an entry from every selected category table" {
+    var selection = Selection.none;
+    try selection.add("entity");
+    try selection.add("cell");
+    const sql = try deleteCategoryRowsSqlAlloc(std.testing.allocator, &selection);
+    defer std.testing.allocator.free(sql);
+    var expected_buffer: [256]u8 = undefined;
+    const expected = try std.fmt.bufPrint(
+        &expected_buffer,
+        "with d{d} as (delete from \"cell\" where pdbid = $1), d{d} as (delete from \"entity\" where pdbid = $1) select 1",
+        .{ catalog.findCategoryIndex("cell").?, catalog.findCategoryIndex("entity").? },
+    );
+    try std.testing.expectEqualStrings(expected, sql);
 }
 
 test "stored selection text is validated before tables are dropped" {
