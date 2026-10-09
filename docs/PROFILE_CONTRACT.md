@@ -51,7 +51,7 @@ The current code has one explicit provisional profile, `core-summary-v4`:
 | Dimension | Resolved value |
 | --- | --- |
 | source records | `_entry.id`; `_struct.entry_id`, `.title`, `.pdbx_descriptor`; `_entity.id`, `.type`, `.pdbx_description`; `_struct_asym.id`, `.entity_id`, `.details` |
-| category tables | the categories of the selection file; none without one, because the default set is still empty |
+| category tables | the default set of 224 categories, or what a selection file makes of it |
 | derived inputs | selected `_atom_site` numeric/identity items plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
 | derived records | definition-v1 atom facts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md), plus reported connectivity edges and the six non-atom inventories from [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) |
 | raw `atom_site` rows | omitted |

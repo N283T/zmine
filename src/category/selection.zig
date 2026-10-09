@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const catalog = @import("../catalog.zig");
+const default_set = @import("default_set.zig");
 
 /// Categories that are never kept as rows. `atom_site` is read as a stream
 /// and summarized, because an entry's atom rows do not fit a bounded buffer.
@@ -123,9 +124,16 @@ pub const Selection = struct {
     }
 
     /// Categories selected when no selection file is given, and the set a
-    /// selection file starts from. Provisional: it is empty until a default
-    /// set has been chosen from a survey of the archive.
-    pub const default: Selection = none;
+    /// selection file starts from: the categories that occur in the PDB
+    /// archive, without the per-atom and per-residue listings and the
+    /// per-entry copies of chemical components. The list is generated from
+    /// a survey; see `default_set.zig`.
+    pub const default: Selection = blk: {
+        @setEvalBranchQuota(1_000_000);
+        var selection: Selection = none;
+        for (default_set.names) |name| selection.add(name) catch unreachable;
+        break :blk selection;
+    };
 };
 
 test "everything selects each category except the summarized ones" {
@@ -134,6 +142,27 @@ test "everything selects each category except the summarized ones" {
     try std.testing.expect(selection.contains(catalog.findCategoryIndex("entity").?));
     try std.testing.expect(!selection.contains(catalog.findCategoryIndex("atom_site").?));
     try std.testing.expect(selection.contains(catalog.findCategoryIndex("atom_site_anisotrop").?));
+}
+
+test "the default set is the surveyed categories without the excluded ones" {
+    try std.testing.expectEqual(default_set.names.len, Selection.default.count());
+    try std.testing.expectEqual(default_set.occurring_count, default_set.names.len + default_set.excluded.len);
+    try std.testing.expectEqualStrings(catalog.dictionary_version, default_set.dictionary_version);
+    for (default_set.excluded) |name| {
+        const index = catalog.findCategoryIndex(name).?;
+        try std.testing.expectEqualStrings(name, catalog.categories[index].name);
+        try std.testing.expect(!Selection.default.contains(index));
+    }
+    for (default_set.names, 0..) |name, position| {
+        try std.testing.expectEqualStrings(name, catalog.categories[catalog.findCategoryIndex(name).?].name);
+        if (position != 0) {
+            try std.testing.expectEqual(std.math.Order.lt, std.mem.order(u8, default_set.names[position - 1], name));
+        }
+    }
+    for ([_][]const u8{ "entry", "struct", "entity", "entity_poly", "struct_asym", "struct_conn", "cell" }) |name| {
+        try std.testing.expect(Selection.default.contains(catalog.findCategoryIndex(name).?));
+    }
+    try std.testing.expect(!Selection.default.contains(catalog.findCategoryIndex("atom_site").?));
 }
 
 test "selection text lists names in catalog order" {
@@ -160,6 +189,7 @@ test "selection text lists names in catalog order" {
 test "a selection file applies signed directives in order" {
     const parsed = Selection.parse(
         \\# comment
+        \\-*
         \\
         \\  +Entity
         \\+ entity_poly
@@ -169,6 +199,12 @@ test "a selection file applies signed directives in order" {
     ).selection;
     try std.testing.expectEqual(@as(usize, 1), parsed.count());
     try std.testing.expect(parsed.contains(catalog.findCategoryIndex("entity_poly").?));
+
+    // Directives start from the default set.
+    const extended = Selection.parse("+pdbx_poly_seq_scheme\n-struct_conn\n").selection;
+    try std.testing.expectEqual(Selection.default.count(), extended.count());
+    try std.testing.expect(extended.contains(catalog.findCategoryIndex("pdbx_poly_seq_scheme").?));
+    try std.testing.expect(!extended.contains(catalog.findCategoryIndex("struct_conn").?));
 
     const all_but_one = Selection.parse("+*\r\n-atom_site_anisotrop\r\n").selection;
     try std.testing.expectEqual(Selection.everything().count() - 1, all_but_one.count());

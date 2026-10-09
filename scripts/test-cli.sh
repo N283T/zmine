@@ -185,10 +185,17 @@ expect_exit 2 "$zmine" survey "$fixture"
 grep -q 'survey requires --manifest FILE' "$tmp_root/stderr"
 
 # A selection file is resolved into the printed profile before any work.
-printf '# two categories\n+entity_poly\n+Entity\n' >"$tmp_root/categories.txt"
+printf '# two categories only\n-*\n+entity_poly\n+Entity\n' >"$tmp_root/categories.txt"
 "$zmine" profile show --categories "$tmp_root/categories.txt" >"$tmp_root/profile-categories.json"
 grep -q '"categories":\["entity","entity_poly"\],' "$tmp_root/profile-categories.json"
-grep -q '"categories":\[\],' "$tmp_root/profile.json"
+# Without a file the profile lists the default set, which leaves out the
+# per-residue listings.
+[[ $(grep -o '"categories":\[[^]]*\]' "$tmp_root/profile.json" | tr ',' '\n' | wc -l) -eq 224 ]] || fail
+grep -q '"categories":\["atom_sites",.*"entity",.*"struct_conn",' "$tmp_root/profile.json"
+[[ $(grep -c '"pdbx_poly_seq_scheme"' "$tmp_root/profile.json") -eq 0 ]] || fail
+printf '+pdbx_poly_seq_scheme\n' >"$tmp_root/categories-more.txt"
+"$zmine" profile show --categories "$tmp_root/categories-more.txt" >"$tmp_root/profile-more.json"
+[[ $(grep -o '"categories":\[[^]]*\]' "$tmp_root/profile-more.json" | tr ',' '\n' | wc -l) -eq 225 ]] || fail
 printf '+*\n-atom_site_anisotrop\n' >"$tmp_root/categories-all.txt"
 "$zmine" profile show --categories "$tmp_root/categories-all.txt" >"$tmp_root/profile-all.json"
 [[ $(grep -o '"categories":\[[^]]*\]' "$tmp_root/profile-all.json" | tr ',' '\n' | wc -l) -eq 602 ]] || fail

@@ -105,8 +105,11 @@ fast-forwarded and pushed to the private `origin` repository.
   per-row check doubled the load time; a replacement deletes the old rows
   explicitly. The selection is part of the resolved profile and is fixed per
   schema (`zmine_schema_metadata.categories`); a different selection is
-  refused. PostgreSQL schema version is 11. The default set is still empty, so a load
-  without the option creates no category table.
+  refused. PostgreSQL schema version is 11.
+- Without the option the default set is loaded: the 224 categories that
+  occur in the archive minus eight per-atom, per-residue, and component-copy
+  listings (`docs/CATALOG.md`), chosen with the owner on 2026-10-09 and
+  generated into `src/category/default_set.zig`.
 - The tuples are sent through pg.zig by appending to the buffer of a `CopyIn`
   opened with no column types (`copy._buf`), because pg.zig's public COPY
   writer fixes column types at compile time. A public raw-write method in the
@@ -187,10 +190,11 @@ is too slow or the database holds data that cannot be reproduced.
      (`MIRROR_SMOKE.md`): 232 categories, 1.47 billion rows, 147 GiB as
      tuples, no value rejected for its type, no undefined data name.
      `atom_site_anisotrop` is half of the bytes and `pdbx_poly_seq_scheme` a
-     further fifth. Still to decide with the owner from it: the default
-     category set, whether a rejected value becomes an import warning or
-     rejects the entry, and whether the pipeline needs a byte bound on
-     retained results (one entry holds up to 107 MiB of category rows).
+     further fifth. Decided with the owner from it: the default set above,
+     and that a value that does not fit its column type stays NULL and is to
+     be recorded as an import warning (not implemented yet). Not decided:
+     whether the pipeline needs a byte bound on retained results (one entry
+     holds up to 107 MiB of category rows).
    - Tables, COPY, the selection file, profile provenance, and schema
      version 11 exist.
    - Measure a full-mirror load with the chosen selection. A 2,000-entry
@@ -200,9 +204,12 @@ is too slow or the database holds data that cannot be reproduced.
      `pdbid` index are what is left to look at; batching rows of several
      inputs per table would change the per-input transaction and must be
      discussed first.
-2. Decide what becomes of the four hand-wired record tables and the
-   category-count summaries once general loading exists. The `atom_site`
-   summary stays.
+2. Remove the four hand-wired record tables (`zmine_entry`, `zmine_struct`,
+   `zmine_entity`, `zmine_struct_asym`), which the category tables replace.
+   Decided with the owner on 2026-10-09. The category-count summaries stay
+   for now, because they exist whether or not their category is selected,
+   and are to be reviewed one by one once the default set is in use. The
+   `atom_site` summary stays.
 3. Profile single-file ingest before optimizing it. On 2026-10-08, three
    large entries (`4v6x`, `7k00`, `1aon`) ingested at roughly 120 MB/s of
    uncompressed CIF in ReleaseFast, with gzip decompression about a sixth of

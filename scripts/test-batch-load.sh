@@ -141,10 +141,18 @@ cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
 [[ $(($(psql -X -Atqc 'select count(*) from zmine_import_run_block') - before_run_blocks)) == "$cancel_completed" ]] || fail
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run where manifest_source = '$work/cancel-manifest.txt'") == "$cancel_completed" ]] || fail
 
-# Category tables. The selection of a schema is fixed when it is created, so
-# the schema loaded above, which has no category table, refuses a selection.
+# Category tables. The loads above used the default set.
+[[ $(psql -X -Atqc "select count(*) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 224 ]] || fail
+[[ $(psql -X -Atqc "select count(*) from entity where pdbid = '1CRN'") == 1 ]] || fail
+[[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1CRN'") == 3 ]] || fail
+[[ $(psql -X -Atqc "select title is not null from struct where pdbid = '1UBQ'") == t ]] || fail
+[[ $(psql -X -Atqc "select to_regclass('entity_poly_seq') is null and to_regclass('pdbx_poly_seq_scheme') is null") == t ]] || fail
+
+# The selection of a schema is fixed when it is created, so the schema
+# loaded above refuses any other selection.
 cat >"$work/categories.txt" <<'SELECTION'
-# polymer sequence and unit cell
+# polymer sequence and unit cell only
+-*
 +entity
 +entity_poly_seq
 +cell
@@ -159,7 +167,7 @@ set -e
 [[ $mismatch_status -eq 5 ]] || fail
 grep -q 'CategorySelectionMismatch' "$work/mismatch.error"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == "$runs_before_mismatch" ]] || fail
-[[ $(psql -X -Atqc "select to_regclass('entity') is null") == t ]] || fail
+[[ $(psql -X -Atqc "select to_regclass('entity_poly_seq') is null") == t ]] || fail
 
 createdb zmine_categories
 (
@@ -186,7 +194,7 @@ MANIFEST
     [[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1CRN'") == 3 ]] || fail
     [[ $(psql -X -Atqc "select count(distinct p.profile_id) || '|' || min(p.resolved_profile ->> 'categories') from zmine_import_run r join zmine_profile p using (profile_id)") == '1|["cell", "entity", "entity_poly_seq", "struct_conn"]' ]] || fail
 
-    # The same database refuses a load without the selection.
+    # The same database refuses a load with the default set.
     set +e
     ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/5pti.cif.gz" \
         >"$work/unselected.out" 2>"$work/unselected.error"
