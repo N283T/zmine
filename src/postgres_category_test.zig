@@ -1,0 +1,430 @@
+//! Integration tests for the tables of selected mmCIF categories.
+
+const std = @import("std");
+const pg = @import("pg");
+const zmine = @import("zmine");
+const Selection = zmine.category.Selection;
+
+fn openConnection(allocator: std.mem.Allocator, application_name: []const u8) !pg.Conn {
+    var environment = try std.testing.environ.createMap(allocator);
+    defer environment.deinit();
+    const host = environment.get("PGHOST") orelse return error.MissingPgHost;
+    const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
+    const socket_path = try std.fmt.allocPrint(allocator, "{s}/.s.PGSQL.{s}", .{ host, port_text });
+    defer allocator.free(socket_path);
+    return pg.Conn.openAndAuth(
+        allocator,
+        .{
+            .host = socket_path,
+            .port = try std.fmt.parseInt(u16, port_text, 10),
+            .io = std.testing.io,
+        },
+        .{
+            .username = environment.get("PGUSER") orelse return error.MissingPgUser,
+            .database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase,
+            .password = environment.get("PGPASSWORD"),
+            .application_name = application_name,
+        },
+    );
+}
+
+fn select(names: []const []const u8) !Selection {
+    var selection = Selection.none;
+    for (names) |name| try selection.add(name);
+    return selection;
+}
+
+fn ingestText(allocator: std.mem.Allocator, selection: *const Selection, text: []const u8) !zmine.ingest.Results {
+    var reader = std.Io.Reader.fixed(text);
+    return switch (try zmine.ingest.ingestReaderWithOptions(allocator, &reader, "category.cif", .{
+        .categories = selection,
+    })) {
+        .results => |results| results,
+        .parser_diagnostic, .summary_diagnostic => error.UnexpectedDiagnostic,
+    };
+}
+
+fn importOptions(
+    selection: *const Selection,
+    on_conflict: zmine.postgres.ConflictPolicy,
+) zmine.postgres.ImportOptions {
+    return .{
+        .provenance = .{
+            .source = "category.cif",
+            .profile_name = zmine.profile.default_name,
+            .tool = "zmine-test",
+            .tool_version = "0.1.0-test",
+        },
+        .on_conflict = on_conflict,
+        .categories = selection,
+    };
+}
+
+fn expectCount(conn: *pg.Conn, comptime sql: []const u8, expected: i64) !void {
+    var result = try conn.query("select (" ++ sql ++ ")::int8", .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingCountRow;
+    try std.testing.expectEqual(expected, try row.get(i64, 0));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+const first_input =
+    \\data_CAT1
+    \\_entry.id CAT1
+    \\_entity.id 1
+    \\_entity.type polymer
+    \\_entity.formula_weight 1234.5
+    \\_entity.pdbx_number_of_molecules ?
+    \\_entity.details .
+    \\_pdbx_database_status.entry_id CAT1
+    \\_pdbx_database_status.recvd_initial_deposition_date 2000-01-03
+    \\_em_specimen.id 1
+    \\_em_specimen.staining_applied YES
+    \\_em_specimen.embedding_applied NO
+    \\_em_specimen.shadowing_applied maybe
+    \\_pdbx_dcc_density.pdbid CAT1
+    \\loop_
+    \\_struct_sheet_order.sheet_id
+    \\_struct_sheet_order.range_id_1
+    \\_struct_sheet_order.range_id_2
+    \\_struct_sheet_order.offset
+    \\_struct_sheet_order.sense
+    \\A 1 2 3 parallel
+    \\A 2 3 ? anti-parallel
+    \\loop_
+    \\_pdbx_audit_revision_group.ordinal
+    \\_pdbx_audit_revision_group.revision_ordinal
+    \\_pdbx_audit_revision_group.data_content_type
+    \\_pdbx_audit_revision_group.group
+    \\1 1 'Structure model' 'Version format compliance'
+    \\
+;
+
+const replacement_input =
+    \\data_cat1
+    \\_entry.id CAT1
+    \\loop_
+    \\_entity.id
+    \\_entity.type
+    \\1 polymer
+    \\2 water
+    \\
+;
+
+test "selected categories load into typed tables named after them" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category cascade", .{}) catch |err|
+            std.debug.panic("failed to remove category test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category", .{});
+
+    const selection = try select(&.{
+        "entity",                    "pdbx_database_status", "em_specimen",
+        "struct_sheet_order",        "struct_conn",          "pdbx_dcc_density",
+        "pdbx_audit_revision_group",
+    });
+    try zmine.postgres.createSchema(&conn, &selection);
+    // Verifying an existing layout with the same selection changes nothing.
+    try zmine.postgres.createSchema(&conn, &selection);
+
+    try expectCount(&conn,
+        \\select count(*) from pg_tables
+        \\where schemaname = current_schema() and tablename not like 'zmine\_%'
+    , 7);
+    try expectCount(&conn,
+        \\select count(*) from pg_indexes
+        \\where schemaname = current_schema() and tablename = 'entity'
+    , 1);
+    {
+        var result = try conn.query(
+            \\select column_name::text, data_type::text
+            \\from information_schema.columns
+            \\where table_schema = current_schema()
+            \\  and (table_name, column_name) in (
+            \\      ('entity', 'pdbid'), ('entity', 'formula_weight'),
+            \\      ('entity', 'pdbx_number_of_molecules'),
+            \\      ('pdbx_database_status', 'recvd_initial_deposition_date'),
+            \\      ('em_specimen', 'staining_applied'),
+            \\      ('pdbx_dcc_density', 'pdbid_item'))
+            \\order by table_name, column_name
+        , .{});
+        defer result.deinit();
+        const expected = [_][2][]const u8{
+            .{ "staining_applied", "boolean" },
+            .{ "formula_weight", "double precision" },
+            .{ "pdbid", "text" },
+            .{ "pdbx_number_of_molecules", "bigint" },
+            .{ "recvd_initial_deposition_date", "date" },
+            .{ "pdbid_item", "text" },
+        };
+        for (expected) |want| {
+            const row = (try result.next()) orelse return error.MissingColumnRow;
+            try std.testing.expectEqualStrings(want[0], try row.get([]const u8, 0));
+            try std.testing.expectEqualStrings(want[1], try row.get([]const u8, 1));
+        }
+        try std.testing.expectEqual(null, try result.next());
+    }
+
+    var first = try ingestText(allocator, &selection, first_input);
+    defer first.deinit();
+    // `maybe` is not a boolean; it is stored as NULL and reported.
+    try std.testing.expectEqual(@as(usize, 1), first.blocks[0].categories.issues.len);
+    _ = try zmine.postgres.importResults(&conn, &first, importOptions(&selection, .@"error"));
+
+    {
+        var result = try conn.query(
+            \\select pdbid, id, type, formula_weight, pdbx_number_of_molecules, details
+            \\from entity
+        , .{});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingEntityRow;
+        try std.testing.expectEqualStrings("CAT1", try row.get([]const u8, 0));
+        try std.testing.expectEqualStrings("1", try row.get([]const u8, 1));
+        try std.testing.expectEqualStrings("polymer", try row.get([]const u8, 2));
+        try std.testing.expectEqual(@as(?f64, 1234.5), try row.get(?f64, 3));
+        try std.testing.expectEqual(@as(?i64, null), try row.get(?i64, 4));
+        try std.testing.expectEqual(@as(?[]const u8, null), try row.get(?[]const u8, 5));
+        try std.testing.expectEqual(null, try result.next());
+    }
+    {
+        var result = try conn.query(
+            \\select
+            \\    (select recvd_initial_deposition_date::text from pdbx_database_status),
+            \\    (select staining_applied from em_specimen),
+            \\    (select embedding_applied from em_specimen),
+            \\    (select shadowing_applied from em_specimen),
+            \\    (select "group" from pdbx_audit_revision_group),
+            \\    (select pdbid_item from pdbx_dcc_density)
+        , .{});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingTypedRow;
+        try std.testing.expectEqualStrings("2000-01-03", try row.get([]const u8, 0));
+        try std.testing.expectEqual(@as(?bool, true), try row.get(?bool, 1));
+        try std.testing.expectEqual(@as(?bool, false), try row.get(?bool, 2));
+        try std.testing.expectEqual(@as(?bool, null), try row.get(?bool, 3));
+        try std.testing.expectEqualStrings("Version format compliance", try row.get([]const u8, 4));
+        try std.testing.expectEqualStrings("CAT1", try row.get([]const u8, 5));
+        try std.testing.expectEqual(null, try result.next());
+    }
+    {
+        var result = try conn.query(
+            \\select sheet_id, range_id_1, "offset", sense
+            \\from struct_sheet_order
+            \\order by range_id_1
+        , .{});
+        defer result.deinit();
+        const parallel = (try result.next()) orelse return error.MissingSheetOrderRow;
+        try std.testing.expectEqualStrings("A", try parallel.get([]const u8, 0));
+        try std.testing.expectEqual(@as(?i64, 3), try parallel.get(?i64, 2));
+        try std.testing.expectEqualStrings("parallel", try parallel.get([]const u8, 3));
+        const antiparallel = (try result.next()) orelse return error.MissingSheetOrderRow;
+        try std.testing.expectEqualStrings("2", try antiparallel.get([]const u8, 1));
+        try std.testing.expectEqual(@as(?i64, null), try antiparallel.get(?i64, 2));
+        try std.testing.expectEqual(null, try result.next());
+    }
+    // A selected category the block does not report has a table and no rows.
+    try expectCount(&conn, "select count(*) from struct_conn", 0);
+    // The run records the selection in its resolved profile.
+    try expectCount(&conn,
+        \\select jsonb_array_length(p.resolved_profile -> 'categories')
+        \\from zmine_import_run r join zmine_profile p using (profile_id)
+    , 7);
+
+    // A second import of the block fails under `error` and changes nothing.
+    var replacement = try ingestText(allocator, &selection, replacement_input);
+    defer replacement.deinit();
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &replacement, importOptions(&selection, .@"error")),
+    );
+    try expectCount(&conn, "select count(*) from entity", 1);
+    try expectCount(&conn, "select count(*) from struct_sheet_order", 2);
+
+    // A different selection is refused before anything is written.
+    const other = try select(&.{"entity"});
+    try std.testing.expectError(error.CategorySelectionMismatch, zmine.postgres.createSchema(&conn, &other));
+    try std.testing.expectError(
+        error.CategorySelectionMismatch,
+        zmine.postgres.importResults(&conn, &replacement, importOptions(&other, .replace)),
+    );
+    try std.testing.expectError(
+        error.CategorySelectionMismatch,
+        zmine.postgres.importResults(&conn, &replacement, importOptions(&Selection.none, .replace)),
+    );
+    try expectCount(&conn, "select count(*) from zmine_import_run", 1);
+    try expectCount(&conn, "select count(*) from entity", 1);
+
+    // Replacement removes the block's rows from every category table.
+    _ = try zmine.postgres.importResults(&conn, &replacement, importOptions(&selection, .replace));
+    try expectCount(&conn, "select count(*) from entity where pdbid = 'cat1'", 2);
+    try expectCount(&conn, "select count(*) from entity", 2);
+    try expectCount(&conn, "select count(*) from struct_sheet_order", 0);
+    try expectCount(&conn, "select count(*) from em_specimen", 0);
+    try expectCount(&conn, "select count(*) from pdbx_audit_revision_group", 0);
+
+    // Dropping the schema removes the category tables it was created with.
+    try zmine.postgres.dropSchema(&conn);
+    try expectCount(&conn, "select count(*) from pg_tables where schemaname = current_schema()", 0);
+}
+
+test "a relation named like a selected category is never adopted" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-conflict-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_conflict", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_conflict cascade", .{}) catch |err|
+            std.debug.panic("failed to remove category conflict test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_conflict", .{});
+    _ = try conn.exec("create table entity (mine integer)", .{});
+
+    const selection = try select(&.{ "cell", "entity" });
+    try std.testing.expectError(error.PG, zmine.postgres.createSchema(&conn, &selection));
+    // The failed setup left neither metadata nor the other category table.
+    try expectCount(&conn,
+        \\select count(*) from pg_tables
+        \\where schemaname = current_schema() and tablename <> 'entity'
+    , 0);
+    try expectCount(&conn,
+        \\select count(*) from information_schema.columns
+        \\where table_schema = current_schema() and table_name = 'entity'
+    , 1);
+
+    // Without the conflicting category the same schema is usable.
+    const without = try select(&.{"cell"});
+    try zmine.postgres.createSchema(&conn, &without);
+    try expectCount(&conn, "select count(*) from cell", 0);
+
+    // A category table that later disappears makes the layout incomplete.
+    _ = try conn.exec("drop table cell", .{});
+    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, &without));
+}
+
+test "a layout from before category selections is reported by its version" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-old-layout-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_old_layout", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_old_layout cascade", .{}) catch |err|
+            std.debug.panic("failed to remove old-layout test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_old_layout", .{});
+    _ = try conn.exec(
+        \\create table zmine_schema_metadata (
+        \\    schema_key text primary key check (schema_key = 'zmine'),
+        \\    schema_version bigint not null check (schema_version > 0)
+        \\)
+    , .{});
+    _ = try conn.exec("insert into zmine_schema_metadata values ('zmine', 9)", .{});
+
+    try std.testing.expectError(
+        error.UnsupportedSchemaVersion,
+        zmine.postgres.createSchema(&conn, &Selection.none),
+    );
+    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.dropSchema(&conn));
+}
+
+test "real fixtures load every category with the counts that were collected" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-real-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_real", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_real cascade", .{}) catch |err|
+            std.debug.panic("failed to remove category real test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_real", .{});
+
+    const selection = Selection.everything();
+    try zmine.postgres.createSchema(&conn, &selection);
+    try expectCount(&conn,
+        \\select count(*) from pg_tables
+        \\where schemaname = current_schema() and tablename not like 'zmine\_%'
+    , @intCast(selection.count()));
+
+    var loaded_rows: u64 = 0;
+    for ([_][]const u8{ "1crn", "1d3z", "1ubq", "4hhb", "5pti" }) |entry| {
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "tests/fixtures/pdb/{s}.cif.gz", .{entry});
+        const file = try std.Io.Dir.cwd().openFile(std.testing.io, path, .{});
+        defer file.close(std.testing.io);
+        var file_buffer: [64 * 1024]u8 = undefined;
+        var file_reader = file.reader(std.testing.io, &file_buffer);
+        var gzip: zmine.compression.GzipReader = undefined;
+        gzip.init(&file_reader.interface);
+        var results = switch (try zmine.ingest.ingestReaderWithOptions(allocator, gzip.reader(), path, .{
+            .categories = &selection,
+        })) {
+            .results => |value| value,
+            .parser_diagnostic, .summary_diagnostic => return error.UnexpectedDiagnostic,
+        };
+        defer results.deinit();
+        _ = try zmine.postgres.importResults(&conn, &results, importOptions(&selection, .@"error"));
+
+        const block = &results.blocks[0];
+        for (block.categories.tables) |table| {
+            var sql_buffer: [256]u8 = undefined;
+            const sql = try std.fmt.bufPrint(
+                &sql_buffer,
+                "select count(*)::int8 from \"{s}\" where pdbid = $1",
+                .{zmine.catalog.categories[table.category].name},
+            );
+            var result = try conn.query(sql, .{@as([]const u8, block.name)});
+            defer result.deinit();
+            const row = (try result.next()) orelse return error.MissingCountRow;
+            try std.testing.expectEqual(@as(i64, @intCast(table.row_count)), try row.get(i64, 0));
+            try std.testing.expectEqual(null, try result.next());
+            loaded_rows += table.row_count;
+        }
+    }
+    // The totals counted independently with Gemmi 0.7.5.
+    try std.testing.expectEqual(@as(u64, 730 + 996 + 1012 + 5434 + 1026), loaded_rows);
+
+    {
+        var result = try conn.query(
+            \\select
+            \\    (select formula_weight from entity where pdbid = '1CRN'),
+            \\    (select pdbx_number_of_molecules from entity where pdbid = '1CRN'),
+            \\    (select details from entity where pdbid = '1CRN'),
+            \\    (select recvd_initial_deposition_date::text from pdbx_database_status where pdbid = '1CRN'),
+            \\    (select length_a from cell where pdbid = '1CRN'),
+            \\    (select z_pdb from cell where pdbid = '1CRN'),
+            \\    (select length_a_esd from cell where pdbid = '1CRN'),
+            \\    (select "offset" from struct_sheet_order where pdbid = '1CRN'),
+            \\    (select sense from struct_sheet_order where pdbid = '1CRN'),
+            \\    (select count(*) from entity_poly_seq where pdbid = '1CRN')::int8,
+            \\    (select min(num) from entity_poly_seq where pdbid = '1CRN'),
+            \\    (select max(num) from entity_poly_seq where pdbid = '1CRN'),
+            \\    (select count(*) from pdbx_poly_seq_scheme where pdbid = '4HHB')::int8
+        , .{});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingSpotCheckRow;
+        try std.testing.expectEqual(@as(?f64, 4738.447), try row.get(?f64, 0));
+        try std.testing.expectEqual(@as(?i64, 1), try row.get(?i64, 1));
+        try std.testing.expectEqual(@as(?[]const u8, null), try row.get(?[]const u8, 2));
+        try std.testing.expectEqualStrings("1981-04-30", try row.get([]const u8, 3));
+        try std.testing.expectEqual(@as(?f64, 40.96), try row.get(?f64, 4));
+        try std.testing.expectEqual(@as(?i64, 2), try row.get(?i64, 5));
+        try std.testing.expectEqual(@as(?f64, null), try row.get(?f64, 6));
+        try std.testing.expectEqual(@as(?i64, null), try row.get(?i64, 7));
+        try std.testing.expectEqualStrings("anti-parallel", try row.get([]const u8, 8));
+        try std.testing.expectEqual(@as(i64, 46), try row.get(i64, 9));
+        try std.testing.expectEqual(@as(?i64, 1), try row.get(?i64, 10));
+        try std.testing.expectEqual(@as(?i64, 46), try row.get(?i64, 11));
+        try std.testing.expectEqual(@as(i64, 574), try row.get(i64, 12));
+        try std.testing.expectEqual(null, try result.next());
+    }
+
+    try zmine.postgres.dropSchema(&conn);
+    try expectCount(&conn, "select count(*) from pg_tables where schemaname = current_schema()", 0);
+}

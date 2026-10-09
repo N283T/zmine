@@ -1,7 +1,7 @@
 # Category catalog
 
-Status: **generated and tested. Rows of the selected categories are
-collected and typed from it; no table is created from it yet**.
+Status: **generated and tested. Selected categories are collected, typed,
+and loaded into one table each from it**.
 
 The catalog lists every PDBx/mmCIF category and item, the key items of each
 category, and how zmine stores each item. It is the basis for loading any
@@ -36,6 +36,10 @@ categories and items, and the tests that check the generated data.
 | item `_entity_poly.type` | column `type` | the item name in lower case |
 | item `_atom_site_anisotrop.U[1][1]` | column `u11` | matrix brackets are dropped, as Mine does |
 | item `_symmetry.space_group_name_H-M` | column `space_group_name_h_m` | any other character outside `[a-z0-9_]` becomes `_` |
+
+The entry identifier of every category table is the column `pdbid`. Four
+`pdbx_dcc_*` categories have an item of that name; its column is
+`pdbid_item`.
 
 Every table and column name matches `[a-z0-9_]+` and fits PostgreSQL's
 63-byte identifier limit, so none needs quoting for its spelling. Six
@@ -125,7 +129,9 @@ sample), with no rejected value and no undefined data name.
 ## Keys
 
 Each category records the columns of the dictionary's category key. Together
-with the entry identifier they are the natural primary key of the table.
+with the entry identifier they are the natural primary key of the table. The
+tables do not declare it yet: whether every entry of the archive satisfies
+its keys has not been checked.
 
 ## Comparison with Mine
 
@@ -160,4 +166,5 @@ and also covers the 366 categories Mine does not have.
 - Whether dates with a two-digit year or one-digit month or day, which the
   dictionary's `yyyy-mm-dd` pattern allows, should be accepted.
 - The conversion of the date-time codes.
-- Which categories form the default set.
+- Which categories form the default set. It is empty for now.
+- Whether category tables declare the dictionary's keys as primary keys.

@@ -89,7 +89,7 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
             std.debug.panic("failed to remove real-corpus test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_real_corpus", .{});
-    try zmine.postgres.createSchema(&conn);
+    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
 
     for (expected) |fixture| {
         try importFixture(allocator, &conn, fixture.fixture_name);

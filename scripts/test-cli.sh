@@ -183,3 +183,23 @@ grep -q 'error: batch\[1\]: .*missing.cif: open failed' "$tmp_root/stderr"
 
 expect_exit 2 "$zmine" survey "$fixture"
 grep -q 'survey requires --manifest FILE' "$tmp_root/stderr"
+
+# A selection file is resolved into the printed profile before any work.
+printf '# two categories\n+entity_poly\n+Entity\n' >"$tmp_root/categories.txt"
+"$zmine" profile show --categories "$tmp_root/categories.txt" >"$tmp_root/profile-categories.json"
+grep -q '"categories":\["entity","entity_poly"\],' "$tmp_root/profile-categories.json"
+grep -q '"categories":\[\],' "$tmp_root/profile.json"
+printf '+*\n-atom_site_anisotrop\n' >"$tmp_root/categories-all.txt"
+"$zmine" profile show --categories "$tmp_root/categories-all.txt" >"$tmp_root/profile-all.json"
+[[ $(grep -o '"categories":\[[^]]*\]' "$tmp_root/profile-all.json" | tr ',' '\n' | wc -l) -eq 602 ]] || fail
+
+printf '+entity\n+no_such_category\n' >"$tmp_root/categories-bad.txt"
+expect_exit 2 "$zmine" profile show --categories "$tmp_root/categories-bad.txt"
+grep -q 'categories-bad.txt:2: the category is not in the mmCIF dictionary: +no_such_category' "$tmp_root/stderr"
+printf '+atom_site\n' >"$tmp_root/categories-atoms.txt"
+expect_exit 2 "$zmine" load "$fixture" --categories "$tmp_root/categories-atoms.txt"
+grep -q 'categories-atoms.txt:1: the category is summarized and cannot be loaded as rows: +atom_site' "$tmp_root/stderr"
+expect_exit 3 "$zmine" load "$fixture" --categories "$tmp_root/no-such-file.txt"
+grep -q 'no-such-file.txt: read failed' "$tmp_root/stderr"
+expect_exit 2 "$zmine" inspect "$fixture" --categories "$tmp_root/categories.txt"
+grep -q -- '--categories is only valid with load and profile show' "$tmp_root/stderr"

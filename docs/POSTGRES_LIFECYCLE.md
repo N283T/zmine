@@ -1,13 +1,14 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 9 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 10 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
 `zmine_schema_metadata` contains the single supported schema version. Every
 schema creation, import, replacement, and provenance write verifies that exact
-version. An existing zmine-shaped database without metadata and a database with
-an unknown version both fail closed. A current-version metadata row with
+version, together with the category selection the schema was created with.
+An existing zmine-shaped database without metadata and a database with an
+unknown version both fail closed. A current-version metadata row with
 missing tables is treated as an incomplete/corrupt layout rather than silently
 repaired; the executable never guesses a migration.
 At transaction start, the sink pins unqualified SQL to the caller's current
@@ -19,7 +20,7 @@ different search-path or temporary namespace. A temporary, `pg_catalog`, or
 
 The policy is **rebuild, not migrate**. Any change to the table layout
 increments the schema version, and a binary accepts exactly one version.
-Version 8 and earlier databases are rejected by the current binary. There is
+Version 9 and earlier databases are rejected by the current binary. There is
 no in-place upgrade command and no ordered migration system, by decision
 rather than omission.
 
@@ -31,8 +32,10 @@ maintain. The one thing a rebuild does not reproduce is the import history in
 `zmine_import_run`, `zmine_import_run_block`, and `zmine_import_warning`:
 run identifiers, timestamps, and replaced-block mappings start over.
 
-To rebuild, drop every `zmine_*` table in the target schema, or point the load
-at a new empty schema or database, and load the inputs again. zmine has no
+To rebuild, drop every `zmine_*` table and every category table in the target
+schema, or point the load at a new empty schema or database, and load the
+inputs again. The category tables of a schema are the names listed, separated
+by commas, in `zmine_schema_metadata.categories`. zmine has no
 command that drops an older-version layout; that step is done with PostgreSQL
 tools.
 
@@ -58,7 +61,9 @@ added the case-insensitive block-name uniqueness described below. Version 8
 stores each resolved profile once in `zmine_profile` instead of in every run
 row, and indexes `zmine_block.current_run_id`. None of those adds a derived
 field. Version 9 adds the sheet-order sense columns to
-`zmine_secondary_structure_summary` for profile `core-summary-v4`.
+`zmine_secondary_structure_summary` for profile `core-summary-v4`. Version 10
+adds one table per selected mmCIF category and records the selection in
+`zmine_schema_metadata.categories`.
 
 ## Tables
 
@@ -68,10 +73,58 @@ field. Version 9 adds the sheet-order sense columns to
 | block identity | `zmine_block` |
 | selected source records | `zmine_entry`, `zmine_struct`, `zmine_entity`, `zmine_struct_asym` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_struct_conn_summary`, `zmine_struct_conn_edge`, `zmine_unobserved_summary`, `zmine_composition_summary`, `zmine_nonpoly_summary`, `zmine_assembly_summary`, `zmine_secondary_structure_summary` |
+| selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
 `zmine_block` holds only the block name, its load-stream ordinal, and the run
 that produced its current contents. Every other data table is cascade-owned by
 its block.
+
+### Category tables
+
+A selected category has a table with the category's name in lower case, and
+no prefix. zmine's own tables keep the `zmine_` prefix, which no mmCIF
+category has.
+
+- `pdbid text not null` is the entry identifier. It is the data block name as
+  `zmine_block.block_name` stores it, and references it with
+  `on delete cascade`, so replacing or deleting a block removes its rows from
+  every category table. An index on `pdbid` is the table's only index.
+- Every item of the category in the catalog is a nullable column, in
+  dictionary order, named and typed as in [`CATALOG.md`](CATALOG.md):
+  `text`, `bigint`, `double precision`, `date`, or `boolean`. Four
+  `pdbx_dcc_*` categories have an item itself named `pdbid`; it is stored as
+  `pdbid_item`.
+- CIF `.` and `?` are NULL, and so is an item the block did not report.
+  Provisionally, a value that does not fit its column type is NULL too.
+- There is no primary key and no ordinal column yet. The dictionary's
+  category keys are in the catalog, but whether the archive satisfies them
+  has not been checked.
+- A category the block does not report has no rows for it. A table that
+  exists and has no row for a block therefore means "not reported".
+
+All identifiers are quoted in the statements zmine issues. In queries only
+six columns need quotes, because they are reserved words: `end`, `group`,
+`offset`, and `order`.
+
+### One selection per schema
+
+The selection is fixed when the schema is created and stored, as the
+category names in catalog order separated by commas, in
+`zmine_schema_metadata.categories`. Every later schema check and import
+compares its own selection with the stored one and fails with
+`CategorySelectionMismatch`, changing nothing, when they differ. Changing the
+selection is a schema change and is applied by rebuilding.
+
+This is deliberately the strict choice. Adding a table to a loaded schema
+would leave earlier blocks without rows in it, indistinguishable from blocks
+that do not report the category. It can be relaxed later; a relaxed rule
+could not be tightened without invalidating databases.
+
+Category tables are created with a plain `create table`. If the target
+schema already has a relation with the name of a selected category, schema
+creation fails and creates nothing; an existing relation is never adopted.
+A current-version layout in which a selected category table is missing is
+incomplete and is not repaired.
 
 ### Summary table and column names
 
@@ -257,7 +310,15 @@ load is in progress; it does not take the writer lock described above.
 
 ## Tested failure behavior
 
-- unknown schema versions reject writes without changing metadata or data;
+- unknown schema versions reject writes without changing metadata or data,
+  including a layout from before the selection was stored;
+- a selection other than the stored one rejects schema checks and imports
+  without changing anything;
+- a relation named like a selected category makes schema creation fail and
+  create nothing, and a missing category table makes the layout incomplete;
+- replacing a block removes its rows from every category table, and a failed
+  duplicate import leaves them in place;
+- dropping the schema removes the category tables it was created with;
 - unversioned, incomplete, and cross-namespace layouts fail without being
   adopted or repaired;
 - duplicate `error` preserves the original block;

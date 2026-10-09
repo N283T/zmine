@@ -50,7 +50,7 @@ test "synthetic ingest results round-trip through binary COPY" {
             std.debug.panic("failed to remove synthetic test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_synthetic", .{});
-    try zmine.postgres.createSchema(&conn);
+    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
     try expectAtomSiteColumnsMatchProfile(&conn);
 
     const cif =
@@ -263,7 +263,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectHistoryPruning(&conn);
 }
 
-test "PostgreSQL schema version 8 fails closed under version 9 binary" {
+test "PostgreSQL schema version 9 fails closed under version 10 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -302,9 +302,9 @@ test "PostgreSQL schema version 8 fails closed under version 9 binary" {
             std.debug.panic("failed to remove schema-version test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
-    try zmine.postgres.createSchema(&conn);
+    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 8 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 9 where schema_key = 'zmine'",
         .{},
     );
 
@@ -316,7 +316,7 @@ test "PostgreSQL schema version 8 fails closed under version 9 binary" {
     };
     defer rejected.deinit();
 
-    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,
         zmine.postgres.importResults(
@@ -334,7 +334,7 @@ test "PostgreSQL schema version 8 fails closed under version 9 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 8), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 9), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -357,7 +357,7 @@ test "writers to one schema serialize on the metadata row" {
             std.debug.panic("failed to remove writer-lock test schema: {s}", .{@errorName(err)});
     }
     _ = try writer.exec("set search_path to zmine_test_writer_lock", .{});
-    try zmine.postgres.createSchema(&writer);
+    try zmine.postgres.createSchema(&writer, &zmine.category.Selection.none);
     _ = try writer.exec("set lock_timeout = '200ms'", .{});
 
     // Stand in for another writer that is inside its import transaction.
@@ -467,7 +467,7 @@ test "unversioned PostgreSQL layout fails closed" {
     _ = try conn.exec("set search_path to zmine_test_unversioned_schema", .{});
     _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
 
-    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
 
     {
         var result = try conn.query(
@@ -484,14 +484,15 @@ test "unversioned PostgreSQL layout fails closed" {
     _ = try conn.exec(
         \\create table zmine_schema_metadata (
         \\    schema_key text primary key check (schema_key = 'zmine'),
-        \\    schema_version bigint not null check (schema_version > 0)
+        \\    schema_version bigint not null check (schema_version > 0),
+        \\    categories text not null
         \\)
     , .{});
     _ = try conn.exec(
-        "insert into zmine_schema_metadata values ('zmine', $1)",
+        "insert into zmine_schema_metadata values ('zmine', $1, '')",
         .{zmine.postgres.schema_version},
     );
-    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
     var incomplete = try conn.query("select to_regclass('zmine_entry') is null", .{});
     defer incomplete.deinit();
     const incomplete_row = (try incomplete.next()) orelse return error.MissingIncompleteState;
@@ -545,7 +546,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     }
 
     _ = try conn.exec("set search_path to zmine_test_shadow_target", .{});
-    try zmine.postgres.createSchema(&conn);
+    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
     _ = try conn.exec("set search_path to zmine_test_shadow_front", .{});
     _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
     _ = try conn.exec(
@@ -553,7 +554,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
         .{},
     );
 
-    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
 
     {
         var result = try conn.query(
@@ -575,7 +576,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     defer {
         _ = conn.exec("drop table if exists pg_temp.zmine_block", .{}) catch {};
     }
-    try std.testing.expectError(error.SchemaNamespaceMismatch, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.SchemaNamespaceMismatch, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
 
     {
         var temp_result = try conn.query(
@@ -589,7 +590,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     }
 
     _ = try conn.exec("set search_path to pg_temp, zmine_test_temp_target", .{});
-    try std.testing.expectError(error.ForbiddenTargetSchema, zmine.postgres.createSchema(&conn));
+    try std.testing.expectError(error.ForbiddenTargetSchema, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
 
     var explicit_temp_result = try conn.query(
         \\select
@@ -1005,7 +1006,7 @@ fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8, entry_id: []const u8)
 
 /// Every run made with one resolved profile references the same stored row.
 fn expectSingleStoredProfile(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
-    const canonical = try zmine.profile.canonicalJsonAlloc(allocator, zmine.profile.default_name);
+    const canonical = try zmine.profile.canonicalJsonAlloc(allocator, zmine.profile.default_name, &zmine.category.Selection.none);
     defer allocator.free(canonical);
     const digest = zmine.profile.digestHex(canonical);
 
@@ -1224,4 +1225,5 @@ fn testImportOptions(
 
 test {
     _ = @import("postgres_real_fixture_test.zig");
+    _ = @import("postgres_category_test.zig");
 }

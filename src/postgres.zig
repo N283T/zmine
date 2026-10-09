@@ -1,9 +1,11 @@
-//! Provisional PostgreSQL sink for the database-free M0 ingest results.
+//! Provisional PostgreSQL sink for the database-free ingest results.
 //!
-//! The schema is deliberately small and independent of the legacy Mine
-//! schema. One parsed input, its provenance, warnings, and every contained
-//! block are committed atomically. Record ordinals are zero-based positions in
-//! deterministic ingest-result slices.
+//! zmine's own tables are prefixed `zmine_`. Each selected mmCIF category has
+//! a table named after it, created from the catalog, with the entry
+//! identifier in `pdbid` and one column per item. One parsed input, its
+//! provenance, warnings, and every contained block are committed atomically.
+//! Record ordinals are zero-based positions in deterministic ingest-result
+//! slices.
 
 const std = @import("std");
 const pg = @import("pg");
@@ -11,10 +13,13 @@ const ingest = @import("ingest.zig");
 const profile = @import("profile.zig");
 const atom_site = @import("summary/atom_site.zig");
 const metadata = @import("summary/metadata.zig");
+const catalog = @import("catalog.zig");
+const category_rows = @import("category/rows.zig");
+const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 9;
+pub const schema_version: i64 = 10;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -50,6 +55,9 @@ pub const ImportOptions = struct {
     input_ordinal: ?usize = null,
     first_block_ordinal: usize = 0,
     warnings: []const ImportWarning = &.{},
+    /// The categories the results were collected with. It must equal the
+    /// selection the schema was created with.
+    categories: *const Selection = &Selection.none,
 };
 
 pub const ImportReceipt = struct {
@@ -60,7 +68,8 @@ pub const ImportReceipt = struct {
 const create_metadata_sql =
     \\create table zmine_schema_metadata (
     \\    schema_key text primary key check (schema_key = 'zmine'),
-    \\    schema_version bigint not null check (schema_version > 0)
+    \\    schema_version bigint not null check (schema_version > 0),
+    \\    categories text not null
     \\)
 ;
 
@@ -689,38 +698,157 @@ const copy_import_run_block_sql =
     \\) from stdin binary
 ;
 
-pub fn createSchema(conn: *pg.Conn) !void {
+/// Create the zmine tables and one table per selected category, or verify
+/// that an existing layout has this version and exactly this selection. The
+/// selection of a schema is fixed when it is created; a category table is
+/// never added to or adopted into an existing layout.
+pub fn createSchema(conn: *pg.Conn, selection: *const Selection) !void {
+    const allocator = std.heap.page_allocator;
+    const categories = try selection.textAlloc(allocator);
+    defer allocator.free(categories);
+
     try conn.begin();
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    const state = try inspectSchemaState(conn);
+    const state = try inspectSchemaState(conn, categories, selection.count());
     if (state.has_metadata) {
-        try requireSchemaVersion(conn);
+        try requireSchema(conn, categories);
         if (!state.has_all_data_tables) return error.IncompleteSchema;
+        _ = try conn.exec(create_schema_sql, .{});
     } else {
         // Refuse to assign a version to an unversioned/partially-known layout.
         // A migration must make that decision explicitly.
         if (state.has_any_data_tables) return error.SchemaVersionMissing;
         _ = try conn.exec(create_metadata_sql, .{});
         _ = try conn.exec(
-            "insert into zmine_schema_metadata (schema_key, schema_version) values ('zmine', $1)",
-            .{schema_version},
+            "insert into zmine_schema_metadata (schema_key, schema_version, categories) values ('zmine', $1, $2)",
+            .{ schema_version, @as([]const u8, categories) },
         );
-        try requireSchemaVersion(conn);
+        try requireSchema(conn, categories);
+        _ = try conn.exec(create_schema_sql, .{});
+        // A plain `create table` fails if the target schema already has a
+        // relation named like a selected category.
+        const ddl = try categoryTablesSqlAlloc(allocator, selection);
+        defer allocator.free(ddl);
+        if (ddl.len != 0) _ = try conn.exec(ddl, .{});
     }
-    _ = try conn.exec(create_schema_sql, .{});
     try conn.commit();
 }
 
+/// Drop the zmine tables and the category tables the schema was created with.
 pub fn dropSchema(conn: *pg.Conn) !void {
+    const allocator = std.heap.page_allocator;
     try conn.begin();
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    try requireSchemaVersion(conn);
+    try requireSchema(conn, null);
+    const drop_categories = blk: {
+        var result = try conn.query("select categories from zmine_schema_metadata where schema_key = 'zmine'", .{});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.SchemaVersionMissing;
+        const sql = try dropCategoryTablesSqlAlloc(allocator, try row.get([]const u8, 0));
+        errdefer allocator.free(sql);
+        if (try result.next() != null) return error.InvalidSchemaMetadata;
+        break :blk sql;
+    };
+    defer allocator.free(drop_categories);
+    if (drop_categories.len != 0) _ = try conn.exec(drop_categories, .{});
     _ = try conn.exec(drop_schema_sql, .{});
     try conn.commit();
+}
+
+fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
+    return switch (column_type) {
+        .text => "text",
+        .integer => "bigint",
+        .float => "double precision",
+        .date => "date",
+        .boolean => "boolean",
+    };
+}
+
+/// DDL for the tables of the selected categories. Every identifier comes
+/// from the catalog and matches `[a-z0-9_]+`; all are quoted because a few
+/// are reserved words.
+pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    defer sql.deinit();
+    const writer = &sql.writer;
+    for (catalog.categories, 0..) |category, index| {
+        if (!selection.contains(index)) continue;
+        writer.print(
+            "create table \"{s}\" (\n    " ++ catalog.entry_key_column ++
+                " text not null references zmine_block(block_name) on delete cascade",
+            .{category.name},
+        ) catch return error.OutOfMemory;
+        for (category.items) |*item| {
+            writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), pgTypeName(item.column_type) }) catch
+                return error.OutOfMemory;
+        }
+        writer.print(
+            "\n);\ncreate index on \"{s}\" (" ++ catalog.entry_key_column ++ ");\n",
+            .{category.name},
+        ) catch return error.OutOfMemory;
+    }
+    return sql.toOwnedSlice();
+}
+
+/// `drop table` statements for a stored selection text. A name that is not
+/// a catalog category in its stored spelling is refused, so that nothing
+/// from the database is ever spliced into SQL.
+fn dropCategoryTablesSqlAlloc(allocator: std.mem.Allocator, categories: []const u8) ![]u8 {
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    defer sql.deinit();
+    if (categories.len != 0) {
+        var names = std.mem.splitScalar(u8, categories, ',');
+        while (names.next()) |name| {
+            const index = catalog.findCategoryIndex(name) orelse return error.InvalidSchemaMetadata;
+            if (!std.mem.eql(u8, catalog.categories[index].name, name)) return error.InvalidSchemaMetadata;
+            sql.writer.print("drop table if exists \"{s}\";\n", .{name}) catch return error.OutOfMemory;
+        }
+    }
+    return sql.toOwnedSlice();
+}
+
+/// Room for the longest `copy` statement a category table can need.
+const max_copy_sql_bytes = 8 * 1024;
+const copy_chunk_bytes = 64 * 1024;
+
+fn categoryCopySql(buffer: []u8, table: *const category_rows.Table) ![]const u8 {
+    const category = catalog.categories[table.category];
+    var writer: std.Io.Writer = .fixed(buffer);
+    try writer.print("copy \"{s}\" (" ++ catalog.entry_key_column, .{category.name});
+    for (table.items) |item| try writer.print(", \"{s}\"", .{category.items[item].storedColumn()});
+    try writer.writeAll(") from stdin binary");
+    return writer.buffered();
+}
+
+/// Send tuples that are already in binary COPY layout.
+fn copyTuples(conn: *pg.Conn, sql: []const u8, bytes: []const u8, row_count: u64) !void {
+    // pg.zig encodes rows from column types fixed at compile time. Rows of a
+    // catalog table are encoded while parsing, so open a COPY with no column
+    // types and append the tuples to its buffer, after the header it wrote.
+    var copy = try conn.copyIn(sql, .{});
+    defer copy.deinit();
+    var rest = bytes;
+    while (rest.len != 0) {
+        const chunk = rest[0..@min(rest.len, copy_chunk_bytes)];
+        rest = rest[chunk.len..];
+        try copy._buf.write(chunk);
+        try copy.flush();
+    }
+    try expectCopied(row_count, try copy.finish());
+}
+
+fn copyCategoryTables(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
+    var buffer: [max_copy_sql_bytes]u8 = undefined;
+    for (block.categories.tables) |*table| {
+        if (table.row_count == 0) continue;
+        const sql = categoryCopySql(&buffer, table) catch return error.CopyStatementTooLong;
+        try copyTuples(conn, sql, table.bytes, table.row_count);
+    }
 }
 
 /// Commit one parsed input, its complete resolved provenance, warnings, and all
@@ -733,13 +861,16 @@ pub fn importResults(
     const resolved_profile_json = try profile.canonicalJsonAlloc(
         std.heap.page_allocator,
         options.provenance.profile_name,
+        options.categories,
     );
     defer std.heap.page_allocator.free(resolved_profile_json);
+    const categories = try options.categories.textAlloc(std.heap.page_allocator);
+    defer std.heap.page_allocator.free(categories);
     try conn.begin();
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    try requireSchemaVersion(conn);
+    try requireSchema(conn, categories);
     const run_id = try insertImportRun(conn, options, resolved_profile_json, results.blocks.len);
     try copyImportWarnings(conn, run_id, options.warnings);
     for (results.blocks, 0..) |*block, source_block_ordinal| {
@@ -782,6 +913,7 @@ fn copyBlockWithPolicy(
     try copyStructs(conn, block);
     try copyEntities(conn, block);
     try copyStructAsym(conn, block);
+    try copyCategoryTables(conn, block);
 }
 
 fn insertImportRun(
@@ -910,7 +1042,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
     if (!belongs_to_target) return error.SchemaNamespaceMismatch;
 }
 
-fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
+fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: usize) !SchemaState {
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -952,7 +1084,14 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
         \\    ) = 17
-    , .{});
+        \\    and (
+        \\        select count(*)
+        \\        from unnest(string_to_array($1::text, ',')) as wanted(name)
+        \\        join pg_catalog.pg_class c on c.relname = wanted.name and c.relkind = 'r'
+        \\        join pg_catalog.pg_namespace n
+        \\          on n.oid = c.relnamespace and n.nspname = current_schema()
+        \\    ) = $2::bigint
+    , .{ categories, try toI64(category_count) });
     defer result.deinit();
 
     const row = (try result.next()) orelse return error.MissingSchemaState;
@@ -965,23 +1104,31 @@ fn inspectSchemaState(conn: *pg.Conn) !SchemaState {
     return state;
 }
 
-/// Verifies the schema version and locks the metadata row until the
-/// transaction ends, so that writers to one zmine schema run one at a time.
-fn requireSchemaVersion(conn: *pg.Conn) !void {
+/// Verifies the schema version and, when `categories` is given, that the
+/// schema was created with that selection text. It locks the metadata row
+/// until the transaction ends, so that writers to one zmine schema run one
+/// at a time.
+fn requireSchema(conn: *pg.Conn, categories: ?[]const u8) !void {
+    // The selection is read through the row's JSON form so that a layout
+    // from before the column existed is reported by its version.
     var result = try conn.query(
-        \\select schema_version
-        \\from zmine_schema_metadata
+        \\select
+        \\    schema_version,
+        \\    coalesce(to_jsonb(m) ->> 'categories' = $1::text, $1::text is null)
+        \\from zmine_schema_metadata m
         \\where schema_key = 'zmine'
         \\for update
-    , .{});
+    , .{categories});
     defer result.deinit();
 
     const row = (try result.next()) orelse return error.SchemaVersionMissing;
     const actual = try row.get(i64, 0);
+    const same_selection = try row.get(bool, 1);
     var has_extra = false;
     while (try result.next()) |_| has_extra = true;
     if (has_extra) return error.InvalidSchemaMetadata;
     if (actual != schema_version) return error.UnsupportedSchemaVersion;
+    if (!same_selection) return error.CategorySelectionMismatch;
 }
 
 fn copyImportWarnings(conn: *pg.Conn, run_id: i64, warnings: []const ImportWarning) !void {
@@ -1580,7 +1727,7 @@ test "PostgreSQL sink compiles without opening a connection" {
     if (execute) {
         var conn: pg.Conn = undefined;
         const results: *const ingest.Results = undefined;
-        try createSchema(&conn);
+        try createSchema(&conn, &Selection.none);
         _ = try importResults(&conn, results, .{ .provenance = .{
             .source = "compile-only.cif",
             .profile_name = profile.default_name,
@@ -1588,5 +1735,74 @@ test "PostgreSQL sink compiles without opening a connection" {
             .tool_version = "0.0.0",
         } });
         try dropSchema(&conn);
+    }
+}
+
+test "category table DDL quotes every identifier and types each column" {
+    var selection = Selection.none;
+    try selection.add("pdbx_struct_assembly_gen");
+    try selection.add("pdbx_dcc_density");
+    const sql = try categoryTablesSqlAlloc(std.testing.allocator, &selection);
+    defer std.testing.allocator.free(sql);
+
+    try std.testing.expect(std.mem.indexOf(u8, sql,
+        \\create table "pdbx_struct_assembly_gen" (
+        \\    pdbid text not null references zmine_block(block_name) on delete cascade,
+        \\    "
+    ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    \"asym_id_list\" text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "create index on \"pdbx_struct_assembly_gen\" (pdbid);\n") != null);
+    // An item named like the entry key gets its own column name.
+    try std.testing.expect(std.mem.indexOf(u8, sql, ",\n    \"pdbid_item\" text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "\"pdbid\"") == null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, sql, "create table "));
+
+    const none = try categoryTablesSqlAlloc(std.testing.allocator, &Selection.none);
+    defer std.testing.allocator.free(none);
+    try std.testing.expectEqualStrings("", none);
+}
+
+test "every category's widest copy statement fits the statement buffer" {
+    var buffer: [max_copy_sql_bytes]u8 = undefined;
+    var longest: usize = 0;
+    for (catalog.categories, 0..) |category, index| {
+        const items = try std.testing.allocator.alloc(u16, category.items.len);
+        defer std.testing.allocator.free(items);
+        for (items, 0..) |*item, item_index| item.* = @intCast(item_index);
+        const table: category_rows.Table = .{
+            .category = @intCast(index),
+            .items = items,
+            .row_count = 0,
+            .bytes = &.{},
+        };
+        longest = @max(longest, (try categoryCopySql(&buffer, &table)).len);
+    }
+    try std.testing.expect(longest < max_copy_sql_bytes / 2);
+
+    var items = [_]u16{ 0, 1 };
+    const sql = try categoryCopySql(&buffer, &.{
+        .category = @intCast(catalog.findCategoryIndex("entity").?),
+        .items = &items,
+        .row_count = 0,
+        .bytes = &.{},
+    });
+    try std.testing.expect(std.mem.startsWith(u8, sql, "copy \"entity\" (pdbid, \""));
+    try std.testing.expect(std.mem.endsWith(u8, sql, "\") from stdin binary"));
+}
+
+test "stored selection text is validated before tables are dropped" {
+    const sql = try dropCategoryTablesSqlAlloc(std.testing.allocator, "cell,entity");
+    defer std.testing.allocator.free(sql);
+    try std.testing.expectEqualStrings("drop table if exists \"cell\";\ndrop table if exists \"entity\";\n", sql);
+
+    const empty = try dropCategoryTablesSqlAlloc(std.testing.allocator, "");
+    defer std.testing.allocator.free(empty);
+    try std.testing.expectEqualStrings("", empty);
+
+    for ([_][]const u8{ "cell,", "Entity", "zmine_block", "cell; drop table x" }) |text| {
+        try std.testing.expectError(
+            error.InvalidSchemaMetadata,
+            dropCategoryTablesSqlAlloc(std.testing.allocator, text),
+        );
     }
 }

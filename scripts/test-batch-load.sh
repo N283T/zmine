@@ -90,7 +90,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v4".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|9' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|10' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v4|56' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -140,3 +140,58 @@ cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
 [[ $(($(psql -X -Atqc 'select count(*) from zmine_import_run') - before_runs)) == "$cancel_completed" ]] || fail
 [[ $(($(psql -X -Atqc 'select count(*) from zmine_import_run_block') - before_run_blocks)) == "$cancel_completed" ]] || fail
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run where manifest_source = '$work/cancel-manifest.txt'") == "$cancel_completed" ]] || fail
+
+# Category tables. The selection of a schema is fixed when it is created, so
+# the schema loaded above, which has no category table, refuses a selection.
+cat >"$work/categories.txt" <<'SELECTION'
+# polymer sequence and unit cell
++entity
++entity_poly_seq
++cell
++struct_conn
+SELECTION
+runs_before_mismatch=$(psql -X -Atqc 'select count(*) from zmine_import_run')
+set +e
+./zig-out/bin/zmine load "$root/tests/fixtures/pdb/5pti.cif.gz" --on-conflict replace \
+    --categories "$work/categories.txt" >"$work/mismatch.out" 2>"$work/mismatch.error"
+mismatch_status=$?
+set -e
+[[ $mismatch_status -eq 5 ]] || fail
+grep -q 'CategorySelectionMismatch' "$work/mismatch.error"
+[[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == "$runs_before_mismatch" ]] || fail
+[[ $(psql -X -Atqc "select to_regclass('entity') is null") == t ]] || fail
+
+createdb zmine_categories
+(
+    export PGDATABASE=zmine_categories
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" \
+        --categories "$work/categories.txt" >"$work/category-single.json"
+    grep -q '"blocks_loaded":1' "$work/category-single.json"
+    cat >"$work/category-manifest.txt" <<MANIFEST
+$root/tests/fixtures/pdb/4hhb.cif.gz
+$root/tests/fixtures/pdb/1ubq.cif.gz
+$root/tests/fixtures/pdb/1crn.cif.gz
+MANIFEST
+    ./zig-out/bin/zmine load --manifest "$work/category-manifest.txt" --jobs 2 \
+        --categories "$work/categories.txt" --on-conflict replace >"$work/category-batch.ndjson"
+    tail -n 1 "$work/category-batch.ndjson" | grep -q '"type":"batch_summary".*"succeeded":3.*"database_failed":0'
+
+    [[ $(psql -X -Atqc "select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 'cell,entity,entity_poly_seq,struct_conn' ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity_poly_seq group by pdbid) counts") == '1CRN:46,1UBQ:76,4HHB:287' ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity group by pdbid) counts") == '1CRN:1,1UBQ:2,4HHB:5' ]] || fail
+    [[ $(psql -X -Atqc "select length_a || '|' || angle_beta || '|' || z_pdb from cell where pdbid = '1CRN'") == '40.96|90.77|2' ]] || fail
+    [[ $(psql -X -Atqc "select pg_typeof(length_a) || '|' || pg_typeof(z_pdb) || '|' || pg_typeof(pdbid) from cell limit 1") == 'double precision|bigint|text' ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from cell where length_a_esd is not null") == 0 ]] || fail
+    # 1CRN was loaded twice; replacement left one copy of its rows.
+    [[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1CRN'") == 3 ]] || fail
+    [[ $(psql -X -Atqc "select count(distinct p.profile_id) || '|' || min(p.resolved_profile ->> 'categories') from zmine_import_run r join zmine_profile p using (profile_id)") == '1|["cell", "entity", "entity_poly_seq", "struct_conn"]' ]] || fail
+
+    # The same database refuses a load without the selection.
+    set +e
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/5pti.cif.gz" \
+        >"$work/unselected.out" 2>"$work/unselected.error"
+    unselected_status=$?
+    set -e
+    [[ $unselected_status -eq 5 ]] || fail
+    grep -q 'CategorySelectionMismatch' "$work/unselected.error"
+) || fail

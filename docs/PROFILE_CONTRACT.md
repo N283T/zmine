@@ -1,6 +1,6 @@
 # Provisional profile semantics
 
-Status: **one executable profile; no configuration-file format is selected**.
+Status: **one executable profile, plus a user-chosen category selection**.
 
 Profiles describe what an ingestion run retains or derives. They do not change
 how a retained field or summary is scientifically defined. This separation
@@ -17,6 +17,12 @@ dimensions:
 - raw-data retention, including whether raw `atom_site` rows are kept;
 - target indexes and optional materialized query structures; and
 - optional enrichment record types produced by standalone ZBioKit tools.
+
+The record has a `categories` list: the mmCIF categories loaded as tables,
+in catalog order. It is the one part the user chooses, through a selection
+file, and it is added to the named profile when the record is resolved. The
+profile name therefore identifies the fixed part, and the digest of the
+canonical JSON the whole.
 
 The resolved record, not only the user-facing profile name, is the provenance
 stored for every import run. Two runs with the same resolved record have the
@@ -45,6 +51,7 @@ The current code has one explicit provisional profile, `core-summary-v4`:
 | Dimension | Resolved value |
 | --- | --- |
 | source records | `_entry.id`; `_struct.entry_id`, `.title`, `.pdbx_descriptor`; `_entity.id`, `.type`, `.pdbx_description`; `_struct_asym.id`, `.entity_id`, `.details` |
+| category tables | the categories of the selection file; none without one, because the default set is still empty |
 | derived inputs | selected `_atom_site` numeric/identity items plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
 | derived records | definition-v1 atom facts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md), plus reported connectivity edges and the six non-atom inventories from [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) |
 | raw `atom_site` rows | omitted |
@@ -52,7 +59,8 @@ The current code has one explicit provisional profile, `core-summary-v4`:
 | enrichment | none |
 
 The provisional CLI accepts `--profile core-summary-v4` and prints the fully
-resolved record with `zmine profile show core-summary-v4`. Unknown names fail
+resolved record with `zmine profile show core-summary-v4`, with
+`--categories FILE` including that file's selection. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
 correctness.
@@ -66,11 +74,12 @@ kept resolvable; a database records the resolved profile each run used.
 
 ## 4. Configuration boundary
 
-The first batch surface remains CLI/manifest-first. A later configuration file
-must be passed explicitly rather than discovered through hidden global or
-repository state. Its syntax (for example TOML) is deliberately deferred; the
-resolved semantic record above should be designed first and usable regardless
-of serialization format.
+The surface is CLI/manifest-first. The one configuration file so far is the
+category selection file, a list of signed directives described in
+[`CLI_CONTRACT.md`](CLI_CONTRACT.md#category-selection). It is always passed
+explicitly with `--categories` and never discovered through hidden global or
+repository state. A broader configuration file, and its syntax, remain
+deferred.
 
 Environment variables are reserved for connection/runtime integration such as
 `PG*`, not scientific feature selection. Command-line overrides must be visible
