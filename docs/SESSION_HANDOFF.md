@@ -183,13 +183,16 @@ is too slow or the database holds data that cannot be reproduced.
    the selection is a list of categories in a configuration file (a default
    set plus additions and exclusions). Collection and typing exist. In
    order:
-   - Run `zmine survey` over the full mirror (three manifests, because a
-     manifest holds at most 100,000 inputs) and decide from it what happens
-     to values that do not fit their column type, which date spellings are
-     accepted, whether retained results need a byte bound, and the default
-     category set.
+   - The survey of the full mirror ran on 2026-10-09
+     (`MIRROR_SMOKE.md`): 232 categories, 1.47 billion rows, 147 GiB as
+     tuples, no value rejected for its type, no undefined data name.
+     `atom_site_anisotrop` is half of the bytes and `pdbx_poly_seq_scheme` a
+     further fifth. Still to decide with the owner from it: the default
+     category set, whether a rejected value becomes an import warning or
+     rejects the entry, and whether the pipeline needs a byte bound on
+     retained results (one entry holds up to 107 MiB of category rows).
    - Tables, COPY, the selection file, profile provenance, and schema
-     version 10 exist.
+     version 11 exist.
    - Measure a full-mirror load with the chosen selection. A 2,000-entry
      sample (`MIRROR_SMOKE.md`) puts every category but
      `atom_site_anisotrop` at roughly four times the load time of no

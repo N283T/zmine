@@ -198,6 +198,74 @@ The largest tables are now `zmine_struct_asym` (455 MB),
 `zmine_struct_conn_edge` (296 MB), and `zmine_entity` (182 MB), which hold
 source records and reported edges rather than provenance.
 
+## Full-mirror category survey
+
+On 2026-10-09 `zmine survey` read the complete legacy inventory with every
+category selected except `atom_site`, to learn what the archive holds per
+category and whether its values fit the catalog's column types. It is one
+run and an engineering observation.
+
+Conditions: revision `260522e`, `zig build -Doptimize=ReleaseFast`,
+dictionary 5.410, `--jobs 8`, the machine and inventory of the full-mirror
+load above, split in sorted order into manifests of 100,000, 100,000, and
+50,059 paths, with the three documents merged by summing counts and taking
+maxima. Other builds and tests ran on the machine at the same time, so the
+times are upper bounds.
+
+| Measure | Result |
+| --- | ---: |
+| inputs surveyed / failed | 250,059 / 0 |
+| categories that occur, of 604 in the catalog | 232 |
+| items that occur, of 6,766 | 2,604 |
+| category rows | 1,470,179,212 |
+| bytes of those rows as binary COPY tuples | 158,033,592,933 (147.2 GiB) |
+| mean category tables per entry | 69.7 |
+| values rejected for their column type | 0 |
+| data names the catalog does not define | 0 |
+| wall time (three surveys summed) | 740.4 s (12.3 min) |
+| user CPU time | 4,850 s |
+| peak RSS per survey | 764 to 1,218 MiB |
+
+Every present value fitted its column: 11.3 billion text values were valid
+UTF-8 without NUL, and 2.04 billion integers, 3.17 billion floats, 1.40
+million dates, and 130,460 booleans parsed under the rules in
+[`CATALOG.md`](CATALOG.md#typed-values). In particular every date has a
+four-digit year and two-digit month and day, and every boolean is `YES` or
+`NO`. The release binary was checked separately to report each kind of
+rejection on a synthetic input.
+
+The ten largest categories hold 90% of the bytes:
+
+| Category | Entries with it | Rows | GiB | Largest entry, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| `atom_site_anisotrop` | 32.8% | 497,204,917 | 72.88 | 106.1 |
+| `pdbx_poly_seq_scheme` | 100.0% | 313,920,755 | 26.78 | 68.5 |
+| `chem_comp_bond` | 99.6% | 105,294,475 | 5.84 | 0.2 |
+| `entity_poly_seq` | 100.0% | 157,841,743 | 5.74 | 4.6 |
+| `chem_comp_atom` | 99.6% | 108,666,217 | 5.10 | 0.2 |
+| `pdbx_nonpoly_scheme` | 88.0% | 63,563,268 | 4.20 | 1.6 |
+| `pdbx_unobs_or_zero_occ_residues` | 80.7% | 42,601,802 | 3.89 | 18.7 |
+| `struct_conn` | 66.1% | 17,336,328 | 3.59 | 4.9 |
+| `pdbx_unobs_or_zero_occ_atoms` | 45.1% | 31,823,628 | 3.41 | 73.3 |
+| `ndb_struct_na_base_pair_step` | 7.6% | 4,381,171 | 1.64 | 2.8 |
+
+- `atom_site_anisotrop` has one row per atom of the entries that report
+  anisotropic displacement, and is half of everything. Without it the
+  archive is 972,974,295 rows and 74.3 GiB in 231 categories. Without the
+  next eight as well it is 131,926,079 rows and 15.7 GiB in 223 categories.
+- Apart from `atom_site_anisotrop`, the 231 categories all have a table in
+  `pdb-mine-builder`, compared without regard to letter case. Its other 19
+  tables are the ones PDBj derives and three `pdbx_sifts_*` categories that
+  these archive files do not contain.
+- 35 categories occur in at least 90% of the entries, 30 in 50 to 90%, 39 in
+  10 to 50%, 52 in 1 to 10%, and 76 in fewer than 1%.
+
+Category rows held for one entry, which bound what the pipeline retains per
+parsed result: 632 KB on average, more than 1 MiB for 33,854 entries, more
+than 16 MiB for 212, more than 64 MiB for 40, and 106.6 MiB at most (`4pth`,
+almost all of it `atom_site_anisotrop`). With eight jobs up to 128 results
+are retained.
+
 ## Category load calibration
 
 On 2026-10-09 a 2,000-entry sample, every 125th path of the sorted inventory,
