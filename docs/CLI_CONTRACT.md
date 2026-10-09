@@ -69,8 +69,11 @@ everything but that category.
 `atom_site` cannot be added: it is summarized, not stored as rows. `+*` does
 not include it.
 
-**Provisional:** the default set is empty until one has been chosen, so a
-load without `--categories` creates no category table.
+The default set is the 224 categories that occur in the PDB archive without
+the eight listed in [`CATALOG.md`](CATALOG.md#default-set), which are
+per-atom or per-residue listings and copies of chemical component
+definitions. `zmine profile show` prints it. A category of the eight is
+loaded by adding it, for example `+pdbx_poly_seq_scheme`.
 
 A file that cannot be read is an input error (exit 3). A line without a sign
 or a name, a name that is not in the mmCIF dictionary, and `+atom_site` are

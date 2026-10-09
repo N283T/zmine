@@ -131,6 +131,41 @@ occur in 1.47 billion rows, no value was rejected for its column type, and
 no data name was undefined. The numbers are in
 [`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-category-survey).
 
+## Default set
+
+Without a selection file, and as the set a selection file starts from, zmine
+loads every category that occurs in the PDB archive except these eight:
+
+| Excluded category | Rows in the archive | GiB as tuples | Why |
+| --- | ---: | ---: | --- |
+| `atom_site_anisotrop` | 497,204,917 | 72.88 | one row per atom |
+| `pdbx_poly_seq_scheme` | 313,920,755 | 26.78 | one row per polymer residue |
+| `entity_poly_seq` | 157,841,743 | 5.74 | one row per sequence position; `entity_poly` has the sequence as one string |
+| `pdbx_nonpoly_scheme` | 63,563,268 | 4.20 | one row per non-polymer residue, waters included |
+| `pdbx_unobs_or_zero_occ_residues` | 42,601,802 | 3.89 | one row per unobserved residue |
+| `pdbx_unobs_or_zero_occ_atoms` | 31,823,628 | 3.41 | one row per unobserved atom |
+| `chem_comp_atom` | 108,666,217 | 5.10 | each entry's copy of its components' atoms |
+| `chem_comp_bond` | 105,294,475 | 5.84 | each entry's copy of its components' bonds |
+
+That leaves 224 categories, 149 million rows and 19.3 GiB of the archive's
+1.47 billion rows and 147.2 GiB. The eight are loaded on request by adding
+them in a selection file. Categories of the dictionary that the archive does
+not use are not in the default set either, so that a default database has no
+table that is always empty; `+*` adds them.
+
+The list is `src/category/default_set.zig`, generated from survey documents
+and committed:
+
+```sh
+python3 tools/catalog/generate_default_set.py a.json b.json c.json \
+    > src/category/default_set.zig
+```
+
+It was generated from the survey of 250,059 entries on 2026-10-09
+([`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-category-survey)). A
+category that first appears in a later archive release is not in the default
+set until the list is regenerated.
+
 ## Keys
 
 Each category records the columns of the dictionary's category key. Together
@@ -173,6 +208,4 @@ and also covers the 366 categories Mine does not have.
   dictionary's `yyyy-mm-dd` pattern allows, do not occur in the archive and
   stay rejected.
 - The conversion of the date-time codes.
-- Which categories form the default set. It is empty for now. The survey
-  gives each category's frequency and size.
 - Whether category tables declare the dictionary's keys as primary keys.

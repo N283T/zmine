@@ -12,9 +12,10 @@ is a standalone-first member of the
 > mirror loads in about twelve minutes. General category loading with user
 > selection, the second goal below, works end to end: the categories named in
 > a selection file are read and typed from a dictionary-derived catalog and
-> loaded into one table each. The default set is still empty, the load time
-> with many categories has not been measured, and four earlier hand-wired
-> record tables are still loaded alongside. The CLI and database schema are
+> loaded into one table each, and without such a file a default set of 224
+> categories is loaded. A full-mirror load with category tables has not been
+> measured yet, and four earlier hand-wired record tables are still loaded
+> alongside. The CLI and database schema are
 > not a stable release surface.
 
 ## Goals
