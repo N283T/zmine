@@ -134,8 +134,10 @@ columns. Source rows are stored in the tables of the selected categories,
 where an absent item, `.`, and `?` are all SQL NULL.
 
 Initial identity decision: a block is identified by its CIF data block name,
-compared ASCII case-insensitively, and nothing else. `_entry.id` is a stored
-source value, and no identifier normalization is applied. Replacement is
+compared ASCII case-insensitively, and nothing else. Since schema version 15
+that identity is stored as `pdbid`, the name in lower case, which is the
+entry key of every table. `_entry.id` is a stored source value, and no other
+identifier normalization is applied. Replacement is
 unconditional last-commit-wins, and writers to one schema are serialized. The
 details are in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#block-identity).
 

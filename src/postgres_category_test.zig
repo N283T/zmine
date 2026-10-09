@@ -207,7 +207,7 @@ test "selected categories load into typed tables named after them" {
     try std.testing.expectEqual(@as(usize, 2), receipt.warnings);
     {
         var result = try conn.query(
-            \\select ordinal, code, message, block_name, data_name, occurrences,
+            \\select ordinal, code, message, pdbid, data_name, occurrences,
             \\       line_number, column_number
             \\from zmine_import_warning
             \\where run_id = $1
@@ -221,7 +221,7 @@ test "selected categories load into typed tables named after them" {
             "1 value(s) do not fit column type boolean and were stored as NULL; first: maybe",
             try rejected.get([]const u8, 2),
         );
-        try std.testing.expectEqualStrings("CAT1", try rejected.get([]const u8, 3));
+        try std.testing.expectEqualStrings("cat1", try rejected.get([]const u8, 3));
         try std.testing.expectEqualStrings("_em_specimen.shadowing_applied", try rejected.get([]const u8, 4));
         try std.testing.expectEqual(@as(i64, 1), try rejected.get(i64, 5));
         try std.testing.expectEqual(@as(?i64, 13), try rejected.get(?i64, 6));
@@ -229,7 +229,7 @@ test "selected categories load into typed tables named after them" {
         // Both spellings of one undefined name share a warning.
         const undefined_name = (try result.next()) orelse return error.MissingWarningRow;
         try std.testing.expectEqualStrings(zmine.postgres.undefined_data_name_code, try undefined_name.get([]const u8, 1));
-        try std.testing.expectEqualStrings("CAT1", try undefined_name.get([]const u8, 3));
+        try std.testing.expectEqualStrings("cat1", try undefined_name.get([]const u8, 3));
         try std.testing.expectEqualStrings("_local_note.text", try undefined_name.get([]const u8, 4));
         try std.testing.expectEqual(@as(i64, 2), try undefined_name.get(i64, 5));
         try std.testing.expectEqual(@as(?i64, null), try undefined_name.get(?i64, 6));
@@ -243,7 +243,7 @@ test "selected categories load into typed tables named after them" {
         , .{});
         defer result.deinit();
         const row = (try result.next()) orelse return error.MissingEntityRow;
-        try std.testing.expectEqualStrings("CAT1", try row.get([]const u8, 0));
+        try std.testing.expectEqualStrings("cat1", try row.get([]const u8, 0));
         try std.testing.expectEqualStrings("1", try row.get([]const u8, 1));
         try std.testing.expectEqualStrings("polymer", try row.get([]const u8, 2));
         try std.testing.expectEqual(@as(?f64, 1234.5), try row.get(?f64, 3));
@@ -379,6 +379,111 @@ test "selected categories load into typed tables named after them" {
     try expectCount(&conn, "select count(*) from pg_tables where schemaname = current_schema()", 0);
 }
 
+const mixed_case_input =
+    \\data_1AbC
+    \\_cell.entry_id 1AbC
+    \\_cell.length_a wide
+    \\_local_note.text hello
+    \\_entity.id 1
+    \\_entity.type polymer
+    \\loop_
+    \\_struct_conn.id
+    \\_struct_conn.conn_type_id
+    \\_struct_conn.ptnr1_label_asym_id
+    \\_struct_conn.ptnr2_label_asym_id
+    \\c1 disulf B A
+    \\loop_
+    \\_atom_site.id
+    \\_atom_site.pdbx_PDB_model_num
+    \\_atom_site.label_alt_id
+    \\1 1 .
+    \\
+;
+
+/// The one live block has the key `1abc` and this spelling of its name, as
+/// does the history row of the run that produced it.
+fn expectMixedCaseBlock(conn: *pg.Conn, block_name: []const u8) !void {
+    var result = try conn.query(
+        \\select b.pdbid, b.block_name, rb.block_name
+        \\from zmine_block b
+        \\join zmine_import_run_block rb on rb.run_id = b.current_run_id
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingBlockRow;
+    try std.testing.expectEqualStrings("1abc", try row.get([]const u8, 0));
+    try std.testing.expectEqualStrings(block_name, try row.get([]const u8, 1));
+    try std.testing.expectEqualStrings(block_name, try row.get([]const u8, 2));
+    try std.testing.expectEqual(null, try result.next());
+}
+
+test "every table carries the lower-case entry key of a block named in upper case" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-key-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_key", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_key cascade", .{}) catch |err|
+            std.debug.panic("failed to remove category key test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_key", .{});
+
+    const selection = try select(&.{ "cell", "entity", "struct_conn" });
+    try zmine.postgres.createSchema(&conn, &selection);
+
+    var mixed = try ingestText(allocator, &selection, mixed_case_input);
+    defer mixed.deinit();
+    const receipt = try zmine.postgres.importResults(&conn, &mixed, importOptions(&selection, .@"error"));
+    try std.testing.expectEqual(@as(usize, 2), receipt.warnings);
+
+    // A query by the lower-case key finds every row the block produced, and
+    // no row carries another spelling.
+    const keyed_tables = [_]struct { []const u8, i64 }{
+        .{ "cell", 1 },
+        .{ "entity", 1 },
+        .{ "struct_conn", 1 },
+        .{ "zmine_atom_site_summary", 1 },
+        .{ "zmine_struct_conn_summary", 1 },
+        .{ "zmine_struct_conn_edge", 1 },
+        .{ "zmine_unobserved_summary", 1 },
+        .{ "zmine_composition_summary", 1 },
+        .{ "zmine_nonpoly_summary", 1 },
+        .{ "zmine_assembly_summary", 1 },
+        .{ "zmine_secondary_structure_summary", 1 },
+        .{ "zmine_import_warning", 2 },
+    };
+    inline for (keyed_tables) |table| {
+        try expectCount(&conn, "select count(*) from " ++ table[0] ++ " where pdbid = '1abc'", table[1]);
+        try expectCount(&conn, "select count(*) from " ++ table[0] ++ " where pdbid is distinct from '1abc'", 0);
+    }
+    try expectMixedCaseBlock(&conn, "1AbC");
+    // An item that repeats the entry identifier keeps the file's spelling.
+    try expectCount(&conn, "select count(*) from cell where pdbid = '1abc' and entry_id = '1AbC'", 1);
+
+    // A name that differs only in letter case is the same entry.
+    var respelled = try ingestText(allocator, &selection, "data_1ABC\n_entity.id 2\n_entity.type water\n");
+    defer respelled.deinit();
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &respelled, importOptions(&selection, .@"error")),
+    );
+    try std.testing.expect(conn.err.?.isUnique());
+    try expectMixedCaseBlock(&conn, "1AbC");
+    try expectCount(&conn, "select count(*) from entity where pdbid = '1abc' and id = '1'", 1);
+
+    // Replacement keeps the key, takes the new spelling of the name, and
+    // removes the rows stored under the key.
+    _ = try zmine.postgres.importResults(&conn, &respelled, importOptions(&selection, .replace));
+    try expectMixedCaseBlock(&conn, "1ABC");
+    try expectCount(&conn, "select count(*) from entity where pdbid = '1abc' and id = '2'", 1);
+    try expectCount(&conn, "select count(*) from entity", 1);
+    try expectCount(&conn, "select count(*) from cell", 0);
+    try expectCount(&conn, "select count(*) from struct_conn", 0);
+    try expectCount(&conn, "select count(*) from zmine_struct_conn_edge", 0);
+    try expectCount(&conn, "select count(*) from zmine_atom_site_summary", 0);
+    try expectCount(&conn, "select count(*) from zmine_composition_summary where pdbid = '1abc'", 1);
+}
+
 test "a relation named like a selected category is never adopted" {
     const allocator = std.testing.allocator;
     var conn = try openConnection(allocator, "zmine-category-conflict-test");
@@ -503,7 +608,7 @@ test "real fixtures load every category with the counts that were collected" {
                 "select count(*)::int8 from \"{s}\" where pdbid = $1",
                 .{zmine.catalog.categories[table.category].name},
             );
-            var result = try conn.query(sql, .{@as([]const u8, block.name)});
+            var result = try conn.query(sql, .{@as([]const u8, block.pdbid)});
             defer result.deinit();
             const row = (try result.next()) orelse return error.MissingCountRow;
             try std.testing.expectEqual(@as(i64, @intCast(table.row_count)), try row.get(i64, 0));
@@ -517,19 +622,19 @@ test "real fixtures load every category with the counts that were collected" {
     {
         var result = try conn.query(
             \\select
-            \\    (select formula_weight from entity where pdbid = '1CRN'),
-            \\    (select pdbx_number_of_molecules from entity where pdbid = '1CRN'),
-            \\    (select details from entity where pdbid = '1CRN'),
-            \\    (select recvd_initial_deposition_date::text from pdbx_database_status where pdbid = '1CRN'),
-            \\    (select length_a from cell where pdbid = '1CRN'),
-            \\    (select z_pdb from cell where pdbid = '1CRN'),
-            \\    (select length_a_esd from cell where pdbid = '1CRN'),
-            \\    (select "offset" from struct_sheet_order where pdbid = '1CRN'),
-            \\    (select sense from struct_sheet_order where pdbid = '1CRN'),
-            \\    (select count(*) from entity_poly_seq where pdbid = '1CRN')::int8,
-            \\    (select min(num) from entity_poly_seq where pdbid = '1CRN'),
-            \\    (select max(num) from entity_poly_seq where pdbid = '1CRN'),
-            \\    (select count(*) from pdbx_poly_seq_scheme where pdbid = '4HHB')::int8
+            \\    (select formula_weight from entity where pdbid = '1crn'),
+            \\    (select pdbx_number_of_molecules from entity where pdbid = '1crn'),
+            \\    (select details from entity where pdbid = '1crn'),
+            \\    (select recvd_initial_deposition_date::text from pdbx_database_status where pdbid = '1crn'),
+            \\    (select length_a from cell where pdbid = '1crn'),
+            \\    (select z_pdb from cell where pdbid = '1crn'),
+            \\    (select length_a_esd from cell where pdbid = '1crn'),
+            \\    (select "offset" from struct_sheet_order where pdbid = '1crn'),
+            \\    (select sense from struct_sheet_order where pdbid = '1crn'),
+            \\    (select count(*) from entity_poly_seq where pdbid = '1crn')::int8,
+            \\    (select min(num) from entity_poly_seq where pdbid = '1crn'),
+            \\    (select max(num) from entity_poly_seq where pdbid = '1crn'),
+            \\    (select count(*) from pdbx_poly_seq_scheme where pdbid = '4hhb')::int8
         , .{});
         defer result.deinit();
         const row = (try result.next()) orelse return error.MissingSpotCheckRow;

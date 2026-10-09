@@ -91,9 +91,12 @@ selection differs fails as a database error (exit 5,
 
 A block is identified by its data block name, compared ASCII
 case-insensitively. An input that opens the same name twice is a parse error
-(exit 4) for both `inspect` and `load`, before any database work.
+(exit 4) for both `inspect` and `load`, before any database work. The
+database keys every table by `pdbid`, the name with ASCII letters
+lower-cased, so the block `1ABC` is queried as `pdbid = '1abc'`; JSON output
+reports the name as written.
 
-Loading a block whose name is already in the database fails by default.
+Loading a block whose `pdbid` is already in the database fails by default.
 `--on-conflict replace` performs a whole-block delete and binary COPY
 replacement in one transaction; a failed replacement restores the previous
 block. It is valid only for `load`. Replacement is unconditional: zmine does
@@ -164,7 +167,7 @@ same path and input.
 A database failure that PostgreSQL itself reported is followed by its
 SQLSTATE, message, and detail, for example
 `operation failed (PG): 23505 duplicate key value violates unique constraint
-"entity_pkey": Key (pdbid, id)=(1ABC, 1) already exists.` An input whose rows
+"entity_pkey": Key (pdbid, id)=(1abc, 1) already exists.` An input whose rows
 break a category key fails this way, with exit 5, and nothing of it is
 loaded.
 

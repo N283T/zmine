@@ -96,7 +96,11 @@ const StructAsymRow = struct {
 
 pub const BlockResult = struct {
     allocator: std.mem.Allocator,
+    /// The data block name as written.
     name: []u8,
+    /// The entry key: `name` with ASCII letters lower-cased, the folding the
+    /// parser compares block names with.
+    pdbid: []u8,
     atom_summary: ?atom_site.Result,
     metadata_summary: metadata.Result,
     /// Rows of the selected categories; empty without a selection.
@@ -105,6 +109,7 @@ pub const BlockResult = struct {
     pub fn deinit(self: *BlockResult) void {
         self.categories.deinit();
         self.metadata_summary.deinit();
+        self.allocator.free(self.pdbid);
         self.allocator.free(self.name);
         self.* = undefined;
     }
@@ -477,6 +482,7 @@ const LoopContext = struct {
 const BlockBuilder = struct {
     allocator: std.mem.Allocator,
     name: ?[]u8,
+    pdbid: ?[]u8,
     /// Retained until the block ends, when the composition summary joins
     /// every `struct_asym` row to its entity.
     entities: std.ArrayListUnmanaged(EntityRow) = .empty,
@@ -509,13 +515,16 @@ const BlockBuilder = struct {
     fn init(allocator: std.mem.Allocator, name: []const u8, options: Options) !BlockBuilder {
         const owned_name = try allocator.dupe(u8, name);
         errdefer allocator.free(owned_name);
+        const pdbid = try std.ascii.allocLowerString(allocator, name);
+        errdefer allocator.free(pdbid);
         return .{
             .allocator = allocator,
             .name = owned_name,
+            .pdbid = pdbid,
             .atom_accumulator = atom_site.Accumulator.init(allocator),
             .metadata_accumulator = metadata.Accumulator.init(allocator),
             .categories = if (options.categories) |selection|
-                try category_rows.Collector.init(allocator, selection, name)
+                try category_rows.Collector.init(allocator, selection, pdbid)
             else
                 null,
         };
@@ -524,6 +533,7 @@ const BlockBuilder = struct {
     fn deinit(self: *BlockBuilder) void {
         if (self.categories) |*categories| categories.deinit();
         if (self.name) |name| self.allocator.free(name);
+        if (self.pdbid) |pdbid| self.allocator.free(pdbid);
         for (self.entities.items) |*entity| entity.deinit(self.allocator);
         self.entities.deinit(self.allocator);
         for (self.struct_asym.items) |*asym| asym.deinit(self.allocator);
@@ -757,10 +767,13 @@ const BlockBuilder = struct {
         errdefer categories.deinit();
         const name = self.name.?;
         self.name = null;
+        const pdbid = self.pdbid.?;
+        self.pdbid = null;
 
         return .{
             .allocator = self.allocator,
             .name = name,
+            .pdbid = pdbid,
             .atom_summary = if (self.saw_atom_site) self.atom_accumulator.result() else null,
             .metadata_summary = metadata_summary,
             .categories = categories,
@@ -1240,6 +1253,44 @@ test "multiple blocks return independent owned results" {
     try std.testing.expectEqual(@as(u64, 1), two.row_count.?);
     try std.testing.expectEqual(@as(u64, 0), two.polymer_row_count);
     try std.testing.expectEqual(@as(u64, 1), two.water_row_count);
+}
+
+test "the entry key lower-cases ASCII letters only and category tuples carry it" {
+    // `\xc3\x89` is U+00C9; its lower-case form would be `\xc3\xa9`.
+    const input = "data_1AbC_Z9\xc3\x89\n_entity.id 1\nloop_\n_struct_asym.id\nA\nB\n";
+    var selection = Selection.none;
+    try selection.add("entity");
+    try selection.add("struct_asym");
+    var reader = std.Io.Reader.fixed(input);
+    var results = try expectResults(try ingestReaderWithOptions(
+        std.testing.allocator,
+        &reader,
+        "case.cif",
+        .{ .categories = &selection },
+    ));
+    defer results.deinit();
+
+    const block = &results.blocks[0];
+    try std.testing.expectEqualStrings("1AbC_Z9\xc3\x89", block.name);
+    try std.testing.expectEqualStrings("1abc_z9\xc3\x89", block.pdbid);
+
+    try std.testing.expectEqual(@as(usize, 2), block.categories.tables.len);
+    for (block.categories.tables) |*table| {
+        var rows = table.reader();
+        var row_count: u64 = 0;
+        while (rows.nextRow()) |field_count| : (row_count += 1) {
+            try std.testing.expectEqualStrings(block.pdbid, rows.nextField().?);
+            for (1..field_count) |_| _ = rows.nextField();
+        }
+        try std.testing.expectEqual(table.row_count, row_count);
+    }
+
+    // Without a selection the key is still computed.
+    var plain_reader = std.Io.Reader.fixed("data_UPPER\n_entity.id 1\n");
+    var plain = try expectResults(try ingestReader(std.testing.allocator, &plain_reader, "plain.cif"));
+    defer plain.deinit();
+    try std.testing.expectEqualStrings("UPPER", plain.blocks[0].name);
+    try std.testing.expectEqualStrings("upper", plain.blocks[0].pdbid);
 }
 
 test "parser and typed summary diagnostics have distinct outcome tags" {

@@ -1,8 +1,9 @@
 //! Provisional PostgreSQL sink for the database-free ingest results.
 //!
 //! zmine's own tables are prefixed `zmine_`. Each selected mmCIF category has
-//! a table named after it, created from the catalog, with the entry
-//! identifier in `pdbid` and one column per item. One parsed input, its
+//! a table named after it, created from the catalog, with one column per
+//! item. Every table that belongs to an entry carries its key in `pdbid`, the
+//! data block name in lower case. One parsed input, its
 //! provenance, warnings, and every contained block are committed atomically.
 //! Block and warning ordinals are zero-based positions in deterministic
 //! ingest-result and warning slices.
@@ -19,14 +20,15 @@ const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 14;
+pub const schema_version: i64 = 15;
 
-/// Blocks are identified by their data block name compared ASCII
-/// case-insensitively, as CIF block codes are.
+/// Blocks are identified by `pdbid`, their data block name with ASCII
+/// letters lower-cased, so names that differ only in letter case are one
+/// block, as CIF block codes are.
 pub const ConflictPolicy = enum {
     /// Preserve the existing PostgreSQL uniqueness error on a duplicate block.
     @"error",
-    /// Delete and reinsert the named block in one transaction.
+    /// Delete and reinsert the block in one transaction.
     replace,
 };
 
@@ -47,8 +49,9 @@ pub const ImportWarning = struct {
     code: []const u8,
     message: []const u8,
     location: ?WarningLocation = null,
-    /// The block the warning is about; null for the input as a whole.
-    block_name: ?[]const u8 = null,
+    /// The entry key of the block the warning is about, in lower case as
+    /// `ingest.BlockResult.pdbid` is; null for the input as a whole.
+    pdbid: ?[]const u8 = null,
     /// The mmCIF data name the warning is about, if it is about one.
     data_name: ?[]const u8 = null,
     /// How many times the condition occurred; `location` is the first.
@@ -114,16 +117,15 @@ pub const create_schema_sql =
     \\    check ((manifest_source is null) = (input_ordinal is null))
     \\);
     \\create table if not exists zmine_block (
-    \\    block_name text primary key,
+    \\    pdbid text primary key,
+    \\    block_name text not null,
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
     \\);
     \\create index if not exists zmine_block_current_run_id_idx
     \\    on zmine_block (current_run_id);
-    \\create unique index if not exists zmine_block_name_ci_key
-    \\    on zmine_block (lower(block_name collate "C"));
     \\create table if not exists zmine_atom_site_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    row_count bigint not null check (row_count >= 0),
     \\    model_count_state text not null check (model_count_state in ('present', 'unknown')),
     \\    model_count bigint,
@@ -268,7 +270,7 @@ pub const create_schema_sql =
     \\    )
     \\);
     \\create table if not exists zmine_struct_conn_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    state text not null check (state in ('not_reported', 'reported')),
     \\    row_count bigint check (row_count >= 0),
     \\    covalent_row_count bigint not null check (covalent_row_count >= 0),
@@ -289,7 +291,7 @@ pub const create_schema_sql =
     \\    check (partner3_row_count <= coalesce(row_count, 0))
     \\);
     \\create table if not exists zmine_struct_conn_edge (
-    \\    block_name text not null references zmine_block(block_name) on delete cascade,
+    \\    pdbid text not null references zmine_block(pdbid) on delete cascade,
     \\    conn_type text not null check (conn_type in (
     \\        'covalent', 'disulfide', 'metal_coordination',
     \\        'hydrogen_bond', 'other_or_unreported'
@@ -297,11 +299,11 @@ pub const create_schema_sql =
     \\    label_asym_id_a text not null,
     \\    label_asym_id_b text not null,
     \\    row_count bigint not null check (row_count > 0),
-    \\    primary key (block_name, conn_type, label_asym_id_a, label_asym_id_b),
+    \\    primary key (pdbid, conn_type, label_asym_id_a, label_asym_id_b),
     \\    check (label_asym_id_a <= label_asym_id_b)
     \\);
     \\create table if not exists zmine_unobserved_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    residue_state text not null check (residue_state in ('not_reported', 'reported')),
     \\    residue_row_count bigint check (residue_row_count >= 0),
     \\    residue_unobserved_row_count bigint not null check (residue_unobserved_row_count >= 0),
@@ -338,7 +340,7 @@ pub const create_schema_sql =
     \\    )
     \\);
     \\create table if not exists zmine_composition_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    entity_state text not null check (entity_state in ('not_reported', 'reported')),
     \\    entity_row_count bigint check (entity_row_count >= 0),
     \\    entity_polymer_row_count bigint not null check (entity_polymer_row_count >= 0),
@@ -400,7 +402,7 @@ pub const create_schema_sql =
     \\    )
     \\);
     \\create table if not exists zmine_nonpoly_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    entity_mapping_state text not null check (entity_mapping_state in ('not_reported', 'reported')),
     \\    entity_mapping_row_count bigint check (entity_mapping_row_count >= 0),
     \\    scheme_state text not null check (scheme_state in ('not_reported', 'reported')),
@@ -423,7 +425,7 @@ pub const create_schema_sql =
     \\    )
     \\);
     \\create table if not exists zmine_assembly_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    assembly_state text not null check (assembly_state in ('not_reported', 'reported')),
     \\    assembly_row_count bigint check (assembly_row_count >= 0),
     \\    assembly_gen_state text not null check (assembly_gen_state in ('not_reported', 'reported')),
@@ -435,7 +437,7 @@ pub const create_schema_sql =
     \\    check ((operator_list_state = 'reported') = (operator_list_row_count is not null))
     \\);
     \\create table if not exists zmine_secondary_structure_summary (
-    \\    block_name text primary key references zmine_block(block_name) on delete cascade,
+    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    struct_conf_state text not null check (struct_conf_state in ('not_reported', 'reported')),
     \\    struct_conf_row_count bigint check (struct_conf_row_count >= 0),
     \\    struct_sheet_state text not null check (struct_sheet_state in ('not_reported', 'reported')),
@@ -471,7 +473,7 @@ pub const create_schema_sql =
     \\    ordinal bigint not null check (ordinal >= 0),
     \\    code text not null,
     \\    message text not null,
-    \\    block_name text,
+    \\    pdbid text,
     \\    data_name text,
     \\    occurrences bigint not null check (occurrences >= 1),
     \\    line_number bigint,
@@ -504,13 +506,13 @@ pub const drop_schema_sql =
 
 const copy_block_sql =
     \\copy zmine_block (
-    \\    block_name, block_ordinal, current_run_id
+    \\    pdbid, block_name, block_ordinal, current_run_id
     \\) from stdin binary
 ;
 
 const copy_atom_site_summary_sql =
     \\copy zmine_atom_site_summary (
-    \\    block_name, row_count,
+    \\    pdbid, row_count,
     \\    model_count_state, model_count, has_altloc, altloc_id_count,
     \\    altloc_row_count,
     \\    occupancy_state, occupancy_value_count, occupancy_minimum,
@@ -535,7 +537,7 @@ const copy_atom_site_summary_sql =
 
 const copy_struct_conn_summary_sql =
     \\copy zmine_struct_conn_summary (
-    \\    block_name, state, row_count, covalent_row_count, disulfide_row_count,
+    \\    pdbid, state, row_count, covalent_row_count, disulfide_row_count,
     \\    metal_coordination_row_count, hydrogen_bond_row_count,
     \\    other_or_unreported_type_row_count, complete_pair_row_count,
     \\    missing_endpoint_row_count, partner3_row_count
@@ -544,13 +546,13 @@ const copy_struct_conn_summary_sql =
 
 const copy_struct_conn_edge_sql =
     \\copy zmine_struct_conn_edge (
-    \\    block_name, conn_type, label_asym_id_a, label_asym_id_b, row_count
+    \\    pdbid, conn_type, label_asym_id_a, label_asym_id_b, row_count
     \\) from stdin binary
 ;
 
 const copy_unobserved_summary_sql =
     \\copy zmine_unobserved_summary (
-    \\    block_name,
+    \\    pdbid,
     \\    residue_state, residue_row_count, residue_unobserved_row_count,
     \\    residue_zero_occupancy_row_count, residue_unknown_occupancy_flag_row_count,
     \\    residue_polymer_row_count, residue_nonpolymer_row_count,
@@ -564,7 +566,7 @@ const copy_unobserved_summary_sql =
 
 const copy_composition_summary_sql =
     \\copy zmine_composition_summary (
-    \\    block_name, entity_state, entity_row_count,
+    \\    pdbid, entity_state, entity_row_count,
     \\    entity_polymer_row_count, entity_nonpolymer_row_count,
     \\    entity_macrolide_row_count, entity_water_row_count,
     \\    entity_branched_row_count, entity_unknown_type_row_count,
@@ -587,7 +589,7 @@ const copy_composition_summary_sql =
 
 const copy_nonpoly_summary_sql =
     \\copy zmine_nonpoly_summary (
-    \\    block_name, entity_mapping_state, entity_mapping_row_count,
+    \\    pdbid, entity_mapping_state, entity_mapping_row_count,
     \\    scheme_state, scheme_row_count,
     \\    distinct_present_comp_id_count,
     \\    mapping_distinct_present_comp_id_count,
@@ -597,7 +599,7 @@ const copy_nonpoly_summary_sql =
 
 const copy_assembly_summary_sql =
     \\copy zmine_assembly_summary (
-    \\    block_name, assembly_state, assembly_row_count,
+    \\    pdbid, assembly_state, assembly_row_count,
     \\    assembly_gen_state, assembly_gen_row_count,
     \\    operator_list_state, operator_list_row_count
     \\) from stdin binary
@@ -605,7 +607,7 @@ const copy_assembly_summary_sql =
 
 const copy_secondary_structure_summary_sql =
     \\copy zmine_secondary_structure_summary (
-    \\    block_name, struct_conf_state, struct_conf_row_count,
+    \\    pdbid, struct_conf_state, struct_conf_row_count,
     \\    struct_sheet_state, struct_sheet_row_count,
     \\    struct_sheet_range_state, struct_sheet_range_row_count,
     \\    struct_sheet_order_state, struct_sheet_order_row_count,
@@ -617,7 +619,7 @@ const copy_secondary_structure_summary_sql =
 
 const copy_import_warning_sql =
     \\copy zmine_import_warning (
-    \\    run_id, ordinal, code, message, block_name, data_name, occurrences,
+    \\    run_id, ordinal, code, message, pdbid, data_name, occurrences,
     \\    line_number, column_number
     \\) from stdin binary
 ;
@@ -819,7 +821,7 @@ pub fn importResults(
             options.first_block_ordinal,
             source_block_ordinal,
         ) catch return error.ValueOutOfRange;
-        if (options.on_conflict == .replace) try deleteBlock(conn, block.name, options.categories);
+        if (options.on_conflict == .replace) try deleteBlock(conn, block.pdbid, options.categories);
         try copyBlockRecords(conn, block, block_ordinal, run_id);
     }
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
@@ -828,32 +830,18 @@ pub fn importResults(
     return .{ .run_id = run_id, .blocks_loaded = results.blocks.len, .warnings = warning_count };
 }
 
-/// Delete the live block with this name, compared ASCII case-insensitively,
-/// and everything it owns. The zmine tables follow by cascade; the category
-/// tables have no foreign key and are cleared here, by the name the block
-/// was stored under.
-fn deleteBlock(conn: *pg.Conn, name: []const u8, categories: *const Selection) !void {
-    const allocator = std.heap.page_allocator;
-    const stored_name = blk: {
-        var result = try conn.query(
-            \\delete from zmine_block
-            \\where lower(block_name collate "C") = lower($1::text collate "C")
-            \\returning block_name
-        , .{name});
-        defer result.deinit();
-        const row = (try result.next()) orelse return;
-        const copy = try allocator.dupe(u8, try row.get([]const u8, 0));
-        errdefer allocator.free(copy);
-        // The case-insensitive unique index allows one such block at most.
-        if (try result.next() != null) return error.InvalidBlockIdentity;
-        break :blk copy;
-    };
-    defer allocator.free(stored_name);
-    if (categories.count() == 0) return;
+/// Delete the live block with this entry key and everything it owns. The
+/// zmine tables follow by cascade; the category tables have no foreign key
+/// and are cleared here.
+fn deleteBlock(conn: *pg.Conn, pdbid: []const u8, categories: *const Selection) !void {
+    const deleted = (try conn.exec("delete from zmine_block where pdbid = $1", .{pdbid})) orelse
+        return error.MissingDeleteCount;
+    if (deleted == 0 or categories.count() == 0) return;
 
+    const allocator = std.heap.page_allocator;
     const sql = try deleteCategoryRowsSqlAlloc(allocator, categories);
     defer allocator.free(sql);
-    _ = try conn.exec(sql, .{@as([]const u8, stored_name)});
+    _ = try conn.exec(sql, .{pdbid});
 }
 
 /// One statement that deletes an entry's rows from every selected category
@@ -1132,7 +1120,7 @@ fn copyImportWarnings(
             try toI64(ordinal),
             warning.code,
             warning.message,
-            warning.block_name,
+            warning.pdbid,
             warning.data_name,
             try toI64(warning.occurrences),
             line,
@@ -1159,7 +1147,7 @@ fn copyImportWarnings(
                 try toI64(ordinal),
                 @as([]const u8, @tagName(issue.failure)),
                 @as([]const u8, message),
-                @as(?[]const u8, block.name),
+                @as(?[]const u8, block.pdbid),
                 @as(?[]const u8, data_name),
                 try toI64(issue.count),
                 @as(?i64, try toI64(issue.line)),
@@ -1179,7 +1167,7 @@ fn copyImportWarnings(
                 try toI64(ordinal),
                 @as([]const u8, undefined_data_name_code),
                 @as([]const u8, "data name is not in the mmCIF dictionary and was not stored"),
-                @as(?[]const u8, block.name),
+                @as(?[]const u8, block.pdbid),
                 @as(?[]const u8, name),
                 try toI64(occurrences),
                 @as(?i64, null),
@@ -1237,9 +1225,10 @@ fn copyBlock(
     block_ordinal: usize,
     run_id: i64,
 ) !void {
-    var copy = try conn.copyIn(copy_block_sql, .{ []const u8, i64, i64 });
+    var copy = try conn.copyIn(copy_block_sql, .{ []const u8, []const u8, i64, i64 });
     defer copy.deinit();
     try copy.writeRow(.{
+        @as([]const u8, block.pdbid),
         @as([]const u8, block.name),
         try toI64(block_ordinal),
         run_id,
@@ -1317,7 +1306,7 @@ fn copyAtomSiteSummary(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
     );
     defer copy.deinit();
     try copy.writeRow(.{
-        @as([]const u8, block.name),
+        @as([]const u8, block.pdbid),
         try toI64(summary.row_count),
         model_count.state,
         model_count.value,
@@ -1417,7 +1406,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(summary.struct_conn.state),
             try optionalCount(summary.struct_conn.row_count),
             try toI64(summary.struct_conn.covalent_row_count),
@@ -1437,7 +1426,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         for (summary.struct_conn.edges) |edge| try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             connTypeName(edge.conn_type),
             @as([]const u8, edge.label_asym_id_a),
             @as([]const u8, edge.label_asym_id_b),
@@ -1469,7 +1458,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(residues.state),
             try optionalCount(residues.row_count),
             try toI64(residues.unobserved_row_count),
@@ -1527,7 +1516,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(entity.state),
             try optionalCount(entity.row_count),
             try toI64(entity.polymer_row_count),
@@ -1567,7 +1556,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(nonpoly.entity_mapping.state),
             try optionalCount(nonpoly.entity_mapping.row_count),
             metadataStateName(nonpoly.scheme.state),
@@ -1585,7 +1574,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(assembly.assembly.state),
             try optionalCount(assembly.assembly.row_count),
             metadataStateName(assembly.assembly_gen.state),
@@ -1613,7 +1602,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.name),
+            @as([]const u8, block.pdbid),
             metadataStateName(secondary.struct_conf.state),
             try optionalCount(secondary.struct_conf.row_count),
             metadataStateName(secondary.struct_sheet.state),

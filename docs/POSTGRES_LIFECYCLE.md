@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 14 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 15 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -70,7 +70,10 @@ record tables (`zmine_entry`, `zmine_struct`, `zmine_entity`,
 `zmine_struct_asym`), which the category tables `entry`, `struct`, `entity`,
 and `struct_asym` replace. Version 13 adds `block_name`, `data_name`, and
 `occurrences` to `zmine_import_warning` for the first warning producers.
-Version 14 declares the category keys as primary keys. Version 13 and earlier
+Version 14 declares the category keys as primary keys. Version 15 makes the
+lower-case `pdbid` the entry key of every table: `zmine_block`, the summary
+tables, and `zmine_import_warning` are keyed by it instead of by the block
+name as written, which `zmine_block.block_name` keeps. Version 14 and earlier
 databases are rejected.
 
 ## Tables
@@ -82,10 +85,11 @@ databases are rejected.
 | derived summaries | `zmine_atom_site_summary`, `zmine_struct_conn_summary`, `zmine_struct_conn_edge`, `zmine_unobserved_summary`, `zmine_composition_summary`, `zmine_nonpoly_summary`, `zmine_assembly_summary`, `zmine_secondary_structure_summary` |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
-`zmine_block` holds only the block name, its load-stream ordinal, and the run
-that produced its current contents. Every other `zmine_*` data table is
-cascade-owned by its block. Category tables belong to their block through
-`pdbid` without a foreign key; see below.
+`zmine_block` holds only the entry key `pdbid`, the block name as written,
+its load-stream ordinal, and the run that produced its current contents.
+Every other `zmine_*` data table is cascade-owned by its block through
+`pdbid`. Category tables belong to their block through `pdbid` without a
+foreign key; see below.
 
 ### Category tables
 
@@ -93,8 +97,14 @@ A selected category has a table with the category's name in lower case, and
 no prefix. zmine's own tables keep the `zmine_` prefix, which no mmCIF
 category has.
 
-- `pdbid text not null` is the entry identifier. It is the data block name as
-  `zmine_block.block_name` stores it.
+- `pdbid text not null` is the entry key, the same value as
+  `zmine_block.pdbid`: the data block name in lower case (see
+  [Block identity](#block-identity)). It is lower case because PDB
+  identifiers are case-insensitive and both the archive's file names and
+  PDBj's Mine write them in lower case. Items that repeat the entry
+  identifier inside the data, such as `entry.id` and `struct.entry_id`, keep
+  the file's spelling, which is upper case in the PDB archive, so they differ
+  from `pdbid` in letter case. Tables are joined on `pdbid`.
 - The primary key is `pdbid` followed by the columns of the dictionary's
   category key, for example `(pdbid, id)` for `entity`. Its index is the
   table's only index and also serves lookups by `pdbid`. Every entry of the
@@ -115,8 +125,8 @@ category has.
   ([`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#category-load-calibration)). zmine
   writes category rows only in the transaction that writes their block, and
   a replacement deletes the old block's rows from every selected category
-  table by the name it was stored under. Someone who deletes a row of
-  `zmine_block` by hand must delete that entry's category rows too.
+  table by its `pdbid`. Someone who deletes a row of `zmine_block` by hand
+  must delete that entry's category rows too.
 - Every item of the category in the catalog is a nullable column, in
   dictionary order, named and typed as in [`CATALOG.md`](CATALOG.md):
   `text`, `bigint`, `double precision`, `date`, or `boolean`. Four
@@ -160,6 +170,8 @@ Summary names follow the groups and fields exported by
 document, so that one name identifies a fact on every surface:
 
 - there is one table per summary domain, named `zmine_<domain>_summary`;
+- the key column of every summary table and of `zmine_struct_conn_edge` is
+  `pdbid`, referencing `zmine_block(pdbid)` with `on delete cascade`;
 - a table holding one summary group uses that group's field names directly
   (`zmine_struct_conn_summary.row_count`, `zmine_atom_site_summary.row_count`);
 - a table holding several groups prefixes each field with its group name
@@ -206,19 +218,23 @@ inferred bonds, assembly expansion, or ligand classification.
 
 ## Block identity
 
-A live block is identified by its CIF data block name. CIF block codes are
-case-insensitive, so two names that differ only in ASCII letter case identify
-the same block. `zmine_block.block_name` stores the name with the letter case
-of the input that produced the current contents and is the key child tables
-reference; the unique index `zmine_block_name_ci_key` on
-`lower(block_name collate "C")` enforces the case-insensitive identity. The
-`C` collation keeps the folding to ASCII letters regardless of the database
-locale, matching the parser.
+A live block is identified by `pdbid`: its CIF data block name with the ASCII
+letters `A`-`Z` lower-cased and every other byte unchanged, the folding the
+parser compares block names with. CIF block codes are case-insensitive, so
+two names that differ only in ASCII letter case have the same `pdbid` and are
+the same block. Ingestion computes the key once per block.
+
+`zmine_block.pdbid` is the primary key, and every summary table references
+it. That primary key is what enforces the case-insensitive identity; there is
+no separate index on a folded name. `zmine_block.block_name` keeps the name
+with the letter case of the input that produced the current contents, and
+nothing references it.
 
 `_entry.id` is stored only as a column of the `entry` category table, when
-that category is selected, and is not part of the identity. zmine does not normalize identifiers (for example between
-four-character and extended PDB identifiers); inputs that name the same entry
-differently are different blocks.
+that category is selected, and is not part of the identity. Apart from the
+letter case, zmine does not normalize identifiers: it does not map between
+four-character and extended PDB identifiers, and inputs that name the same
+entry differently are different blocks.
 
 Within one input the parser rejects a repeated block name before any database
 work, so one import transaction never contains the same block twice.
@@ -227,13 +243,14 @@ work, so one import transaction never contains the same block twice.
 
 The conflict policy is named `on_conflict` in the CLI option, the JSON output,
 the sink options, and `zmine_import_run.on_conflict`. The default policy is
-`error`: the uniqueness constraints reject a second import of the same block.
-The import layer also provides `replace`. Replacement deletes the existing
-block, matched case-insensitively, its cascade-owned records, and its rows
-in every selected category table, then
-performs the same binary COPY insertion in one PostgreSQL transaction. Any
-COPY or constraint failure rolls the transaction back and restores the
-complete previous block.
+`error`: the primary key of `zmine_block` rejects a second import of the same
+`pdbid`, whatever the letter case of the block name. The import layer also
+provides `replace`. Replacement deletes the existing block with the new
+block's `pdbid`, its cascade-owned records, and its rows in every selected
+category table, then performs the same binary COPY insertion in one
+PostgreSQL transaction, so `zmine_block.block_name` takes the new input's
+spelling. Any COPY or constraint failure rolls the transaction back and
+restores the complete previous block.
 
 Replacement is whole-block replacement, not a field merge. It is also
 unconditional: no source revision or timestamp is compared, and the last
@@ -275,9 +292,10 @@ databases. Identity is by content, not by name: a profile name that resolves
 to a different record gets its own row. The first run that uses a profile
 inserts it in the same transaction as the run.
 
-`zmine_import_run_block` retains every source-block name, its
+`zmine_import_run_block` retains every source-block name as written, its
 `source_block_ordinal`, and its `block_ordinal` for that run. It is historical
-and is not deleted when a later run replaces the current block.
+and is not deleted when a later run replaces the current block; it has no
+`pdbid` column.
 `zmine_block.current_run_id` stores the run that produced its current
 contents. Consequently a replacement keeps both historical run/block mappings
 while the live block points only to the new run.
@@ -293,8 +311,8 @@ profile catalog, and writes that catalog's canonical complete JSON; callers
 cannot supply an abbreviated or contradictory profile document.
 
 `zmine_import_warning` stores the warnings of a run in order. A warning has a
-`code`, a `message`, the `block_name` it is about (NULL for the input as a
-whole), the mmCIF `data_name` it is about if any, the number of
+`code`, a `message`, the `pdbid` of the block it is about (NULL for the input
+as a whole), the mmCIF `data_name` it is about if any, the number of
 `occurrences`, and the one-based `line_number`/`column_number` of the first
 occurrence when it has a position. Run and warning rows are written together
 with block replacement/insertion in the same transaction, using binary COPY
@@ -374,7 +392,10 @@ load is in progress; it does not take the writer lock described above.
 - a block that does not report `atom_site` has no atom-site summary row but
   keeps every non-atom summary row;
 - a block name differing only in letter case is rejected under `error` and
-  replaces the existing block under `replace`;
+  replaces the existing block under `replace`, after which `block_name` holds
+  the new spelling and `pdbid` is unchanged;
+- a block named in upper case has the lower-case `pdbid` in its category
+  tables, summary tables, and warnings, and is found by it;
 - an import waits for another writer's metadata-row lock and fails without
   changes when `lock_timeout` expires;
 - runs made with one resolved profile share one `zmine_profile` row whose
@@ -384,7 +405,7 @@ load is in progress; it does not take the writer lock described above.
 - inconsistent atom-site and non-atom summary rows are rejected by check
   constraints; and
 - a value that does not fit its column type and an undefined data name each
-  become one warning of the run, with the block, data name, count, and first
-  position;
+  become one warning of the run, with the block's `pdbid`, data name, count,
+  and first position;
 - zero-warning and located/unlocated warning records round-trip through a real
   Pixi-provided PostgreSQL server.
