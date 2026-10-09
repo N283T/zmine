@@ -143,7 +143,7 @@ import sys
 path, expected_name = sys.argv[1:]
 with open(path, encoding="utf-8") as stream:
     document = json.load(stream)
-if document.get("schema_version") != 5:
+if document.get("schema_version") != 6:
     raise ValueError("unexpected inspect schema version")
 blocks = document.get("blocks")
 if not isinstance(blocks, list) or len(blocks) != 1:

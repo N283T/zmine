@@ -9,8 +9,8 @@ const Selection = @import("category/selection.zig").Selection;
 
 const Expected = struct {
     entry: []const u8,
-    entity_count: usize,
-    struct_asym_count: usize,
+    entity_count: u64,
+    struct_asym_count: u64,
     atom_rows: u64,
     model_count: usize,
     altloc_id_count: usize = 0,
@@ -50,6 +50,9 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         .{ .entry = "5pti", .entity_count = 4, .struct_asym_count = 4, .atom_rows = 1_104, .model_count = 1, .altloc_id_count = 2, .altloc_rows = 34, .occupancy_minimum = 0.3, .occupancy_maximum = 1, .b_iso_minimum = 5.77, .b_iso_maximum = 91.84, .bounds_minimum = .{ .x = 15.833, .y = -4.018, .z = -15.922 }, .bounds_maximum = .{ .x = 41.738, .y = 24.661, .z = 18.071 }, .group_atom_rows = 909, .group_hetatm_rows = 195, .hydrogen_rows = 344, .deuterium_rows = 229, .heavy_atom_rows = 530, .unknown_element_rows = 1, .label_asym_count = 4, .auth_asym_count = 1, .struct_conn_rows = 3, .entity_poly_seq_rows = 58, .nonpoly_scheme_rows = 65, .struct_conf_rows = 2, .sheet_rows = 1, .sheet_range_rows = 3 },
     };
 
+    var selection = Selection.none;
+    for ([_][]const u8{ "entry", "struct", "entity", "struct_asym" }) |name| try selection.add(name);
+
     for (cases) |expected| {
         var path_buffer: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(
@@ -65,7 +68,12 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         var gzip: compression.GzipReader = undefined;
         gzip.init(&file_reader.interface);
 
-        const outcome = try ingest.ingestReader(std.testing.allocator, gzip.reader(), path);
+        const outcome = try ingest.ingestReaderWithOptions(
+            std.testing.allocator,
+            gzip.reader(),
+            path,
+            .{ .categories = &selection },
+        );
         var results = switch (outcome) {
             .results => |value| value,
             .parser_diagnostic => |diagnostic| {
@@ -85,10 +93,11 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         try std.testing.expectEqual(1, results.blocks.len);
         const block = &results.blocks[0];
         try std.testing.expect(std.ascii.eqlIgnoreCase(expected.entry, block.name));
-        try std.testing.expectEqual(1, block.entries.len);
-        try std.testing.expectEqual(1, block.structs.len);
-        try std.testing.expectEqual(expected.entity_count, block.entities.len);
-        try std.testing.expectEqual(expected.struct_asym_count, block.struct_asym.len);
+        try std.testing.expectEqual(4, block.categories.tables.len);
+        try std.testing.expectEqual(1, rowCount(block, "entry"));
+        try std.testing.expectEqual(1, rowCount(block, "struct"));
+        try std.testing.expectEqual(expected.entity_count, rowCount(block, "entity"));
+        try std.testing.expectEqual(expected.struct_asym_count, rowCount(block, "struct_asym"));
 
         const summary = block.atom_summary orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(expected.atom_rows, summary.row_count);
@@ -132,6 +141,8 @@ test "real cif.gz fixtures flow through gzip, parser, transform, and summary" {
         }
 
         const metadata_summary = block.metadata_summary;
+        try std.testing.expectEqual(expected.entity_count, metadata_summary.entity.row_count.?);
+        try std.testing.expectEqual(expected.struct_asym_count, metadata_summary.struct_asym.row_count.?);
         try std.testing.expectEqual(
             expected.struct_conn_rows,
             metadata_summary.struct_conn.row_count orelse 0,
@@ -244,9 +255,9 @@ test "real cif.gz fixtures yield the rows of every category but atom_site" {
         try std.testing.expectEqual(expected.pdbx_poly_seq_scheme, rowCount(block, "pdbx_poly_seq_scheme"));
         try std.testing.expectEqual(expected.chem_comp_atom, rowCount(block, "chem_comp_atom"));
         try std.testing.expectEqual(expected.pdbx_validate_rmsd_angle, rowCount(block, "pdbx_validate_rmsd_angle"));
-        // The hand-wired records and the collected rows agree.
-        try std.testing.expectEqual(block.entities.len, rowCount(block, "entity"));
-        try std.testing.expectEqual(block.struct_asym.len, rowCount(block, "struct_asym"));
+        // The composition summary and the collected rows agree.
+        try std.testing.expectEqual(block.metadata_summary.entity.row_count.?, rowCount(block, "entity"));
+        try std.testing.expectEqual(block.metadata_summary.struct_asym.row_count.?, rowCount(block, "struct_asym"));
         // Collecting categories leaves the atom summary in place.
         try std.testing.expect(block.atom_summary != null);
     }

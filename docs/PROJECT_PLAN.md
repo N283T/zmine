@@ -120,7 +120,7 @@ fixtures, and behavior for missing values.
   applied by rebuilding; no migration system is planned yet. Additional
   profiles remain open.
 
-The current atom-derived slices are implemented in `core-summary-v4`: finite
+The current atom-derived slices are implemented in `core-summary-v5`: finite
 numeric envelopes, complete-point Cartesian bounds/missingness, PDB insertion
 and group facts, coarse element buckets, and distinct asym identifier counts.
 Their scientific and missing-value semantics are defined in

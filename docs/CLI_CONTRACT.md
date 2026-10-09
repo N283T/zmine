@@ -21,8 +21,9 @@ zmine survey --manifest FILE [--jobs N]
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
 JSON object to standard output. The object contains a schema version, source
-path, block name, selected record counts, and the `atom_site` summary. It does
-not emit raw atom rows. Inspect document schema version 5 includes the
+path, and, for each block, its name, the `atom_site` summary, and the
+metadata summary. It does not emit raw atom rows or category rows. Inspect
+document schema version 6 includes the
 definition-v1 numeric envelopes, Cartesian bounds/missingness, insertion-code
 presence, PDB group buckets, coarse element buckets, and distinct label/auth
 asym counts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md),
@@ -40,7 +41,7 @@ the committed import run ID, source path, profile, conflict policy, and number
 of loaded blocks.
 
 `profile show` emits the complete deterministic resolved record. The only
-implemented profile is `core-summary-v4`; it is also the default. Unknown names
+implemented profile is `core-summary-v5`; it is also the default. Unknown names
 fail before input or database access. With `--categories FILE` the record
 lists the selected categories, exactly as a load with that file stores it.
 

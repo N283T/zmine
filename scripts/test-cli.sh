@@ -34,7 +34,7 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]] || fail
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]] || fail
-grep -q '"schema_version":5' "$tmp_root/inspect.json"
+grep -q '^{"schema_version":6,"source":"tests/fixtures/pdb/1crn.cif.gz","blocks":\[{"name":"1CRN","atom_site_summary":{' "$tmp_root/inspect.json"
 # 1CRN reports one sheet-order row as scalar items.
 grep -q '"struct_sheet_order":{"state":"reported","row_count":1,"parallel_row_count":0,"antiparallel_row_count":1,"unknown_sense_row_count":0}' "$tmp_root/inspect.json"
 
@@ -46,7 +46,7 @@ grep -q '"element":{"hydrogen_row_count":1,"deuterium_row_count":1,"heavy_atom_r
 grep -q '"label_asym_id_count":{"state":"present","value":3},"auth_asym_id_count":{"state":"present","value":2}' "$tmp_root/identity.json"
 
 "$zmine" profile show >"$tmp_root/profile.json"
-grep -q '"type":"resolved_profile","name":"core-summary-v4"' "$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v5"' "$tmp_root/profile.json"
 
 "$zmine" inspect tests/fixtures/synthetic/valid/metadata_annotations.cif \
     >"$tmp_root/metadata.json"

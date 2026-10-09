@@ -8,7 +8,7 @@
 const std = @import("std");
 const Selection = @import("category/selection.zig").Selection;
 
-pub const default_name = "core-summary-v4";
+pub const default_name = "core-summary-v5";
 
 pub const DerivedField = struct {
     name: []const u8,
@@ -30,16 +30,9 @@ pub const Resolved = struct {
 };
 
 const core_source_items = [_][]const u8{
-    "_entry.id",
-    "_struct.entry_id",
-    "_struct.title",
-    "_struct.pdbx_descriptor",
     "_entity.id",
     "_entity.type",
-    "_entity.pdbx_description",
-    "_struct_asym.id",
     "_struct_asym.entity_id",
-    "_struct_asym.details",
     "_entity_poly.entity_id",
     "_entity_poly.type",
     "_entity_poly_seq.entity_id",
@@ -147,7 +140,7 @@ const no_features = [_][]const u8{};
 
 const core: Resolved = .{
     .name = default_name,
-    .profile_version = 4,
+    .profile_version = 5,
     .source_items = &core_source_items,
     .derived_fields = &core_derived_fields,
     .raw_atom_site = false,
@@ -196,7 +189,7 @@ pub fn digestHex(canonical_json: []const u8) [digest_hex_length]u8 {
 test "default profile resolves to the complete deterministic record" {
     const resolved = try resolve(default_name);
     try std.testing.expectEqualStrings(default_name, resolved.name);
-    try std.testing.expectEqual(@as(usize, 56), resolved.source_items.len);
+    try std.testing.expectEqual(@as(usize, 49), resolved.source_items.len);
     try std.testing.expectEqual(@as(usize, 52), resolved.derived_fields.len);
     try std.testing.expect(!resolved.raw_atom_site);
 

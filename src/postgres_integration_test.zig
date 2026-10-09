@@ -111,7 +111,6 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectTableCounts(&conn);
     try expectAtomSummary(&conn);
     try expectMetadataSummary(&conn);
-    try expectNullStates(&conn);
     try expectNumericSummaryConstraints(&conn);
     try expectMetadataSummaryConstraints(&conn);
 
@@ -210,7 +209,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     // block and child rows when the following binary COPY fails.
     {
         _ = try conn.exec(
-            \\create function zmine_test_reject_entry() returns trigger
+            \\create function zmine_test_reject_summary() returns trigger
             \\language plpgsql as $$
             \\begin
             \\    raise exception 'forced replacement failure';
@@ -218,13 +217,16 @@ test "synthetic ingest results round-trip through binary COPY" {
             \\$$
         , .{});
         _ = try conn.exec(
-            \\create trigger zmine_test_reject_entry
-            \\before insert on zmine_entry
-            \\for each row execute function zmine_test_reject_entry()
+            \\create trigger zmine_test_reject_summary
+            \\before insert on zmine_secondary_structure_summary
+            \\for each row execute function zmine_test_reject_summary()
         , .{});
         defer {
-            _ = conn.exec("drop trigger zmine_test_reject_entry on zmine_entry", .{}) catch {};
-            _ = conn.exec("drop function zmine_test_reject_entry()", .{}) catch {};
+            _ = conn.exec(
+                "drop trigger zmine_test_reject_summary on zmine_secondary_structure_summary",
+                .{},
+            ) catch {};
+            _ = conn.exec("drop function zmine_test_reject_summary()", .{}) catch {};
         }
         try std.testing.expectError(
             error.PG,
@@ -263,7 +265,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectHistoryPruning(&conn);
 }
 
-test "PostgreSQL schema version 10 fails closed under version 11 binary" {
+test "PostgreSQL schema version 11 fails closed under version 12 binary" {
     const allocator = std.testing.allocator;
     var environment = try std.testing.environ.createMap(allocator);
     defer environment.deinit();
@@ -304,7 +306,7 @@ test "PostgreSQL schema version 10 fails closed under version 11 binary" {
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
     try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
     _ = try conn.exec(
-        "update zmine_schema_metadata set schema_version = 10 where schema_key = 'zmine'",
+        "update zmine_schema_metadata set schema_version = 11 where schema_key = 'zmine'",
         .{},
     );
 
@@ -334,7 +336,7 @@ test "PostgreSQL schema version 10 fails closed under version 11 binary" {
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSchemaVersionRow;
-    try std.testing.expectEqual(@as(i64, 10), try row.get(i64, 0));
+    try std.testing.expectEqual(@as(i64, 11), try row.get(i64, 0));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 2));
     try std.testing.expectEqual(null, try result.next());
@@ -493,7 +495,7 @@ test "unversioned PostgreSQL layout fails closed" {
         .{zmine.postgres.schema_version},
     );
     try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
-    var incomplete = try conn.query("select to_regclass('zmine_entry') is null", .{});
+    var incomplete = try conn.query("select to_regclass('zmine_atom_site_summary') is null", .{});
     defer incomplete.deinit();
     const incomplete_row = (try incomplete.next()) orelse return error.MissingIncompleteState;
     try std.testing.expect(try incomplete_row.get(bool, 0));
@@ -635,10 +637,6 @@ fn expectTableCounts(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select
         \\    (select count(*) from zmine_block)::int8,
-        \\    (select count(*) from zmine_entry)::int8,
-        \\    (select count(*) from zmine_struct)::int8,
-        \\    (select count(*) from zmine_entity)::int8,
-        \\    (select count(*) from zmine_struct_asym)::int8,
         \\    (select count(*) from zmine_import_run)::int8,
         \\    (select count(*) from zmine_import_run_block)::int8,
         \\    (select count(*) from zmine_struct_conn_summary)::int8,
@@ -653,21 +651,7 @@ fn expectTableCounts(conn: *pg.Conn) !void {
     defer result.deinit();
 
     const row = (try result.next()) orelse return error.MissingCountRow;
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 0));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 1));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
-    try std.testing.expectEqual(@as(i64, 2), try row.get(i64, 3));
-    try std.testing.expectEqual(@as(i64, 2), try row.get(i64, 4));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 5));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 6));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 7));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 8));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 9));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 10));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 11));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 12));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 13));
-    try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 14));
+    for (0..11) |column| try std.testing.expectEqual(@as(i64, 1), try row.get(i64, column));
     try std.testing.expectEqual(null, try result.next());
 }
 
@@ -809,44 +793,6 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
     try std.testing.expectEqual(null, try result.next());
 }
 
-fn expectNullStates(conn: *pg.Conn) !void {
-    var struct_result = try conn.query(
-        \\select pdbx_descriptor_state, pdbx_descriptor_value
-        \\from zmine_struct
-        \\where block_name = 'copy' and ordinal = 0
-    , .{});
-    defer struct_result.deinit();
-
-    const struct_row = (try struct_result.next()) orelse return error.MissingStructRow;
-    try std.testing.expectEqualStrings("unknown", try struct_row.get([]const u8, 0));
-    try std.testing.expectEqual(null, try struct_row.get(?[]const u8, 1));
-    try std.testing.expectEqual(null, try struct_result.next());
-
-    var entity_result = try conn.query(
-        \\select ordinal, id_value, type_value,
-        \\       pdbx_description_state, pdbx_description_value
-        \\from zmine_entity
-        \\where block_name = 'copy'
-        \\order by ordinal
-    , .{});
-    defer entity_result.deinit();
-
-    const first = (try entity_result.next()) orelse return error.MissingEntityRow;
-    try std.testing.expectEqual(@as(i64, 0), try first.get(i64, 0));
-    try std.testing.expectEqualStrings("1", try first.get([]const u8, 1));
-    try std.testing.expectEqualStrings("polymer", try first.get([]const u8, 2));
-    try std.testing.expectEqualStrings("present", try first.get([]const u8, 3));
-    try std.testing.expectEqualStrings("first entity", try first.get([]const u8, 4));
-
-    const second = (try entity_result.next()) orelse return error.MissingEntityRow;
-    try std.testing.expectEqual(@as(i64, 1), try second.get(i64, 0));
-    try std.testing.expectEqualStrings("2", try second.get([]const u8, 1));
-    try std.testing.expectEqualStrings("non-polymer", try second.get([]const u8, 2));
-    try std.testing.expectEqualStrings("not_applicable", try second.get([]const u8, 3));
-    try std.testing.expectEqual(null, try second.get(?[]const u8, 4));
-    try std.testing.expectEqual(null, try entity_result.next());
-}
-
 fn expectNumericSummaryConstraints(conn: *pg.Conn) !void {
     try std.testing.expectError(error.PG, conn.exec(
         "update zmine_atom_site_summary set occupancy_state = 'present', occupancy_value_count = 1, occupancy_minimum = 'NaN', occupancy_maximum = 1, occupancy_out_of_range_row_count = 0 where block_name = 'copy'",
@@ -984,23 +930,24 @@ fn expectCaseInsensitiveBlockIdentity(allocator: std.mem.Allocator, conn: *pg.Co
         importSingleEntryBlock(allocator, conn, "caseblock", .@"error"),
     );
     try std.testing.expect(conn.err.?.isUnique());
-    try expectCaseBlock(conn, "CaseBlock", "CaseBlock");
+    try expectCaseBlock(conn, "CaseBlock");
 
     try importSingleEntryBlock(allocator, conn, "CASEBLOCK", .replace);
-    try expectCaseBlock(conn, "CASEBLOCK", "CASEBLOCK");
+    try expectCaseBlock(conn, "CASEBLOCK");
 }
 
-fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8, entry_id: []const u8) !void {
+/// The block and its only summary row both carry the given spelling.
+fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8) !void {
     var result = try conn.query(
-        \\select b.block_name, e.id_value
+        \\select b.block_name, c.block_name
         \\from zmine_block b
-        \\join zmine_entry e on e.block_name = b.block_name
-        \\where lower(b.block_name collate "C") = 'caseblock'
+        \\full join zmine_composition_summary c on c.block_name = b.block_name
+        \\where lower(coalesce(b.block_name, c.block_name) collate "C") = 'caseblock'
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingCaseBlock;
-    try std.testing.expectEqualStrings(block_name, try row.get([]const u8, 0));
-    try std.testing.expectEqualStrings(entry_id, try row.get([]const u8, 1));
+    try std.testing.expectEqualStrings(block_name, (try row.get(?[]const u8, 0)).?);
+    try std.testing.expectEqualStrings(block_name, (try row.get(?[]const u8, 1)).?);
     try std.testing.expectEqual(null, try result.next());
 }
 
@@ -1101,13 +1048,12 @@ fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
     var result = try conn.query(
         \\select b.block_ordinal, b.current_run_id,
         \\       a.row_count, a.model_count,
-        \\       e.id_value, s.title_value,
-        \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
-        \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8
+        \\       c.entity_state, c.struct_asym_state, sc.state,
+        \\       (select count(*) from zmine_struct_conn_edge where block_name = b.block_name)::int8
         \\from zmine_block b
         \\join zmine_atom_site_summary a on a.block_name = b.block_name
-        \\join zmine_entry e on e.block_name = b.block_name and e.ordinal = 0
-        \\join zmine_struct s on s.block_name = b.block_name and s.ordinal = 0
+        \\join zmine_composition_summary c on c.block_name = b.block_name
+        \\join zmine_struct_conn_summary sc on sc.block_name = b.block_name
         \\where b.block_name = 'copy'
     , .{});
     defer result.deinit();
@@ -1117,9 +1063,11 @@ fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
     try std.testing.expectEqual(current_run_id, try row.get(i64, 1));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 2));
     try std.testing.expectEqual(@as(i64, 1), try row.get(i64, 3));
-    try std.testing.expectEqualStrings("REPLACED", try row.get([]const u8, 4));
-    try std.testing.expectEqualStrings("Replacement title", try row.get([]const u8, 5));
-    try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 6));
+    // The replacement reports none of the categories that the first import
+    // summarized, and the first import's edge row is gone.
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 4));
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 5));
+    try std.testing.expectEqualStrings("not_reported", try row.get([]const u8, 6));
     try std.testing.expectEqual(@as(i64, 0), try row.get(i64, 7));
     try std.testing.expectEqual(null, try result.next());
 }
@@ -1145,9 +1093,9 @@ fn expectImportRuns(conn: *pg.Conn, initial_run: i64, replacement_run: i64) !voi
     try std.testing.expectEqual(null, try first.get(?i64, 3));
     try std.testing.expectEqualStrings("error", try first.get([]const u8, 4));
     try std.testing.expectEqual(@as(i64, 1), try first.get(i64, 5));
-    try std.testing.expectEqualStrings("core-summary-v4", try first.get([]const u8, 6));
-    try std.testing.expectEqualStrings("core-summary-v4", try first.get([]const u8, 7));
-    try std.testing.expectEqual(@as(i64, 56), try first.get(i64, 8));
+    try std.testing.expectEqualStrings("core-summary-v5", try first.get([]const u8, 6));
+    try std.testing.expectEqualStrings("core-summary-v5", try first.get([]const u8, 7));
+    try std.testing.expectEqual(@as(i64, 49), try first.get(i64, 8));
     try std.testing.expectEqual(@as(i64, 52), try first.get(i64, 9));
     try std.testing.expectEqualStrings("zmine-test", try first.get([]const u8, 10));
     try std.testing.expectEqualStrings("0.1.0-test", try first.get([]const u8, 11));
@@ -1215,7 +1163,7 @@ fn testImportOptions(
     return .{
         .provenance = .{
             .source = source,
-            .profile_name = "core-summary-v4",
+            .profile_name = "core-summary-v5",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },

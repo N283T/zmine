@@ -27,7 +27,10 @@ The expected summary facts are:
 
 The `oracle` object records fixture-generation provenance; it is not part of a
 production runtime contract. Missing selected items remain `absent`, while
-source `.` remains `not_applicable` and source `?` remains `unknown`.
+source `.` remains `not_applicable` and source `?` remains `unknown`. The
+PostgreSQL integration test compares the selected records with the category
+tables `entry`, `struct`, `entity`, and `struct_asym`: a `present` value
+equals its column, and the other three states are SQL NULL.
 
 ## Reproduction and validation
 

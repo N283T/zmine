@@ -238,13 +238,6 @@ pub fn parse(args: []const []const u8) ParseResult {
     } };
 }
 
-const RecordCounts = struct {
-    entry: usize,
-    @"struct": usize,
-    entity: usize,
-    struct_asym: usize,
-};
-
 const ModelCount = struct {
     state: []const u8,
     value: ?usize,
@@ -324,19 +317,18 @@ const MetadataSummary = struct {
 
 const InspectBlock = struct {
     name: []const u8,
-    record_counts: RecordCounts,
     atom_site_summary: ?AtomSummary,
     metadata_summary: MetadataSummary,
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 5,
+    schema_version: u8 = 6,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 5,
+    schema_version: u8 = 6,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -443,12 +435,6 @@ fn makeInspectBlocks(
         } else null;
         output.* = .{
             .name = result.name,
-            .record_counts = .{
-                .entry = result.entries.len,
-                .@"struct" = result.structs.len,
-                .entity = result.entities.len,
-                .struct_asym = result.struct_asym.len,
-            },
             .atom_site_summary = summary,
             .metadata_summary = .{
                 .struct_conn = result.metadata_summary.struct_conn,
@@ -505,18 +491,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show.name);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v4" };
-    try std.testing.expectEqualStrings("core-summary-v4", parse(&show_named).command.profile_show.name);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v5" };
+    try std.testing.expectEqualStrings("core-summary-v5", parse(&show_named).command.profile_show.name);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v4", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v5", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v4", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v5", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v4",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v5",
     };
-    try std.testing.expectEqualStrings("core-summary-v4", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v5", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -559,9 +545,9 @@ test "argument parser accepts a category selection file for load and profile sho
     const twice = [_][]const u8{ "load", "entry.cif", "--categories", "a", "--categories", "b" };
     try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
 
-    const show_args = [_][]const u8{ "profile", "show", "--categories", "selection.txt", "core-summary-v4" };
+    const show_args = [_][]const u8{ "profile", "show", "--categories", "selection.txt", "core-summary-v5" };
     const show = parse(&show_args).command.profile_show;
-    try std.testing.expectEqualStrings("core-summary-v4", show.name);
+    try std.testing.expectEqualStrings("core-summary-v5", show.name);
     try std.testing.expectEqualStrings("selection.txt", show.categories_path.?);
     const show_missing = [_][]const u8{ "profile", "show", "--categories" };
     try std.testing.expectEqual(.missing_option_value, parse(&show_missing).failure.kind);
@@ -645,7 +631,8 @@ test "inspect JSON is compact and deterministic" {
     try std.testing.expect(std.mem.startsWith(
         u8,
         json,
-        "{\"schema_version\":5,\"source\":\"demo.cif\"",
+        "{\"schema_version\":6,\"source\":\"demo.cif\"," ++
+            "\"blocks\":[{\"name\":\"demo\",\"atom_site_summary\":{",
     ));
     try std.testing.expect(std.mem.indexOf(u8, json, "\"metadata_summary\":{") != null);
     try std.testing.expect(std.mem.indexOf(

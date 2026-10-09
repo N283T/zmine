@@ -88,6 +88,11 @@ The first transform surface is deliberately small:
 Absent optional items remain absent/unknown in typed output. The transform must
 not synthesize legacy Mine columns solely for schema compatibility.
 
+These four records are no longer a transform surface of their own. The same
+categories are loaded as category tables ([`CATALOG.md`](CATALOG.md)), where
+an absent item, `.`, and `?` are all SQL NULL, and the golden records are
+compared with those tables.
+
 ## 5. First `atom_site` summary
 
 This section remains the definition of the original row/model/altloc fields.

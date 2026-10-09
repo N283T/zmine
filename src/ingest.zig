@@ -1,9 +1,9 @@
 //! Database-free M0 ingestion transform.
 //!
-//! `ingestReader` consumes parser events, copies selected record values, and
-//! streams `atom_site` rows into the bounded-retention summary accumulator.
-//! With a category selection it also collects the rows of those categories.
-//! Returned records are owned and independent of parser/tokenizer buffers.
+//! `ingestReader` consumes parser events and streams `atom_site` and metadata
+//! rows into the summary accumulators. With a category selection it also
+//! collects the rows of those categories. Returned results are owned and
+//! independent of parser/tokenizer buffers.
 
 const std = @import("std");
 const cif = @import("cif/parser.zig");
@@ -74,57 +74,29 @@ const ScratchValue = struct {
     }
 };
 
-pub const EntryRecord = struct {
-    id: Field = .absent,
-
-    pub fn deinit(self: *EntryRecord, allocator: std.mem.Allocator) void {
-        self.id.deinit(allocator);
-    }
-};
-
-pub const StructRecord = struct {
-    entry_id: Field = .absent,
-    title: Field = .absent,
-    pdbx_descriptor: Field = .absent,
-
-    pub fn deinit(self: *StructRecord, allocator: std.mem.Allocator) void {
-        self.entry_id.deinit(allocator);
-        self.title.deinit(allocator);
-        self.pdbx_descriptor.deinit(allocator);
-    }
-};
-
-pub const EntityRecord = struct {
+/// The items of one `entity` row that the composition summary joins on.
+const EntityRow = struct {
     id: Field = .absent,
     type: Field = .absent,
-    pdbx_description: Field = .absent,
 
-    pub fn deinit(self: *EntityRecord, allocator: std.mem.Allocator) void {
+    fn deinit(self: *EntityRow, allocator: std.mem.Allocator) void {
         self.id.deinit(allocator);
         self.type.deinit(allocator);
-        self.pdbx_description.deinit(allocator);
     }
 };
 
-pub const StructAsymRecord = struct {
-    id: Field = .absent,
+/// The item of one `struct_asym` row that the composition summary joins on.
+const StructAsymRow = struct {
     entity_id: Field = .absent,
-    details: Field = .absent,
 
-    pub fn deinit(self: *StructAsymRecord, allocator: std.mem.Allocator) void {
-        self.id.deinit(allocator);
+    fn deinit(self: *StructAsymRow, allocator: std.mem.Allocator) void {
         self.entity_id.deinit(allocator);
-        self.details.deinit(allocator);
     }
 };
 
 pub const BlockResult = struct {
     allocator: std.mem.Allocator,
     name: []u8,
-    entries: []EntryRecord,
-    structs: []StructRecord,
-    entities: []EntityRecord,
-    struct_asym: []StructAsymRecord,
     atom_summary: ?atom_site.Result,
     metadata_summary: metadata.Result,
     /// Rows of the selected categories; empty without a selection.
@@ -132,10 +104,6 @@ pub const BlockResult = struct {
 
     pub fn deinit(self: *BlockResult) void {
         self.categories.deinit();
-        deinitRecords(EntryRecord, self.allocator, self.entries);
-        deinitRecords(StructRecord, self.allocator, self.structs);
-        deinitRecords(EntityRecord, self.allocator, self.entities);
-        deinitRecords(StructAsymRecord, self.allocator, self.struct_asym);
         self.metadata_summary.deinit();
         self.allocator.free(self.name);
         self.* = undefined;
@@ -172,16 +140,9 @@ pub const Error = error{ OutOfMemory, ReadFailed };
 
 const Column = enum {
     skip,
-    entry_id,
-    struct_entry_id,
-    struct_title,
-    struct_pdbx_descriptor,
     entity_id,
     entity_type,
-    entity_pdbx_description,
-    struct_asym_id,
     struct_asym_entity_id,
-    struct_asym_details,
     atom_id,
     atom_model_num,
     atom_altloc_id,
@@ -348,15 +309,11 @@ const MetadataRowScratch = struct {
 const LoopContext = struct {
     allocator: std.mem.Allocator,
     columns: std.ArrayListUnmanaged(Column) = .empty,
-    has_entry: bool = false,
-    has_struct: bool = false,
     has_entity: bool = false,
     has_struct_asym: bool = false,
     has_atom_site: bool = false,
-    entry: EntryRecord = .{},
-    struct_record: StructRecord = .{},
-    entity: EntityRecord = .{},
-    struct_asym: StructAsymRecord = .{},
+    entity: EntityRow = .{},
+    struct_asym: StructAsymRow = .{},
     atom_model_num: Field = .absent,
     atom_model_num_location: ?cif.Location = null,
     atom_altloc_id: Field = .absent,
@@ -395,13 +352,14 @@ const LoopContext = struct {
         for (headers, 0..) |header, index| {
             const column = classifyColumn(header.name);
             self.metadata_row.markName(header.name);
+            // A row counts for the composition summary whichever of the
+            // category's items it has.
+            if (itemInCategory(header.name, "_entity.")) self.has_entity = true;
+            if (itemInCategory(header.name, "_struct_asym.")) self.has_struct_asym = true;
             self.columns.items[index] = column;
             selected[index] = column != .skip and column != .atom_id;
             switch (column) {
-                .entry_id => self.has_entry = true,
-                .struct_entry_id, .struct_title, .struct_pdbx_descriptor => self.has_struct = true,
-                .entity_id, .entity_type, .entity_pdbx_description => self.has_entity = true,
-                .struct_asym_id, .struct_asym_entity_id, .struct_asym_details => self.has_struct_asym = true,
+                .entity_id, .entity_type, .struct_asym_entity_id => {},
                 .atom_id,
                 .atom_model_num,
                 .atom_altloc_id,
@@ -442,30 +400,11 @@ const LoopContext = struct {
         const column = self.columns.items[value.column_index];
         switch (column) {
             .skip => {},
-            .entry_id => try replaceField(self.allocator, &self.entry.id, value.value),
-            .struct_entry_id => try replaceField(self.allocator, &self.struct_record.entry_id, value.value),
-            .struct_title => try replaceField(self.allocator, &self.struct_record.title, value.value),
-            .struct_pdbx_descriptor => try replaceField(
-                self.allocator,
-                &self.struct_record.pdbx_descriptor,
-                value.value,
-            ),
             .entity_id => try replaceField(self.allocator, &self.entity.id, value.value),
             .entity_type => try replaceField(self.allocator, &self.entity.type, value.value),
-            .entity_pdbx_description => try replaceField(
-                self.allocator,
-                &self.entity.pdbx_description,
-                value.value,
-            ),
-            .struct_asym_id => try replaceField(self.allocator, &self.struct_asym.id, value.value),
             .struct_asym_entity_id => try replaceField(
                 self.allocator,
                 &self.struct_asym.entity_id,
-                value.value,
-            ),
-            .struct_asym_details => try replaceField(
-                self.allocator,
-                &self.struct_asym.details,
                 value.value,
             ),
             .atom_id => {},
@@ -507,16 +446,12 @@ const LoopContext = struct {
     fn clearLoop(self: *LoopContext) void {
         self.clearRow();
         self.columns.clearRetainingCapacity();
-        self.has_entry = false;
-        self.has_struct = false;
         self.has_entity = false;
         self.has_struct_asym = false;
         self.has_atom_site = false;
     }
 
     fn clearRow(self: *LoopContext) void {
-        self.entry.deinit(self.allocator);
-        self.struct_record.deinit(self.allocator);
         self.entity.deinit(self.allocator);
         self.struct_asym.deinit(self.allocator);
         self.atom_model_num.deinit(self.allocator);
@@ -534,8 +469,6 @@ const LoopContext = struct {
         self.atom_label_asym_id.reset();
         self.atom_auth_asym_id.reset();
         self.metadata_row.clear(self.allocator);
-        self.entry = .{};
-        self.struct_record = .{};
         self.entity = .{};
         self.struct_asym = .{};
     }
@@ -544,12 +477,10 @@ const LoopContext = struct {
 const BlockBuilder = struct {
     allocator: std.mem.Allocator,
     name: ?[]u8,
-    entries: std.ArrayListUnmanaged(EntryRecord) = .empty,
-    structs: std.ArrayListUnmanaged(StructRecord) = .empty,
-    entities: std.ArrayListUnmanaged(EntityRecord) = .empty,
-    struct_asym: std.ArrayListUnmanaged(StructAsymRecord) = .empty,
-    scalar_entry_index: ?usize = null,
-    scalar_struct_index: ?usize = null,
+    /// Retained until the block ends, when the composition summary joins
+    /// every `struct_asym` row to its entity.
+    entities: std.ArrayListUnmanaged(EntityRow) = .empty,
+    struct_asym: std.ArrayListUnmanaged(StructAsymRow) = .empty,
     scalar_entity_index: ?usize = null,
     scalar_struct_asym_index: ?usize = null,
     atom_accumulator: atom_site.Accumulator,
@@ -593,10 +524,10 @@ const BlockBuilder = struct {
     fn deinit(self: *BlockBuilder) void {
         if (self.categories) |*categories| categories.deinit();
         if (self.name) |name| self.allocator.free(name);
-        deinitUnmanagedRecords(EntryRecord, self.allocator, &self.entries);
-        deinitUnmanagedRecords(StructRecord, self.allocator, &self.structs);
-        deinitUnmanagedRecords(EntityRecord, self.allocator, &self.entities);
-        deinitUnmanagedRecords(StructAsymRecord, self.allocator, &self.struct_asym);
+        for (self.entities.items) |*entity| entity.deinit(self.allocator);
+        self.entities.deinit(self.allocator);
+        for (self.struct_asym.items) |*asym| asym.deinit(self.allocator);
+        self.struct_asym.deinit(self.allocator);
         self.scalar_atom_model_num.deinit(self.allocator);
         self.scalar_atom_altloc_id.deinit(self.allocator);
         self.scalar_atom_label_asym_id.deinit(self.allocator);
@@ -615,27 +546,9 @@ const BlockBuilder = struct {
         if (std.ascii.startsWithIgnoreCase(item.name, "_atom_site.")) {
             self.saw_scalar_atom_site = true;
         }
+        if (itemInCategory(item.name, "_entity.")) _ = try self.scalarEntity();
+        if (itemInCategory(item.name, "_struct_asym.")) _ = try self.scalarStructAsym();
         switch (column) {
-            .entry_id => try replaceField(
-                self.allocator,
-                &((try self.scalarEntry()).id),
-                item.value,
-            ),
-            .struct_entry_id => try replaceField(
-                self.allocator,
-                &((try self.scalarStruct()).entry_id),
-                item.value,
-            ),
-            .struct_title => try replaceField(
-                self.allocator,
-                &((try self.scalarStruct()).title),
-                item.value,
-            ),
-            .struct_pdbx_descriptor => try replaceField(
-                self.allocator,
-                &((try self.scalarStruct()).pdbx_descriptor),
-                item.value,
-            ),
             .entity_id => try replaceField(
                 self.allocator,
                 &((try self.scalarEntity()).id),
@@ -646,24 +559,9 @@ const BlockBuilder = struct {
                 &((try self.scalarEntity()).type),
                 item.value,
             ),
-            .entity_pdbx_description => try replaceField(
-                self.allocator,
-                &((try self.scalarEntity()).pdbx_description),
-                item.value,
-            ),
-            .struct_asym_id => try replaceField(
-                self.allocator,
-                &((try self.scalarStructAsym()).id),
-                item.value,
-            ),
             .struct_asym_entity_id => try replaceField(
                 self.allocator,
                 &((try self.scalarStructAsym()).entity_id),
-                item.value,
-            ),
-            .struct_asym_details => try replaceField(
-                self.allocator,
-                &((try self.scalarStructAsym()).details),
                 item.value,
             ),
             .atom_model_num => {
@@ -793,14 +691,6 @@ const BlockBuilder = struct {
     }
 
     fn finishRow(self: *BlockBuilder, loop: *LoopContext) atom_site.Error!void {
-        if (loop.has_entry) {
-            try self.entries.append(self.allocator, loop.entry);
-            loop.entry = .{};
-        }
-        if (loop.has_struct) {
-            try self.structs.append(self.allocator, loop.struct_record);
-            loop.struct_record = .{};
-        }
         if (loop.has_entity) {
             try self.entities.append(self.allocator, loop.entity);
             loop.entity = .{};
@@ -851,19 +741,11 @@ const BlockBuilder = struct {
     }
 
     fn finish(self: *BlockBuilder) !BlockResult {
-        const entries = try self.entries.toOwnedSlice(self.allocator);
-        errdefer deinitRecords(EntryRecord, self.allocator, entries);
-        const structs = try self.structs.toOwnedSlice(self.allocator);
-        errdefer deinitRecords(StructRecord, self.allocator, structs);
-        const entities = try self.entities.toOwnedSlice(self.allocator);
-        errdefer deinitRecords(EntityRecord, self.allocator, entities);
-        const struct_asym = try self.struct_asym.toOwnedSlice(self.allocator);
-        errdefer deinitRecords(StructAsymRecord, self.allocator, struct_asym);
-        for (entities) |*entity| try self.metadata_accumulator.addEntity(.{
+        for (self.entities.items) |*entity| try self.metadata_accumulator.addEntity(.{
             .id = metadataValue(&entity.id),
             .entity_type = metadataValue(&entity.type),
         });
-        for (struct_asym) |*asym| try self.metadata_accumulator.addStructAsym(.{
+        for (self.struct_asym.items) |*asym| try self.metadata_accumulator.addStructAsym(.{
             .entity_id = metadataValue(&asym.entity_id),
         });
         var metadata_summary = try self.metadata_accumulator.result();
@@ -879,33 +761,13 @@ const BlockBuilder = struct {
         return .{
             .allocator = self.allocator,
             .name = name,
-            .entries = entries,
-            .structs = structs,
-            .entities = entities,
-            .struct_asym = struct_asym,
             .atom_summary = if (self.saw_atom_site) self.atom_accumulator.result() else null,
             .metadata_summary = metadata_summary,
             .categories = categories,
         };
     }
 
-    fn scalarEntry(self: *BlockBuilder) !*EntryRecord {
-        if (self.scalar_entry_index == null) {
-            try self.entries.append(self.allocator, .{});
-            self.scalar_entry_index = self.entries.items.len - 1;
-        }
-        return &self.entries.items[self.scalar_entry_index.?];
-    }
-
-    fn scalarStruct(self: *BlockBuilder) !*StructRecord {
-        if (self.scalar_struct_index == null) {
-            try self.structs.append(self.allocator, .{});
-            self.scalar_struct_index = self.structs.items.len - 1;
-        }
-        return &self.structs.items[self.scalar_struct_index.?];
-    }
-
-    fn scalarEntity(self: *BlockBuilder) !*EntityRecord {
+    fn scalarEntity(self: *BlockBuilder) !*EntityRow {
         if (self.scalar_entity_index == null) {
             try self.entities.append(self.allocator, .{});
             self.scalar_entity_index = self.entities.items.len - 1;
@@ -913,7 +775,7 @@ const BlockBuilder = struct {
         return &self.entities.items[self.scalar_entity_index.?];
     }
 
-    fn scalarStructAsym(self: *BlockBuilder) !*StructAsymRecord {
+    fn scalarStructAsym(self: *BlockBuilder) !*StructAsymRow {
         if (self.scalar_struct_asym_index == null) {
             try self.struct_asym.append(self.allocator, .{});
             self.scalar_struct_asym_index = self.struct_asym.items.len - 1;
@@ -923,8 +785,8 @@ const BlockBuilder = struct {
 };
 
 /// Parse one or more data blocks from a plain CIF reader. The source name is
-/// borrowed by diagnostic outcomes; successful results own every retained
-/// block name and field value.
+/// borrowed by diagnostic outcomes; successful results own everything they
+/// retain.
 pub fn ingestReader(
     allocator: std.mem.Allocator,
     reader: *std.Io.Reader,
@@ -1030,16 +892,9 @@ pub fn ingestReaderWithOptions(
 
 fn classifyColumn(name: []const u8) Column {
     const fields = .{
-        .{ "_entry.id", Column.entry_id },
-        .{ "_struct.entry_id", Column.struct_entry_id },
-        .{ "_struct.title", Column.struct_title },
-        .{ "_struct.pdbx_descriptor", Column.struct_pdbx_descriptor },
         .{ "_entity.id", Column.entity_id },
         .{ "_entity.type", Column.entity_type },
-        .{ "_entity.pdbx_description", Column.entity_pdbx_description },
-        .{ "_struct_asym.id", Column.struct_asym_id },
         .{ "_struct_asym.entity_id", Column.struct_asym_entity_id },
-        .{ "_struct_asym.details", Column.struct_asym_details },
         .{ "_entity_poly.entity_id", Column.metadata_marker },
         .{ "_entity_poly.type", Column.entity_poly_type },
         .{ "_entity_poly_seq.entity_id", Column.metadata_marker },
@@ -1133,27 +988,6 @@ fn summaryValue(field: *const Field, location: ?cif.Location) ?atom_site.Value {
     };
 }
 
-fn deinitRecords(comptime T: type, allocator: std.mem.Allocator, records: []T) void {
-    for (records) |*record| record.deinit(allocator);
-    allocator.free(records);
-}
-
-fn deinitUnmanagedRecords(
-    comptime T: type,
-    allocator: std.mem.Allocator,
-    records: *std.ArrayListUnmanaged(T),
-) void {
-    for (records.items) |*record| record.deinit(allocator);
-    records.deinit(allocator);
-}
-
-fn expectPresent(field: Field, expected: []const u8) !void {
-    switch (field) {
-        .present => |actual| try std.testing.expectEqualStrings(expected, actual),
-        else => return error.TestUnexpectedResult,
-    }
-}
-
 fn expectResults(outcome: Outcome) !Results {
     return switch (outcome) {
         .results => |results| results,
@@ -1161,74 +995,98 @@ fn expectResults(outcome: Outcome) !Results {
     };
 }
 
-test "selected scalar records preserve ownership and four transform states" {
+test "scalar entity and struct_asym items contribute one composition row each" {
     const input =
-        \\data_owned
-        \\_entry.id OWNED
-        \\_struct.entry_id OWNED
+        \\data_scalar
+        \\_entry.id SCALAR
         \\_struct.title 'A title'
-        \\_struct.pdbx_descriptor ?
         \\_entity.id 9
-        \\_entity.type .
+        \\_entity.type water
+        \\_entity.pdbx_description ?
+        \\_struct_asym.id A
+        \\_struct_asym.entity_id 9
         \\
     ;
     var reader = std.Io.Reader.fixed(input);
-    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "owned.cif"));
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "scalar.cif"));
     defer results.deinit();
 
     try std.testing.expectEqual(1, results.blocks.len);
     const block = &results.blocks[0];
-    try std.testing.expectEqualStrings("owned", block.name);
-    try std.testing.expectEqual(1, block.entries.len);
-    try expectPresent(block.entries[0].id, "OWNED");
-    try std.testing.expectEqual(1, block.structs.len);
-    try expectPresent(block.structs[0].entry_id, "OWNED");
-    try expectPresent(block.structs[0].title, "A title");
-    try std.testing.expect(block.structs[0].pdbx_descriptor == .unknown);
-    try std.testing.expect(block.structs[0].title == .present);
-    try std.testing.expectEqual(1, block.entities.len);
-    try expectPresent(block.entities[0].id, "9");
-    try std.testing.expect(block.entities[0].type == .not_applicable);
-    try std.testing.expect(block.entities[0].pdbx_description == .absent);
     try std.testing.expect(block.atom_summary == null);
 
     // The parser and tokenizer have already been destroyed. Further reader
     // activity cannot change retained results.
     _ = reader.discardRemaining() catch {};
-    try expectPresent(block.entries[0].id, "OWNED");
-    try std.testing.expect(block.entries[0].id != .absent);
+    try std.testing.expectEqualStrings("scalar", block.name);
+
+    const summary = block.metadata_summary;
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.water_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.struct_asym.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.struct_asym.water_row_count);
+    try std.testing.expectEqual(@as(u64, 0), summary.struct_asym.unresolved_entity_reference_row_count);
 }
 
-test "loop records preserve multiple entity and struct_asym rows and null states" {
+test "loop struct_asym rows are joined to entity rows at block end" {
+    // The entity loop follows the rows that refer to it.
     const input =
-        \\data_records
-        \\loop_
-        \\_entity.id
-        \\_entity.type
-        \\_entity.pdbx_description
-        \\1 polymer 'first entity'
-        \\2 water .
+        \\data_joined
         \\loop_
         \\_struct_asym.id
         \\_struct_asym.entity_id
         \\_struct_asym.details
         \\A 1 ?
         \\B 2 .
+        \\C 3 .
+        \\D ? .
+        \\E 4 .
+        \\loop_
+        \\_entity.id
+        \\_entity.type
+        \\_entity.pdbx_description
+        \\1 polymer 'first entity'
+        \\2 water .
+        \\3 . ?
         \\
     ;
     var reader = std.Io.Reader.fixed(input);
-    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "records.cif"));
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "joined.cif"));
     defer results.deinit();
 
-    const block = &results.blocks[0];
-    try std.testing.expectEqual(2, block.entities.len);
-    try expectPresent(block.entities[0].pdbx_description, "first entity");
-    try std.testing.expect(block.entities[1].pdbx_description == .not_applicable);
-    try std.testing.expectEqual(2, block.struct_asym.len);
-    try std.testing.expect(block.struct_asym[0].details == .unknown);
-    try std.testing.expect(block.struct_asym[1].details == .not_applicable);
-    try std.testing.expect(block.entities[0].id != .absent);
-    try std.testing.expect(block.entities[0].type != .absent);
+    const summary = results.blocks[0].metadata_summary;
+    try std.testing.expectEqual(@as(u64, 3), summary.entity.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.polymer_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.water_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.unknown_type_row_count);
+    try std.testing.expectEqual(@as(u64, 5), summary.struct_asym.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.struct_asym.polymer_row_count);
+    try std.testing.expectEqual(@as(u64, 1), summary.struct_asym.water_row_count);
+    try std.testing.expectEqual(@as(u64, 3), summary.struct_asym.unknown_type_row_count);
+    try std.testing.expectEqual(@as(u64, 2), summary.struct_asym.unresolved_entity_reference_row_count);
+}
+
+test "entity and struct_asym rows count without the joined items" {
+    const input =
+        \\data_unjoined
+        \\_entity.pdbx_description 'no identifier'
+        \\loop_
+        \\_struct_asym.id
+        \\_struct_asym.details
+        \\A ?
+        \\B .
+        \\
+    ;
+    var reader = std.Io.Reader.fixed(input);
+    var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "unjoined.cif"));
+    defer results.deinit();
+
+    const summary = results.blocks[0].metadata_summary;
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), summary.entity.unknown_type_row_count);
+    try std.testing.expectEqual(@as(u64, 2), summary.struct_asym.row_count.?);
+    try std.testing.expectEqual(@as(u64, 2), summary.struct_asym.unknown_type_row_count);
+    try std.testing.expectEqual(@as(u64, 2), summary.struct_asym.unresolved_entity_reference_row_count);
 }
 
 test "synthetic atom_site rows stream into the summary accumulator" {
@@ -1366,7 +1224,7 @@ test "scalar atom_site form contributes one summary row" {
 }
 
 test "multiple blocks return independent owned results" {
-    const input = "data_one\n_entry.id ONE\ndata_two\n_entry.id TWO\n";
+    const input = "data_one\n_entity.id 1\n_entity.type polymer\ndata_two\n_entity.id 1\n_entity.type water\n";
     var reader = std.Io.Reader.fixed(input);
     var results = try expectResults(try ingestReader(std.testing.allocator, &reader, "blocks.cif"));
     defer results.deinit();
@@ -1374,8 +1232,14 @@ test "multiple blocks return independent owned results" {
     try std.testing.expectEqual(2, results.blocks.len);
     try std.testing.expectEqualStrings("one", results.blocks[0].name);
     try std.testing.expectEqualStrings("two", results.blocks[1].name);
-    try expectPresent(results.blocks[0].entries[0].id, "ONE");
-    try expectPresent(results.blocks[1].entries[0].id, "TWO");
+    const one = results.blocks[0].metadata_summary.entity;
+    const two = results.blocks[1].metadata_summary.entity;
+    try std.testing.expectEqual(@as(u64, 1), one.row_count.?);
+    try std.testing.expectEqual(@as(u64, 1), one.polymer_row_count);
+    try std.testing.expectEqual(@as(u64, 0), one.water_row_count);
+    try std.testing.expectEqual(@as(u64, 1), two.row_count.?);
+    try std.testing.expectEqual(@as(u64, 0), two.polymer_row_count);
+    try std.testing.expectEqual(@as(u64, 1), two.water_row_count);
 }
 
 test "parser and typed summary diagnostics have distinct outcome tags" {

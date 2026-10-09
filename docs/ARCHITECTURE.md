@@ -121,12 +121,11 @@ I/O, parser teardown, or transaction control from the signal handler.
 
 ## Schema strategy
 
-Tables follow mmCIF category names and columns follow item names. The
-selected source records implemented so far predate that rule and are four
-hand-wired tables; general category loading from the catalog replaces them.
-Rows of selected categories are collected and typed from the catalog and
-loaded into one table per category, created from the catalog for the
-selection the schema was made with.
+Tables follow mmCIF category names and columns follow item names. Rows of
+selected categories are collected and typed from the catalog and loaded into
+one table per category, created from the catalog for the selection the schema
+was made with. No category is wired by hand; zmine's own tables hold block
+identity, provenance, and the derived summaries.
 
 Catalog code is generated from the dictionary and kept apart from handwritten
 code. Generation must remain deterministic and reproducible.
