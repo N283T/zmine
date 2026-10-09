@@ -13,32 +13,53 @@ rename or incrementally rewrite the Python repository.
 
 ## User intent
 
-- Make the expensive file parse -> process -> import path Zig-native and fast.
-- Replace reliance on external Python parsing/transformation libraries in the
-  ingestion core.
-- Treat zmine as a distinct product, not as `pdb-mine-builder` compatibility
-  work.
-- Initially focus on the difficult processing core, then add independent
-  features.
-- Eventually discontinue EMDB/IHM support.
-- Eventually unify CC-related data under `chem`.
-- Allow low-value database categories/tables to be omitted through profiles or
-  configuration (“lite” use cases).
-- Derive useful summaries from `atom_site`, including model count and altloc
-  presence, even if raw atom rows are not stored.
-- Later accept analysis data from other ZBioKit tools.
-- Consider a GUI much later.
+Restated by the owner on 2026-10-09. zmine renews PDB Mine and
+`pdb-mine-builder`:
+
+1. Speed, by moving the ingestion path to Zig.
+2. The user chooses which mmCIF categories are loaded, because many Mine
+   categories are rarely used.
+3. Mine was built from no-atom metadata; zmine reads the whole entry,
+   coordinates included, and adds summaries the metadata did not have.
+4. A GUI, later.
+
+Tables follow mmCIF category names, as Mine's do. Everything else may change;
+types and NULL handling in particular should be revisited, because the
+original Mine targeted old PostgreSQL versions. The original schema
+definitions are at `https://data.pdbj.org/pdbjplus/mine2/schemas/`
+(`pdbj.def.yml` describes 264 tables keyed by `pdbid`), and
+`pdb-mine-builder` started from them and changed some unnatural parts.
+
+Also still wanted: eventually discontinue EMDB/IHM support, eventually unify
+CC-related data under `chem`, and later accept analysis data from other
+ZBioKit tools.
+
+## How the implementation drifted
+
+Until 2026-10-09 these documents said zmine was "a distinct product, not
+`pdb-mine-builder` compatibility work" and should "use a smaller schema"
+rather than port the Mine tables. Under that framing:
+
+- goals 1 and 3 were built and work: the Zig parser, streaming `atom_site`
+  summaries, COPY sink, and ordered batch pipeline;
+- goal 2 was not: only `entry`, `struct`, `entity`, and `struct_asym` are
+  loaded, one to three items each, wired by hand in `src/ingest.zig`, and the
+  single profile is fixed in code; and
+- category-count summaries (`struct_conn` types, entity and polymer types,
+  assembly, secondary-structure, and non-polymer inventories) were added
+  instead of loading those categories. Most are a `count(*)` away once the
+  categories themselves are tables.
 
 ## Agreed direction
 
-1. Keep `pdb-mine-builder` unchanged as a reference/oracle.
-2. Develop zmine in a new independent repository.
-3. Start with a narrow end-to-end ingestion slice.
-4. Do not hand-port the approximately 30,000 lines of Python model definitions;
-   use a smaller schema and generated catalogs when needed.
-5. Design category projection and streaming `atom_site` handling early because
-   they affect the parser architecture.
-6. Defer GUI and broad ZBioKit integration until the core and schema stabilize.
+1. Keep `pdb-mine-builder` unchanged as a reference for names, types, and
+   behavior.
+2. Load mmCIF categories generally, driven by a generated catalog of
+   categories, items, and types, into one table per category.
+3. Make the loaded set of categories a user selection.
+4. Keep streaming `atom_site` handling and its summaries; do not store every
+   atom row by default.
+5. Defer the GUI until the database layer is settled.
 
 ## Current repository state
 
@@ -131,33 +152,26 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-The ingestion core, schema rules, and batch layer are in place. What the
-database can answer is now the limiting factor, more than how it is built.
-
-1. Decide the next selected source records. The database holds entry,
-   struct, entity, and struct_asym fields plus derived summaries, but not the
-   entry-level facts most queries start from: experimental method,
-   resolution, deposition and release dates, source organism, keywords, and
-   cell/symmetry. This is a product-scope decision for the user (which
-   categories, and whether they belong in the default profile or an optional
-   one), so it has not been started.
-2. Profile single-file ingest before optimizing it. On 2026-10-08, three
+1. Design and build general category loading (goal 2). Open decisions to
+   settle with the owner first: lower-casing column names versus keeping
+   mmCIF letter case, the entry key column, whether `.` and `?` both become
+   SQL NULL, where the catalog comes from (the mmCIF dictionary, the Mine
+   schema definitions, or both), and how a selection is written down.
+2. Decide what becomes of the four hand-wired record tables and the
+   category-count summaries once general loading exists. The `atom_site`
+   summary stays.
+3. Profile single-file ingest before optimizing it. On 2026-10-08, three
    large entries (`4v6x`, `7k00`, `1aon`) ingested at roughly 120 MB/s of
    uncompressed CIF in ReleaseFast, with gzip decompression about a sixth of
    the time. Tokenizing, projection, and summarizing therefore dominate, and
    no profile has yet said which of them.
-3. Decide which deeper non-atom expansions are worth adding next
-   (symmetry-aware connection identity, assembly expression expansion,
-   sequence-position/microheterogeneity, or secondary structure coverage).
-   Each needs its own scientific contract first, then a new profile version
-   and a rebuild; the sense buckets in `core-summary-v4` show the mechanics.
 
 Deliberately not next, with the reason:
 
-- Incremental mirror synchronization. A full rebuild takes 12 minutes, so
-  loading only changed inputs would save minutes per update at the cost of
-  change detection and removal handling. Revisit if the corpus or the
-  per-entry work grows.
+- Further derived summaries or summary-table polish. They do not serve
+  goal 2, which is the part of the owner's intent that is missing.
+- Incremental mirror synchronization. A full rebuild takes 12 minutes with
+  today's small schema; revisit once general category loading shows what a
+  rebuild costs.
 - Warning producers and the warning table's shape (see
-  `POSTGRES_LIFECYCLE.md`). The summaries already count the conditions a
-  warning would report, and nothing consumes warnings yet.
+  `POSTGRES_LIFECYCLE.md`). Nothing consumes warnings yet.
