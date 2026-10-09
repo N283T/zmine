@@ -117,7 +117,7 @@ are not silently accepted. Multi-member gzip support is deferred.
 no database connection. It accepts only `--manifest` and `--jobs`; a path
 argument or any other option is a usage error.
 
-The object has `type: "category_survey"` and:
+The object has `type: "category_survey"`, `schema_version` 2, and:
 
 - `dictionary_version`, the mmCIF dictionary the catalog was generated from;
 - `inputs`, with `total`, `completed`, `succeeded`, `input_failed`,
@@ -127,7 +127,14 @@ The object has `type: "category_survey"` and:
   `max_source`, and the number of blocks over 1, 16, 64, and 256 MiB;
 - `categories`, in catalog order, only those that occurred. Each has
   `blocks`, `rows`, `bytes`, `max_rows` and `max_bytes` with the input that
-  set them, and `items`;
+  set them, `key`, `key_violations`, and `items`;
+- `key`, the columns of the dictionary's category key, and `key_violations`,
+  the rows that break it within their block, each with the number of blocks
+  that have such rows: `absent_rows` (the block reports the category without
+  one of the key items), `null_rows` (a key item is `.`, `?`, or a rejected
+  value), and `duplicate_rows` (the complete key repeats an earlier row of
+  the block), plus the `source` of the first input with any of them. Keys
+  are compared as stored: integers by value, text by exact bytes;
 - `items`, in dictionary order, only those that occurred. Each has `column`,
   `type`, `blocks`, `rows` (rows of the groups that carry the item), `stored`
   (rows whose value was kept), `failed`, and `failures`. Rows that are

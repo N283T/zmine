@@ -170,9 +170,9 @@ expect_exit 3 "$zmine" inspect --manifest "$tmp_root/empty.txt"
 printf '%s\n' "$root/$fixture" "$root/tests/fixtures/pdb/4hhb.cif.gz" >"$tmp_root/survey.txt"
 "$zmine" survey --manifest "$tmp_root/survey.txt" --jobs 2 >"$tmp_root/survey.json"
 [[ $(wc -l <"$tmp_root/survey.json") -eq 1 ]] || fail
-grep -q '^{"schema_version":1,"type":"category_survey","dictionary_version":"' "$tmp_root/survey.json"
+grep -q '^{"schema_version":2,"type":"category_survey","dictionary_version":"' "$tmp_root/survey.json"
 grep -q '"inputs":{"total":2,"completed":2,"succeeded":2,"input_failed":0,"data_failed":0,"internal_failed":0,"cancelled":false},"blocks":2,' "$tmp_root/survey.json"
-grep -q '{"name":"entity_poly_seq","blocks":2,"rows":333,"max_rows":287,' "$tmp_root/survey.json"
+grep -q '{"name":"entity_poly_seq","key":\["entity_id","num","mon_id"\],"key_violations":{"absent_rows":0,"absent_blocks":0,"null_rows":0,"null_blocks":0,"duplicate_rows":0,"duplicate_blocks":0,"source":null},"blocks":2,"rows":333,"max_rows":287,' "$tmp_root/survey.json"
 grep -q '"unknown_items":\[\]}$' "$tmp_root/survey.json"
 [[ $(grep -c '"name":"atom_site"' "$tmp_root/survey.json") -eq 0 ]] || fail
 

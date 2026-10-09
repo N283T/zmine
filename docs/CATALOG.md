@@ -120,9 +120,9 @@ inputs, where one odd value should not cost the whole entry.
 
 `zmine survey --manifest FILE` parses every input with all categories
 selected and prints one JSON document: for each category the blocks, rows,
-and bytes it accounts for and its largest block, for each item the rows,
-stored values, and rejected values with an example, and the data names the
-catalog does not define. It writes nothing to a database. The format is in
+and bytes it accounts for, its largest block, and the rows that break the
+category key, for each item the rows, stored values, and rejected values
+with an example, and the data names the catalog does not define. It writes nothing to a database. The format is in
 [`CLI_CONTRACT.md`](CLI_CONTRACT.md#survey).
 
 On the five committed fixtures and on a 100-entry sample of the local mirror
