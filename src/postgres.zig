@@ -4,8 +4,8 @@
 //! a table named after it, created from the catalog, with the entry
 //! identifier in `pdbid` and one column per item. One parsed input, its
 //! provenance, warnings, and every contained block are committed atomically.
-//! Record ordinals are zero-based positions in deterministic ingest-result
-//! slices.
+//! Block and warning ordinals are zero-based positions in deterministic
+//! ingest-result and warning slices.
 
 const std = @import("std");
 const pg = @import("pg");
@@ -19,7 +19,7 @@ const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 11;
+pub const schema_version: i64 = 12;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -450,56 +450,6 @@ pub const create_schema_sql =
     \\            = coalesce(struct_sheet_order_row_count, 0)
     \\    )
     \\);
-    \\create table if not exists zmine_entry (
-    \\    block_name text not null references zmine_block(block_name) on delete cascade,
-    \\    ordinal bigint not null check (ordinal >= 0),
-    \\    id_state text not null check (id_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    id_value text,
-    \\    primary key (block_name, ordinal),
-    \\    check ((id_state = 'present') = (id_value is not null))
-    \\);
-    \\create table if not exists zmine_struct (
-    \\    block_name text not null references zmine_block(block_name) on delete cascade,
-    \\    ordinal bigint not null check (ordinal >= 0),
-    \\    entry_id_state text not null check (entry_id_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    entry_id_value text,
-    \\    title_state text not null check (title_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    title_value text,
-    \\    pdbx_descriptor_state text not null check (pdbx_descriptor_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    pdbx_descriptor_value text,
-    \\    primary key (block_name, ordinal),
-    \\    check ((entry_id_state = 'present') = (entry_id_value is not null)),
-    \\    check ((title_state = 'present') = (title_value is not null)),
-    \\    check ((pdbx_descriptor_state = 'present') = (pdbx_descriptor_value is not null))
-    \\);
-    \\create table if not exists zmine_entity (
-    \\    block_name text not null references zmine_block(block_name) on delete cascade,
-    \\    ordinal bigint not null check (ordinal >= 0),
-    \\    id_state text not null check (id_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    id_value text,
-    \\    type_state text not null check (type_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    type_value text,
-    \\    pdbx_description_state text not null check (pdbx_description_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    pdbx_description_value text,
-    \\    primary key (block_name, ordinal),
-    \\    check ((id_state = 'present') = (id_value is not null)),
-    \\    check ((type_state = 'present') = (type_value is not null)),
-    \\    check ((pdbx_description_state = 'present') = (pdbx_description_value is not null))
-    \\);
-    \\create table if not exists zmine_struct_asym (
-    \\    block_name text not null references zmine_block(block_name) on delete cascade,
-    \\    ordinal bigint not null check (ordinal >= 0),
-    \\    id_state text not null check (id_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    id_value text,
-    \\    entity_id_state text not null check (entity_id_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    entity_id_value text,
-    \\    details_state text not null check (details_state in ('absent', 'present', 'not_applicable', 'unknown')),
-    \\    details_value text,
-    \\    primary key (block_name, ordinal),
-    \\    check ((id_state = 'present') = (id_value is not null)),
-    \\    check ((entity_id_state = 'present') = (entity_id_value is not null)),
-    \\    check ((details_state = 'present') = (details_value is not null))
-    \\);
     \\create table if not exists zmine_import_run_block (
     \\    run_id bigint not null references zmine_import_run(run_id) on delete cascade,
     \\    source_block_ordinal bigint not null check (source_block_ordinal >= 0),
@@ -534,10 +484,6 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_unobserved_summary;
     \\drop table if exists zmine_struct_conn_edge;
     \\drop table if exists zmine_struct_conn_summary;
-    \\drop table if exists zmine_struct_asym;
-    \\drop table if exists zmine_entity;
-    \\drop table if exists zmine_struct;
-    \\drop table if exists zmine_entry;
     \\drop table if exists zmine_atom_site_summary;
     \\drop table if exists zmine_block;
     \\drop table if exists zmine_import_run;
@@ -573,12 +519,6 @@ const copy_atom_site_summary_sql =
     \\    element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
     \\    label_asym_id_count_state, label_asym_id_count,
     \\    auth_asym_id_count_state, auth_asym_id_count
-    \\) from stdin binary
-;
-
-const copy_entry_sql =
-    \\copy zmine_entry (
-    \\    block_name, ordinal, id_state, id_value
     \\) from stdin binary
 ;
 
@@ -661,28 +601,6 @@ const copy_secondary_structure_summary_sql =
     \\    struct_sheet_order_parallel_row_count,
     \\    struct_sheet_order_antiparallel_row_count,
     \\    struct_sheet_order_unknown_sense_row_count
-    \\) from stdin binary
-;
-
-const copy_struct_sql =
-    \\copy zmine_struct (
-    \\    block_name, ordinal, entry_id_state, entry_id_value,
-    \\    title_state, title_value, pdbx_descriptor_state,
-    \\    pdbx_descriptor_value
-    \\) from stdin binary
-;
-
-const copy_entity_sql =
-    \\copy zmine_entity (
-    \\    block_name, ordinal, id_state, id_value, type_state, type_value,
-    \\    pdbx_description_state, pdbx_description_value
-    \\) from stdin binary
-;
-
-const copy_struct_asym_sql =
-    \\copy zmine_struct_asym (
-    \\    block_name, ordinal, id_state, id_value, entity_id_state,
-    \\    entity_id_value, details_state, details_value
     \\) from stdin binary
 ;
 
@@ -949,10 +867,6 @@ fn copyBlockRecords(
     try copyBlock(conn, block, block_ordinal, run_id);
     try copyAtomSiteSummary(conn, block);
     try copyMetadataSummaries(conn, block);
-    try copyEntries(conn, block);
-    try copyStructs(conn, block);
-    try copyEntities(conn, block);
-    try copyStructAsym(conn, block);
     try copyCategoryTables(conn, block);
 }
 
@@ -1060,8 +974,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\    select 1
         \\    from unnest(array[
         \\        'zmine_schema_metadata', 'zmine_block',
-        \\        'zmine_atom_site_summary', 'zmine_entry',
-        \\        'zmine_struct', 'zmine_entity', 'zmine_struct_asym',
+        \\        'zmine_atom_site_summary',
         \\        'zmine_struct_conn_summary', 'zmine_struct_conn_edge',
         \\        'zmine_unobserved_summary', 'zmine_composition_summary',
         \\        'zmine_nonpoly_summary', 'zmine_assembly_summary',
@@ -1089,10 +1002,6 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
         \\        to_regclass('zmine_atom_site_summary'),
-        \\        to_regclass('zmine_entry'),
-        \\        to_regclass('zmine_struct'),
-        \\        to_regclass('zmine_entity'),
-        \\        to_regclass('zmine_struct_asym'),
         \\        to_regclass('zmine_struct_conn_summary'),
         \\        to_regclass('zmine_struct_conn_edge'),
         \\        to_regclass('zmine_unobserved_summary'),
@@ -1108,10 +1017,6 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
         \\        to_regclass('zmine_atom_site_summary'),
-        \\        to_regclass('zmine_entry'),
-        \\        to_regclass('zmine_struct'),
-        \\        to_regclass('zmine_entity'),
-        \\        to_regclass('zmine_struct_asym'),
         \\        to_regclass('zmine_struct_conn_summary'),
         \\        to_regclass('zmine_struct_conn_edge'),
         \\        to_regclass('zmine_unobserved_summary'),
@@ -1123,7 +1028,7 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
-        \\    ) = 17
+        \\    ) = 13
         \\    and (
         \\        select count(*)
         \\        from unnest(string_to_array($1::text, ',')) as wanted(name)
@@ -1624,133 +1529,6 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         try expectCopied(1, try copy.finish());
     }
-}
-
-fn copyEntries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    if (block.entries.len == 0) return;
-    var copy = try conn.copyIn(
-        copy_entry_sql,
-        .{ []const u8, i64, []const u8, ?[]const u8 },
-    );
-    defer copy.deinit();
-    for (block.entries, 0..) |*record, ordinal| {
-        try copy.writeRow(.{
-            @as([]const u8, block.name),
-            try toI64(ordinal),
-            fieldState(&record.id),
-            fieldValue(&record.id),
-        });
-    }
-    try expectCopied(block.entries.len, try copy.finish());
-}
-
-fn copyStructs(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    if (block.structs.len == 0) return;
-    var copy = try conn.copyIn(
-        copy_struct_sql,
-        .{
-            []const u8,
-            i64,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-        },
-    );
-    defer copy.deinit();
-    for (block.structs, 0..) |*record, ordinal| {
-        try copy.writeRow(.{
-            @as([]const u8, block.name),
-            try toI64(ordinal),
-            fieldState(&record.entry_id),
-            fieldValue(&record.entry_id),
-            fieldState(&record.title),
-            fieldValue(&record.title),
-            fieldState(&record.pdbx_descriptor),
-            fieldValue(&record.pdbx_descriptor),
-        });
-    }
-    try expectCopied(block.structs.len, try copy.finish());
-}
-
-fn copyEntities(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    if (block.entities.len == 0) return;
-    var copy = try conn.copyIn(
-        copy_entity_sql,
-        .{
-            []const u8,
-            i64,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-        },
-    );
-    defer copy.deinit();
-    for (block.entities, 0..) |*record, ordinal| {
-        try copy.writeRow(.{
-            @as([]const u8, block.name),
-            try toI64(ordinal),
-            fieldState(&record.id),
-            fieldValue(&record.id),
-            fieldState(&record.type),
-            fieldValue(&record.type),
-            fieldState(&record.pdbx_description),
-            fieldValue(&record.pdbx_description),
-        });
-    }
-    try expectCopied(block.entities.len, try copy.finish());
-}
-
-fn copyStructAsym(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    if (block.struct_asym.len == 0) return;
-    var copy = try conn.copyIn(
-        copy_struct_asym_sql,
-        .{
-            []const u8,
-            i64,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-            []const u8,
-            ?[]const u8,
-        },
-    );
-    defer copy.deinit();
-    for (block.struct_asym, 0..) |*record, ordinal| {
-        try copy.writeRow(.{
-            @as([]const u8, block.name),
-            try toI64(ordinal),
-            fieldState(&record.id),
-            fieldValue(&record.id),
-            fieldState(&record.entity_id),
-            fieldValue(&record.entity_id),
-            fieldState(&record.details),
-            fieldValue(&record.details),
-        });
-    }
-    try expectCopied(block.struct_asym.len, try copy.finish());
-}
-
-fn fieldState(field: *const ingest.Field) []const u8 {
-    return switch (field.*) {
-        .absent => "absent",
-        .present => "present",
-        .not_applicable => "not_applicable",
-        .unknown => "unknown",
-    };
-}
-
-fn fieldValue(field: *const ingest.Field) ?[]const u8 {
-    return switch (field.*) {
-        .present => |value| value,
-        .absent, .not_applicable, .unknown => null,
-    };
 }
 
 fn toI64(value: anytype) !i64 {

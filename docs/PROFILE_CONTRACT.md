@@ -46,20 +46,20 @@ distinct record once, identified by the SHA-256 of its canonical JSON; see
 
 ## 3. Current implementation profile
 
-The current code has one explicit provisional profile, `core-summary-v4`:
+The current code has one explicit provisional profile, `core-summary-v5`:
 
 | Dimension | Resolved value |
 | --- | --- |
-| source records | `_entry.id`; `_struct.entry_id`, `.title`, `.pdbx_descriptor`; `_entity.id`, `.type`, `.pdbx_description`; `_struct_asym.id`, `.entity_id`, `.details` |
+| source records | none of its own; source categories are loaded as category tables |
 | category tables | the default set of 224 categories, or what a selection file makes of it |
-| derived inputs | selected `_atom_site` numeric/identity items plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
+| derived inputs | selected `_atom_site` numeric/identity items, `_entity.id`, `_entity.type`, and `_struct_asym.entity_id`, plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
 | derived records | definition-v1 atom facts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md), plus reported connectivity edges and the six non-atom inventories from [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) |
 | raw `atom_site` rows | omitted |
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
 
-The provisional CLI accepts `--profile core-summary-v4` and prints the fully
-resolved record with `zmine profile show core-summary-v4`, with
+The provisional CLI accepts `--profile core-summary-v5` and prints the fully
+resolved record with `zmine profile show core-summary-v5`, with
 `--categories FILE` including that file's selection. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
@@ -69,7 +69,10 @@ A change to what a profile selects or derives gets a new profile name and
 version, and each derived summary carries its own definition version.
 `core-summary-v4` replaced `core-summary-v3` when it added
 `_struct_sheet_order.sense` and the sense buckets, which moved the
-secondary-structure inventory to definition version 2. Earlier names are not
+secondary-structure inventory to definition version 2. `core-summary-v5`
+replaced `core-summary-v4` when the hand-wired `entry`, `struct`, `entity`,
+and `struct_asym` records were removed and the seven items read only for them
+left the profile. Earlier names are not
 kept resolvable; a database records the resolved profile each run used.
 
 ## 4. Configuration boundary

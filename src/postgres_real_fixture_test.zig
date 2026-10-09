@@ -3,6 +3,7 @@
 const std = @import("std");
 const pg = @import("pg");
 const zmine = @import("zmine");
+const Selection = zmine.category.Selection;
 
 const Expected = struct {
     block_name: []const u8,
@@ -89,15 +90,19 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
             std.debug.panic("failed to remove real-corpus test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_real_corpus", .{});
-    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
+    var selection = Selection.none;
+    for ([_][]const u8{ "entry", "struct", "entity", "struct_asym" }) |name| try selection.add(name);
+    try zmine.postgres.createSchema(&conn, &selection);
 
     for (expected) |fixture| {
-        try importFixture(allocator, &conn, fixture.fixture_name);
+        try importFixture(allocator, &conn, &selection, fixture.fixture_name);
     }
 
     try expectGoldenRows(&conn);
     try expectMetadataGoldenRows(&conn);
-    try expectSelectedFieldStatesAndValues(&conn);
+    for (expected) |fixture| {
+        try expectGoldenCategoryRows(allocator, &conn, fixture.fixture_name);
+    }
     try expectTotalRows(&conn);
 }
 
@@ -138,7 +143,12 @@ fn expectMetadataGoldenRows(conn: *pg.Conn) !void {
     try std.testing.expectEqual(null, try result.next());
 }
 
-fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []const u8) !void {
+fn importFixture(
+    allocator: std.mem.Allocator,
+    conn: *pg.Conn,
+    selection: *const Selection,
+    fixture_name: []const u8,
+) !void {
     var path_buffer: [128]u8 = undefined;
     const path = try std.fmt.bufPrint(
         &path_buffer,
@@ -153,7 +163,12 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
     var gzip: zmine.compression.GzipReader = undefined;
     gzip.init(&file_reader.interface);
 
-    const outcome = try zmine.ingest.ingestReader(allocator, gzip.reader(), path);
+    const outcome = try zmine.ingest.ingestReaderWithOptions(
+        allocator,
+        gzip.reader(),
+        path,
+        .{ .categories = selection },
+    );
     var results = switch (outcome) {
         .results => |value| value,
         .parser_diagnostic => |diagnostic| {
@@ -177,10 +192,11 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
     _ = try zmine.postgres.importResults(conn, &results, .{
         .provenance = .{
             .source = path,
-            .profile_name = "core-summary-v4",
+            .profile_name = "core-summary-v5",
             .tool = "zmine-test",
             .tool_version = "0.1.0-test",
         },
+        .categories = selection,
     });
     try gzip.finish();
     try std.testing.expectEqual(null, gzip.failure());
@@ -189,10 +205,10 @@ fn importFixture(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []c
 fn expectGoldenRows(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select b.block_name,
-        \\       (select count(*) from zmine_entry where block_name = b.block_name)::int8,
-        \\       (select count(*) from zmine_struct where block_name = b.block_name)::int8,
-        \\       (select count(*) from zmine_entity where block_name = b.block_name)::int8,
-        \\       (select count(*) from zmine_struct_asym where block_name = b.block_name)::int8,
+        \\       (select count(*) from entry where pdbid = b.block_name)::int8,
+        \\       (select count(*) from "struct" where pdbid = b.block_name)::int8,
+        \\       (select count(*) from entity where pdbid = b.block_name)::int8,
+        \\       (select count(*) from struct_asym where pdbid = b.block_name)::int8,
         \\       a.block_name is not null, row_count, model_count_state,
         \\       model_count, has_altloc, altloc_id_count, altloc_row_count,
         \\       occupancy_state, occupancy_value_count, occupancy_minimum,
@@ -269,103 +285,100 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
     try std.testing.expectEqual(null, try result.next());
 }
 
-fn expectSelectedFieldStatesAndValues(conn: *pg.Conn) !void {
-    var primary_records = try conn.query(
-        \\select b.block_name, e.id_state, e.id_value,
-        \\       s.entry_id_state, s.entry_id_value, s.title_state,
-        \\       s.pdbx_descriptor_state, s.pdbx_descriptor_value
-        \\from zmine_block b
-        \\join zmine_entry e on e.block_name = b.block_name and e.ordinal = 0
-        \\join zmine_struct s on s.block_name = b.block_name and s.ordinal = 0
-        \\order by b.block_name
-    , .{});
-    defer primary_records.deinit();
+/// One item of a golden record: its CIF value state and, when present, its
+/// text.
+const GoldenField = struct {
+    state: []const u8,
+    value: ?[]const u8 = null,
+};
 
-    for (expected) |want| {
-        const row = (try primary_records.next()) orelse return error.MissingPrimaryRecordRow;
-        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 0));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 1));
-        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 2));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 3));
-        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 4));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 5));
-        // The source files omit this optional item entirely. The ingest
-        // contract preserves that distinction instead of normalizing it to ?.
-        try std.testing.expectEqualStrings("absent", try row.get([]const u8, 6));
-        try std.testing.expectEqual(null, try row.get(?[]const u8, 7));
+/// The part of a golden document that describes category rows. The first
+/// field of each record is the key that identifies its row within an entry.
+const Golden = struct {
+    data_block: []const u8,
+    records: struct {
+        entry: []const struct { id: GoldenField },
+        @"struct": []const struct {
+            entry_id: GoldenField,
+            title: GoldenField,
+            pdbx_descriptor: GoldenField,
+        },
+        entity: []const struct {
+            id: GoldenField,
+            type: GoldenField,
+            pdbx_description: GoldenField,
+        },
+        struct_asym: []const struct {
+            id: GoldenField,
+            entity_id: GoldenField,
+            details: GoldenField,
+        },
+    },
+};
+
+/// Compares the four category tables of one entry with its golden records.
+/// A present value equals its column; absent, `.`, and `?` are all NULL.
+fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixture_name: []const u8) !void {
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "tests/fixtures/golden/real/{s}.json", .{fixture_name});
+    const text = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(1024 * 1024));
+    defer allocator.free(text);
+    const parsed = try std.json.parseFromSlice(Golden, allocator, text, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    const golden = &parsed.value;
+
+    inline for (@typeInfo(@TypeOf(golden.records)).@"struct".fields) |category| {
+        const records = @field(golden.records, category.name);
+        try std.testing.expect(records.len != 0);
+        try expectCount(
+            conn,
+            "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1",
+            .{golden.data_block},
+            records.len,
+        );
+        const fields = @typeInfo(@TypeOf(records[0])).@"struct".fields;
+        for (records) |record| {
+            const key: GoldenField = @field(record, fields[0].name);
+            try std.testing.expectEqualStrings("present", key.state);
+            inline for (fields) |field| {
+                const want: GoldenField = @field(record, field.name);
+                const is_present = std.mem.eql(u8, want.state, "present");
+                try std.testing.expectEqual(is_present, want.value != null);
+                if (!is_present) {
+                    try std.testing.expect(std.mem.eql(u8, want.state, "absent") or
+                        std.mem.eql(u8, want.state, "not_applicable") or
+                        std.mem.eql(u8, want.state, "unknown"));
+                }
+                try expectCount(
+                    conn,
+                    "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1 and \"" ++
+                        fields[0].name ++ "\" = $2 and \"" ++ field.name ++ "\" is not distinct from $3::text",
+                    .{ golden.data_block, key.value.?, want.value },
+                    1,
+                );
+            }
+        }
     }
-    try std.testing.expectEqual(null, try primary_records.next());
+}
 
-    var selected_entities = try conn.query(
-        \\select block_name, ordinal, id_state, id_value,
-        \\       type_state, type_value,
-        \\       pdbx_description_state, pdbx_description_value
-        \\from zmine_entity
-        \\where (block_name = '1UBQ' and ordinal = 1)
-        \\   or (block_name = '4HHB' and ordinal = 4)
-        \\   or (block_name = '5PTI' and ordinal = 3)
-        \\order by block_name
-    , .{});
-    defer selected_entities.deinit();
-
-    const water_entities = [_]struct { block: []const u8, ordinal: i64, id: []const u8 }{
-        .{ .block = "1UBQ", .ordinal = 1, .id = "2" },
-        .{ .block = "4HHB", .ordinal = 4, .id = "5" },
-        .{ .block = "5PTI", .ordinal = 3, .id = "4" },
-    };
-    for (water_entities) |want| {
-        const row = (try selected_entities.next()) orelse return error.MissingWaterEntityRow;
-        try std.testing.expectEqualStrings(want.block, try row.get([]const u8, 0));
-        try std.testing.expectEqual(want.ordinal, try row.get(i64, 1));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 2));
-        try std.testing.expectEqualStrings(want.id, try row.get([]const u8, 3));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 4));
-        try std.testing.expectEqualStrings("water", try row.get([]const u8, 5));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 6));
-        try std.testing.expectEqualStrings("water", try row.get([]const u8, 7));
-    }
-    try std.testing.expectEqual(null, try selected_entities.next());
-
-    var selected_asym = try conn.query(
-        \\select block_name, id_state, id_value,
-        \\       entity_id_state, entity_id_value, details_state, details_value
-        \\from zmine_struct_asym
-        \\where (block_name = '1UBQ' and ordinal = 1)
-        \\   or (block_name = '4HHB' and ordinal = 13)
-        \\   or (block_name = '5PTI' and ordinal = 3)
-        \\order by block_name
-    , .{});
-    defer selected_asym.deinit();
-
-    const asym_records = [_]struct { block: []const u8, id: []const u8, entity_id: []const u8 }{
-        .{ .block = "1UBQ", .id = "B", .entity_id = "2" },
-        .{ .block = "4HHB", .id = "N", .entity_id = "5" },
-        .{ .block = "5PTI", .id = "D", .entity_id = "4" },
-    };
-    for (asym_records) |want| {
-        const row = (try selected_asym.next()) orelse return error.MissingStructAsymRow;
-        try std.testing.expectEqualStrings(want.block, try row.get([]const u8, 0));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 1));
-        try std.testing.expectEqualStrings(want.id, try row.get([]const u8, 2));
-        try std.testing.expectEqualStrings("present", try row.get([]const u8, 3));
-        try std.testing.expectEqualStrings(want.entity_id, try row.get([]const u8, 4));
-        try std.testing.expectEqualStrings("unknown", try row.get([]const u8, 5));
-        try std.testing.expectEqual(null, try row.get(?[]const u8, 6));
-    }
-    try std.testing.expectEqual(null, try selected_asym.next());
+fn expectCount(conn: *pg.Conn, comptime sql: []const u8, values: anytype, want: usize) !void {
+    var result = try conn.query(sql, values);
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingCountRow;
+    try std.testing.expectEqual(@as(i64, @intCast(want)), try row.get(i64, 0));
+    try std.testing.expectEqual(null, try result.next());
 }
 
 fn expectTotalRows(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select
         \\    (select count(*) from zmine_block)::int8,
-        \\    (select count(*) from zmine_entry)::int8,
-        \\    (select count(*) from zmine_struct)::int8,
-        \\    (select count(*) from zmine_entity)::int8,
-        \\    (select count(*) from zmine_struct_asym)::int8,
+        \\    (select count(*) from entry)::int8,
+        \\    (select count(*) from "struct")::int8,
+        \\    (select count(*) from entity)::int8,
+        \\    (select count(*) from struct_asym)::int8,
         \\    (select sum(row_count) from zmine_atom_site_summary)::int8,
-        \\    (select count(*) from zmine_struct_asym
-        \\     where details_state = 'unknown' and details_value is null)::int8
+        \\    (select count(*) from struct_asym where details is null)::int8
     , .{});
     defer result.deinit();
 

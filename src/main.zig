@@ -32,7 +32,7 @@ const usage =
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
     \\  --progress       Emit a deterministic progress JSON row after each manifest input
-    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v4)
+    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v5)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all

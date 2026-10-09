@@ -1,6 +1,6 @@
 # Non-`atom_site` summary contract
 
-Status: **implemented by `core-summary-v4`; public names remain
+Status: **implemented by `core-summary-v5`; public names remain
 provisional**. The secondary-structure inventory is at definition version 2,
 which added the sheet-order sense buckets; every other summary here is at
 definition version 1. This document defines the metadata-summary slice derived
@@ -212,12 +212,11 @@ observation.
 The entity and asymmetric-unit summary uses:
 
 - `_entity.id`;
-- `_entity.type`;
-- `_struct_asym.id`; and
+- `_entity.type`; and
 - `_struct_asym.entity_id`.
 
-These four items are already selected by the current core profile. The polymer
-summary additionally selects:
+A row of either category counts whichever of its items are present. The
+polymer summary additionally selects:
 
 - `_entity_poly.entity_id`; and
 - `_entity_poly.type`.

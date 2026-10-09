@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 11 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 12 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -64,7 +64,10 @@ field. Version 9 adds the sheet-order sense columns to
 `zmine_secondary_structure_summary` for profile `core-summary-v4`. Version 10
 adds one table per selected mmCIF category and records the selection in
 `zmine_schema_metadata.categories`. Version 11 removes the foreign key from
-the category tables to `zmine_block`.
+the category tables to `zmine_block`. Version 12 removes the four hand-wired
+record tables (`zmine_entry`, `zmine_struct`, `zmine_entity`,
+`zmine_struct_asym`), which the category tables `entry`, `struct`, `entity`,
+and `struct_asym` replace. Version 11 and earlier databases are rejected.
 
 ## Tables
 
@@ -72,7 +75,6 @@ the category tables to `zmine_block`.
 | --- | --- |
 | lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning` |
 | block identity | `zmine_block` |
-| selected source records | `zmine_entry`, `zmine_struct`, `zmine_entity`, `zmine_struct_asym` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_struct_conn_summary`, `zmine_struct_conn_edge`, `zmine_unobserved_summary`, `zmine_composition_summary`, `zmine_nonpoly_summary`, `zmine_assembly_summary`, `zmine_secondary_structure_summary` |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
@@ -197,8 +199,8 @@ reference; the unique index `zmine_block_name_ci_key` on
 `C` collation keeps the folding to ASCII letters regardless of the database
 locale, matching the parser.
 
-`_entry.id` is stored as a selected source value and is not part of the
-identity. zmine does not normalize identifiers (for example between
+`_entry.id` is stored only as a column of the `entry` category table, when
+that category is selected, and is not part of the identity. zmine does not normalize identifiers (for example between
 four-character and extended PDB identifiers); inputs that name the same entry
 differently are different blocks.
 

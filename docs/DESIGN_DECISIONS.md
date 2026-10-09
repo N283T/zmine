@@ -129,6 +129,10 @@ migration system is planned until rebuilding becomes too slow or the database
 holds data that cannot be reproduced. The policy and its revisit conditions
 are in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#schema-changes).
 
+Schema version 12 removed the four source-record tables and their state
+columns. Source rows are stored in the tables of the selected categories,
+where an absent item, `.`, and `?` are all SQL NULL.
+
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. `_entry.id` is a stored
 source value, and no identifier normalization is applied. Replacement is
@@ -149,11 +153,11 @@ Define the minimum useful records before implementing broad schemas. Decide:
 Initial semantic decision: profiles resolve to a versioned, auditable feature
 record and select records, summaries, retention, indexes, and enrichments
 without redefining scientific behavior. The current implicit selection is
-documented as `core-summary-v4` in
+documented as `core-summary-v5` in
 [`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md). A serialization/config-file
 format remains deliberately undecided.
 
-The executable resolver exposes only `core-summary-v4`; unknown names
+The executable resolver exposes only `core-summary-v5`; unknown names
 fail before file or database access. PostgreSQL schema-version, replacement,
 and provenance behavior is recorded in
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md).

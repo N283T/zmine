@@ -42,9 +42,9 @@ rather than port the Mine tables. Under that framing:
 
 - goals 1 and 3 were built and work: the Zig parser, streaming `atom_site`
   summaries, COPY sink, and ordered batch pipeline;
-- goal 2 was not: only `entry`, `struct`, `entity`, and `struct_asym` are
+- goal 2 was not: only `entry`, `struct`, `entity`, and `struct_asym` were
   loaded, one to three items each, wired by hand in `src/ingest.zig`, and the
-  single profile is fixed in code; and
+  single profile was fixed in code; and
 - category-count summaries (`struct_conn` types, entity and polymer types,
   assembly, secondary-structure, and non-polymer inventories) were added
   instead of loading those categories. Most are a `count(*)` away once the
@@ -82,7 +82,8 @@ fast-forwarded and pushed to the private `origin` repository.
 - The Pixi-managed integration test verifies COPY results, CIF null states,
   rollback on a duplicate block, and connection reuse after rollback.
 - The same integration path loads all five real compressed fixtures and checks
-  database rows against the corrected independent golden records.
+  the summaries and the `entry`, `struct`, `entity`, and `struct_asym`
+  category tables against the corrected independent golden records.
 - A provisional `zmine inspect PATH` / `zmine load PATH` CLI accepts plain or
   gzip input with deterministic JSON success output and staged exit codes.
 - A generated 1,000-to-1,000,000-row `atom_site` test enforces a common 64 KiB
@@ -105,7 +106,12 @@ fast-forwarded and pushed to the private `origin` repository.
   per-row check doubled the load time; a replacement deletes the old rows
   explicitly. The selection is part of the resolved profile and is fixed per
   schema (`zmine_schema_metadata.categories`); a different selection is
-  refused. PostgreSQL schema version is 11.
+  refused.
+- The four hand-wired record tables (`zmine_entry`, `zmine_struct`,
+  `zmine_entity`, `zmine_struct_asym`) and their `_state`/`_value` columns
+  are gone; the category tables replace them. Ingestion keeps only each
+  entity's `id` and `type` and each `struct_asym` row's `entity_id`, for the
+  composition summary. PostgreSQL schema version is 12.
 - Without the option the default set is loaded: the 224 categories that
   occur in the archive minus eight per-atom, per-residue, and component-copy
   listings (`docs/CATALOG.md`), chosen with the owner on 2026-10-09 and
@@ -125,9 +131,9 @@ fast-forwarded and pushed to the private `origin` repository.
 - The stratified 100-entry mirror batch passed again on 2026-08-26 with
   1,000,029 atom rows and identical semantic fingerprints for jobs 1, 4, and 8
   after the identity/composition summary expansion.
-- `core-summary-v4` resolves to a deterministic executable profile; unknown
+- `core-summary-v5` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 11 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 12 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -135,10 +141,10 @@ fast-forwarded and pushed to the private `origin` repository.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, preserve any
   in-flight input transaction as an atomic unit, emit a cancellation summary,
   and return 130/143 respectively.
-- `core-summary-v4` derives numeric envelopes, Cartesian bounds/missingness,
+- `core-summary-v5` derives numeric envelopes, Cartesian bounds/missingness,
   insertion-code and PDB-group facts, coarse element buckets, and distinct
   asym counts under `docs/ATOM_SITE_SUMMARY_CONTRACT.md`; inspect JSON is
-  version 5.
+  version 6 and carries the summaries only.
 - The profile also derives reported `struct_conn` label-asym edges,
   unobserved/zero-occupancy declarations, entity/asym/polymer composition,
   assembly and secondary-structure inventories, sheet-order sense buckets,
@@ -195,8 +201,7 @@ is too slow or the database holds data that cannot be reproduced.
      be recorded as an import warning (not implemented yet). Not decided:
      whether the pipeline needs a byte bound on retained results (one entry
      holds up to 107 MiB of category rows).
-   - Tables, COPY, the selection file, profile provenance, and schema
-     version 11 exist.
+   - Tables, COPY, the selection file, and profile provenance exist.
    - Measure a full-mirror load with the chosen selection. A 2,000-entry
      sample (`MIRROR_SMOKE.md`) puts every category but
      `atom_site_anisotrop` at roughly four times the load time of no
@@ -204,12 +209,12 @@ is too slow or the database holds data that cannot be reproduced.
      `pdbid` index are what is left to look at; batching rows of several
      inputs per table would change the per-input transaction and must be
      discussed first.
-2. Remove the four hand-wired record tables (`zmine_entry`, `zmine_struct`,
-   `zmine_entity`, `zmine_struct_asym`), which the category tables replace.
-   Decided with the owner on 2026-10-09. The category-count summaries stay
-   for now, because they exist whether or not their category is selected,
-   and are to be reviewed one by one once the default set is in use. The
-   `atom_site` summary stays.
+2. Done: the four hand-wired record tables (`zmine_entry`, `zmine_struct`,
+   `zmine_entity`, `zmine_struct_asym`) are removed, as decided with the
+   owner on 2026-10-09; the category tables replace them. The category-count
+   summaries stay for now, because they exist whether or not their category
+   is selected, and are to be reviewed one by one once the default set is in
+   use. The `atom_site` summary stays.
 3. Profile single-file ingest before optimizing it. On 2026-10-08, three
    large entries (`4v6x`, `7k00`, `1aon`) ingested at roughly 120 MB/s of
    uncompressed CIF in ReleaseFast, with gzip decompression about a sixth of
