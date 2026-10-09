@@ -259,19 +259,19 @@ fn runLoadPath(
     defer results.deinit();
 
     const connection = connectionOptions(init, path) catch |err| {
-        try writeDatabaseFailure(init.io, path, err);
+        try writeDatabaseFailure(init.io, path, err, null);
         return Exit.database_error;
     };
     defer if (connection.allocated_host) |host| init.gpa.free(host);
 
     var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
-        try writeDatabaseFailure(init.io, path, err);
+        try writeDatabaseFailure(init.io, path, err, null);
         return Exit.database_error;
     };
     defer conn.deinit();
 
     zmine.postgres.createSchema(&conn, selection) catch |err| {
-        try writeDatabaseFailure(init.io, path, err);
+        try writeDatabaseFailure(init.io, path, err, &conn);
         return Exit.database_error;
     };
     const receipt = zmine.postgres.importResults(&conn, &results, .{
@@ -284,7 +284,7 @@ fn runLoadPath(
         .on_conflict = postgresPolicy(conflict_policy),
         .categories = selection,
     }) catch |err| {
-        try writeDatabaseFailure(init.io, path, err);
+        try writeDatabaseFailure(init.io, path, err, &conn);
         return Exit.database_error;
     };
 
@@ -429,7 +429,7 @@ fn runLoadBatch(
     }
 
     const connection = connectionOptions(init, manifest_path) catch |err| {
-        try writeDatabaseFailure(init.io, manifest_path, err);
+        try writeDatabaseFailure(init.io, manifest_path, err, null);
         summary.database_failed = manifest.entries.len;
         summary.completed = summary.total;
         try writeBatchSummary(init, summary);
@@ -437,7 +437,7 @@ fn runLoadBatch(
     };
     defer if (connection.allocated_host) |host| init.gpa.free(host);
     var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
-        try writeDatabaseFailure(init.io, manifest_path, err);
+        try writeDatabaseFailure(init.io, manifest_path, err, null);
         summary.database_failed = manifest.entries.len;
         summary.completed = summary.total;
         try writeBatchSummary(init, summary);
@@ -450,7 +450,7 @@ fn runLoadBatch(
         return exit_code;
     }
     zmine.postgres.createSchema(&conn, selection) catch |err| {
-        try writeDatabaseFailure(init.io, manifest_path, err);
+        try writeDatabaseFailure(init.io, manifest_path, err, &conn);
         summary.database_failed = manifest.entries.len;
         summary.completed = summary.total;
         try writeBatchSummary(init, summary);
@@ -520,7 +520,7 @@ fn runLoadBatch(
                         .first_block_ordinal = block_ordinal,
                         .categories = selection,
                     }) catch |err| {
-                        try writeBatchDatabaseFailure(init, manifest_path, entry, err);
+                        try writeBatchDatabaseFailure(init, manifest_path, entry, err, &conn);
                         for (results.blocks) |*block_result| {
                             try writeBatchBlockResult(
                                 init,
@@ -1054,14 +1054,30 @@ fn writeBatchDatabaseFailure(
     manifest: []const u8,
     entry: batch.Entry,
     err: anyerror,
+    conn: ?*const pg.Conn,
 ) !void {
+    var detail: [server_detail_bytes]u8 = undefined;
     const message = try std.fmt.allocPrint(
         init.gpa,
-        "error: batch[{d}]: {s}:{d}: database: {s}: operation failed ({s})\n",
-        .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err) },
+        "error: batch[{d}]: {s}:{d}: database: {s}: operation failed ({s}){s}\n",
+        .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err), serverDetail(conn, err, &detail) },
     );
     defer init.gpa.free(message);
     try writeStderr(init.io, message);
+}
+
+const server_detail_bytes = 1024;
+
+/// What PostgreSQL itself reported for a failed statement, as
+/// `: SQLSTATE message: detail`, cut to the buffer; empty when the failure
+/// did not come from the server.
+fn serverDetail(conn: ?*const pg.Conn, err: anyerror, buffer: []u8) []const u8 {
+    if (err != error.PG) return "";
+    const report = (conn orelse return "").err orelse return "";
+    var writer: std.Io.Writer = .fixed(buffer);
+    writer.print(": {s} {s}", .{ report.code, report.message }) catch {};
+    if (report.detail) |detail| writer.print(": {s}", .{detail}) catch {};
+    return writer.buffered();
 }
 
 fn writeBatchInternalFailure(
@@ -1079,12 +1095,17 @@ fn writeBatchInternalFailure(
     try writeStderr(init.io, message);
 }
 
-fn writeDatabaseFailure(io: std.Io, path: []const u8, err: anyerror) !void {
-    var buffer: [1024]u8 = undefined;
-    const message = try std.fmt.bufPrint(
+fn writeDatabaseFailure(io: std.Io, path: []const u8, err: anyerror, conn: ?*const pg.Conn) !void {
+    var detail: [server_detail_bytes]u8 = undefined;
+    var buffer: [2 * server_detail_bytes]u8 = undefined;
+    const message = std.fmt.bufPrint(
+        &buffer,
+        "error: database: {s}: operation failed ({s}){s}\n",
+        .{ path, @errorName(err), serverDetail(conn, err, &detail) },
+    ) catch try std.fmt.bufPrint(
         &buffer,
         "error: database: {s}: operation failed ({s})\n",
-        .{ path, @errorName(err) },
+        .{ path[0..@min(path.len, server_detail_bytes)], @errorName(err) },
     );
     try writeStderr(io, message);
 }

@@ -46,6 +46,19 @@ pub const Category = struct {
     keys: []const []const u8,
     items: []const Item,
 
+    /// Whether the category key can be a primary key. A key with an item of
+    /// the dictionary's free-text type cannot: such a value has no bounded
+    /// length, and a PostgreSQL B-tree index refuses entries above about
+    /// 2.7 KB. `pdbx_struct_assembly_gen.asym_id_list`, a key item that
+    /// lists chain identifiers, reaches 24 KB in the archive.
+    pub fn keyIsIndexable(self: *const Category) bool {
+        for (self.keys) |column| {
+            const item = self.items[self.findColumn(column).?];
+            if (std.mem.eql(u8, item.type_code, "text")) return false;
+        }
+        return true;
+    }
+
     /// Index of the item with this mmCIF name, compared ASCII
     /// case-insensitively.
     pub fn findItem(self: *const Category, name: []const u8) ?usize {
@@ -187,6 +200,20 @@ test "only four validation categories have an item named like the entry key" {
         try std.testing.expectEqual(null, category.findColumn("pdbid_item"));
     }
     try std.testing.expectEqual(@as(usize, 4), renamed);
+}
+
+test "seventeen categories have a free-text key item and no indexable key" {
+    var unindexable: usize = 0;
+    for (categories) |*category| {
+        try std.testing.expect(category.keys.len != 0);
+        if (!category.keyIsIndexable()) unindexable += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 17), unindexable);
+    try std.testing.expect(!findCategory("pdbx_struct_assembly_gen").?.keyIsIndexable());
+    try std.testing.expect(!findCategory("struct_site_keywords").?.keyIsIndexable());
+    try std.testing.expect(findCategory("entity").?.keyIsIndexable());
+    // Single-line text is a key item of many categories and stays indexable.
+    try std.testing.expect(findCategory("struct_site").?.keyIsIndexable());
 }
 
 test "item names split at the first period" {

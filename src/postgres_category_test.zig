@@ -82,6 +82,7 @@ const first_input =
     \\_em_specimen.staining_applied YES
     \\_em_specimen.embedding_applied NO
     \\_em_specimen.shadowing_applied maybe
+    \\_em_specimen.experiment_id 1
     \\_pdbx_dcc_density.pdbid CAT1
     \\_local_note.text hello
     \\_Local_Note.TEXT again
@@ -141,6 +142,23 @@ test "selected categories load into typed tables named after them" {
     try expectCount(&conn,
         \\select count(*) from pg_indexes
         \\where schemaname = current_schema() and tablename = 'entity'
+    , 1);
+    // Every selected category here has an indexable key, so each table's
+    // one index is its primary key.
+    try expectCount(&conn,
+        \\select count(*) from pg_constraint k
+        \\join pg_class c on c.oid = k.conrelid
+        \\join pg_namespace n on n.oid = c.relnamespace
+        \\where k.contype = 'p' and n.nspname = current_schema()
+        \\  and c.relname not like 'zmine\_%'
+    , 7);
+    try expectCount(&conn,
+        \\select count(*) from pg_index i
+        \\join pg_class c on c.oid = i.indrelid
+        \\join pg_namespace n on n.oid = c.relnamespace
+        \\where n.nspname = current_schema() and c.relname = 'struct_sheet_order'
+        \\  and i.indisprimary
+        \\  and pg_get_indexdef(i.indexrelid) like '%(pdbid, sheet_id, range_id_1, range_id_2)'
     , 1);
     // No category table references another table.
     try expectCount(&conn,
@@ -276,6 +294,32 @@ test "selected categories load into typed tables named after them" {
         \\select jsonb_array_length(p.resolved_profile -> 'categories')
         \\from zmine_import_run r join zmine_profile p using (profile_id)
     , 7);
+
+    // An input that repeats a category key is rejected whole.
+    var repeated = try ingestText(allocator, &selection,
+        \\data_dup
+        \\loop_
+        \\_entity.id
+        \\_entity.type
+        \\7 polymer
+        \\7 water
+        \\
+    );
+    defer repeated.deinit();
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &repeated, importOptions(&selection, .@"error")),
+    );
+    try std.testing.expect(conn.err.?.isUnique());
+    // So is one without a key item, which would be NULL.
+    var keyless = try ingestText(allocator, &selection, "data_keyless\n_entity.type polymer\n");
+    defer keyless.deinit();
+    try std.testing.expectError(
+        error.PG,
+        zmine.postgres.importResults(&conn, &keyless, importOptions(&selection, .@"error")),
+    );
+    try expectCount(&conn, "select count(*) from entity", 1);
+    try expectCount(&conn, "select count(*) from zmine_block", 1);
 
     // A second import of the block fails under `error` and changes nothing.
     var replacement = try ingestText(allocator, &selection, replacement_input);
@@ -417,6 +461,20 @@ test "real fixtures load every category with the counts that were collected" {
         \\select count(*) from pg_tables
         \\where schemaname = current_schema() and tablename not like 'zmine\_%'
     , @intCast(selection.count()));
+    // The seventeen categories whose key has a free-text item are indexed
+    // by entry instead of having a primary key.
+    try expectCount(&conn,
+        \\select count(*) from pg_constraint k
+        \\join pg_class c on c.oid = k.conrelid
+        \\join pg_namespace n on n.oid = c.relnamespace
+        \\where k.contype = 'p' and n.nspname = current_schema()
+        \\  and c.relname not like 'zmine\_%'
+    , @intCast(selection.count() - 17));
+    try expectCount(&conn,
+        \\select count(*) from pg_indexes
+        \\where schemaname = current_schema() and tablename = 'pdbx_struct_assembly_gen'
+        \\  and indexdef like '%(pdbid)'
+    , 1);
 
     var loaded_rows: u64 = 0;
     for ([_][]const u8{ "1crn", "1d3z", "1ubq", "4hhb", "5pti" }) |entry| {
