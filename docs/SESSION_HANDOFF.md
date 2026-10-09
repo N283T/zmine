@@ -133,7 +133,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v5` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 12 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 13 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -197,8 +197,9 @@ is too slow or the database holds data that cannot be reproduced.
      tuples, no value rejected for its type, no undefined data name.
      `atom_site_anisotrop` is half of the bytes and `pdbx_poly_seq_scheme` a
      further fifth. Decided with the owner from it: the default set above,
-     and that a value that does not fit its column type stays NULL and is to
-     be recorded as an import warning (not implemented yet). Not decided:
+     and that a value that does not fit its column type stays NULL and is
+     recorded as an import warning, which is implemented, together with a
+     warning for each undefined data name. Not decided:
      whether the pipeline needs a byte bound on retained results (one entry
      holds up to 107 MiB of category rows).
    - Tables, COPY, the selection file, and profile provenance exist.
@@ -228,5 +229,5 @@ Deliberately not next, with the reason:
 - Incremental mirror synchronization. A full rebuild takes 12 minutes with
   today's small schema; revisit once general category loading shows what a
   rebuild costs.
-- Warning producers and the warning table's shape (see
-  `POSTGRES_LIFECYCLE.md`). Nothing consumes warnings yet.
+- Further warning producers. Type and undefined-name warnings exist; nothing
+  consumes warnings yet beyond the count in the load output.

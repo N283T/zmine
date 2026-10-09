@@ -129,6 +129,6 @@ make every identifier distinct.
 - Resolved profile: `core-summary-v5`, profile version 5; every exported field
   above has definition version 1.
 - Inspect JSON document schema: version 6.
-- PostgreSQL schema: version 12, table `zmine_atom_site_summary`. Its columns
+- PostgreSQL schema: version 13, table `zmine_atom_site_summary`. Its columns
   are the resolved profile's `atom_site.<column>` derived-field names. Earlier
   schema versions fail closed and must be rebuilt.

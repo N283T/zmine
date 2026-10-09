@@ -90,7 +90,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|12' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|13' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -174,7 +174,7 @@ createdb zmine_categories
     export PGDATABASE=zmine_categories
     ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" \
         --categories "$work/categories.txt" >"$work/category-single.json"
-    grep -q '"blocks_loaded":1' "$work/category-single.json"
+    grep -q '"blocks_loaded":1,"warnings":0}' "$work/category-single.json"
     cat >"$work/category-manifest.txt" <<MANIFEST
 $root/tests/fixtures/pdb/4hhb.cif.gz
 $root/tests/fixtures/pdb/1ubq.cif.gz
@@ -202,4 +202,26 @@ MANIFEST
     set -e
     [[ $unselected_status -eq 5 ]] || fail
     grep -q 'CategorySelectionMismatch' "$work/unselected.error"
+) || fail
+
+# A value that does not fit its column type and a data name outside the
+# dictionary are stored as warnings of the run and counted in the output.
+createdb zmine_warnings
+(
+    export PGDATABASE=zmine_warnings
+    cat >"$work/warnings.cif" <<'CIF'
+data_WARN
+_entry.id WARN
+_cell.length_a wide
+_cell.Z_PDB 2
+_local_note.text hello
+CIF
+    ./zig-out/bin/zmine load "$work/warnings.cif" >"$work/warnings.json"
+    grep -q '"blocks_loaded":1,"warnings":2}' "$work/warnings.json"
+    [[ $(psql -X -Atqc "select length_a is null and z_pdb = 2 from cell where pdbid = 'WARN'") == t ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(code || '|' || block_name || '|' || data_name || '|' || occurrences || '|' || coalesce(line_number::text, '-'), ';' order by ordinal) from zmine_import_warning") == 'invalid_float|WARN|_cell.length_a|1|3;undefined_data_name|WARN|_local_note.text|1|-' ]] || fail
+    printf '%s\n' "$work/warnings.cif" >"$work/warnings-manifest.txt"
+    ./zig-out/bin/zmine load --manifest "$work/warnings-manifest.txt" --on-conflict replace \
+        >"$work/warnings.ndjson"
+    grep -q '"type":"load_result".*"blocks_loaded":1,"blocks_failed":0,"warnings":2}' "$work/warnings.ndjson"
 ) || fail

@@ -83,6 +83,8 @@ const first_input =
     \\_em_specimen.embedding_applied NO
     \\_em_specimen.shadowing_applied maybe
     \\_pdbx_dcc_density.pdbid CAT1
+    \\_local_note.text hello
+    \\_Local_Note.TEXT again
     \\loop_
     \\_struct_sheet_order.sheet_id
     \\_struct_sheet_order.range_id_1
@@ -182,7 +184,39 @@ test "selected categories load into typed tables named after them" {
     defer first.deinit();
     // `maybe` is not a boolean; it is stored as NULL and reported.
     try std.testing.expectEqual(@as(usize, 1), first.blocks[0].categories.issues.len);
-    _ = try zmine.postgres.importResults(&conn, &first, importOptions(&selection, .@"error"));
+    const receipt = try zmine.postgres.importResults(&conn, &first, importOptions(&selection, .@"error"));
+    // The rejected value and the undefined data name are warnings of the run.
+    try std.testing.expectEqual(@as(usize, 2), receipt.warnings);
+    {
+        var result = try conn.query(
+            \\select ordinal, code, message, block_name, data_name, occurrences,
+            \\       line_number, column_number
+            \\from zmine_import_warning
+            \\where run_id = $1
+            \\order by ordinal
+        , .{receipt.run_id});
+        defer result.deinit();
+        const rejected = (try result.next()) orelse return error.MissingWarningRow;
+        try std.testing.expectEqual(@as(i64, 0), try rejected.get(i64, 0));
+        try std.testing.expectEqualStrings("invalid_boolean", try rejected.get([]const u8, 1));
+        try std.testing.expectEqualStrings(
+            "1 value(s) do not fit column type boolean and were stored as NULL; first: maybe",
+            try rejected.get([]const u8, 2),
+        );
+        try std.testing.expectEqualStrings("CAT1", try rejected.get([]const u8, 3));
+        try std.testing.expectEqualStrings("_em_specimen.shadowing_applied", try rejected.get([]const u8, 4));
+        try std.testing.expectEqual(@as(i64, 1), try rejected.get(i64, 5));
+        try std.testing.expectEqual(@as(?i64, 13), try rejected.get(?i64, 6));
+        try std.testing.expectEqual(@as(?i64, 32), try rejected.get(?i64, 7));
+        // Both spellings of one undefined name share a warning.
+        const undefined_name = (try result.next()) orelse return error.MissingWarningRow;
+        try std.testing.expectEqualStrings(zmine.postgres.undefined_data_name_code, try undefined_name.get([]const u8, 1));
+        try std.testing.expectEqualStrings("CAT1", try undefined_name.get([]const u8, 3));
+        try std.testing.expectEqualStrings("_local_note.text", try undefined_name.get([]const u8, 4));
+        try std.testing.expectEqual(@as(i64, 2), try undefined_name.get(i64, 5));
+        try std.testing.expectEqual(@as(?i64, null), try undefined_name.get(?i64, 6));
+        try std.testing.expectEqual(null, try result.next());
+    }
 
     {
         var result = try conn.query(
@@ -353,7 +387,10 @@ test "a layout from before category selections is reported by its version" {
         \\    schema_version bigint not null check (schema_version > 0)
         \\)
     , .{});
-    _ = try conn.exec("insert into zmine_schema_metadata values ('zmine', 10)", .{});
+    _ = try conn.exec(
+        "insert into zmine_schema_metadata values ('zmine', $1)",
+        .{zmine.postgres.schema_version - 1},
+    );
 
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,

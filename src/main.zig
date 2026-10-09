@@ -290,13 +290,14 @@ fn runLoadPath(
 
     const message = std.fmt.allocPrint(
         init.gpa,
-        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d}}}\n",
+        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"warnings\":{d}}}\n",
         .{
             receipt.run_id,
             std.json.fmt(path, .{}),
             std.json.fmt(profile_name, .{}),
             std.json.fmt(conflictPolicyName(conflict_policy), .{}),
             receipt.blocks_loaded,
+            receipt.warnings,
         },
     ) catch |err| {
         try writeInternalFailure(init.io, err);
@@ -538,6 +539,7 @@ fn runLoadBatch(
                             null,
                             0,
                             results.blocks.len,
+                            0,
                             profile_name,
                             conflict_name,
                         );
@@ -564,6 +566,7 @@ fn runLoadBatch(
                         receipt.run_id,
                         receipt.blocks_loaded,
                         0,
+                        receipt.warnings,
                         profile_name,
                         conflict_name,
                     );
@@ -744,6 +747,8 @@ const LoadResult = struct {
     on_conflict: []const u8,
     blocks_loaded: usize,
     blocks_failed: usize,
+    /// Warnings stored for the run; zero when nothing was loaded.
+    warnings: usize,
 };
 
 fn writeBatchLoadResult(
@@ -752,6 +757,7 @@ fn writeBatchLoadResult(
     run_id: ?i64,
     loaded: usize,
     failed: usize,
+    warnings: usize,
     profile_name: []const u8,
     on_conflict: []const u8,
 ) !void {
@@ -763,6 +769,7 @@ fn writeBatchLoadResult(
         .on_conflict = on_conflict,
         .blocks_loaded = loaded,
         .blocks_failed = failed,
+        .warnings = warnings,
     }, .{});
     defer init.gpa.free(json);
     try writeStdout(init.io, json);
