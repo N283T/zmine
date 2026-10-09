@@ -37,8 +37,11 @@ data block from one single-file input with binary COPY in one transaction. It
 reads
 the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`
 environment variables. Successful output is one compact JSON object containing
-the committed import run ID, source path, profile, conflict policy, and number
-of loaded blocks.
+the committed import run ID, source path, profile, conflict policy, number of
+loaded blocks, and `warnings`, the number of warnings stored for the run. A
+value that does not fit its column type, or a data name outside the mmCIF
+dictionary, is a warning and does not fail the load; see
+[`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#import-provenance-and-warnings).
 
 `profile show` emits the complete deterministic resolved record. The only
 implemented profile is `core-summary-v5`; it is also the default. Unknown names
@@ -200,7 +203,7 @@ Batch standard output is JSON Lines:
   resolved `source`, block name, `loaded`/`failed` status, profile, and conflict
   policy; successful block rows also carry the shared committed `run_id`;
   each parsed input also has a `load_result` with nullable `run_id`,
-  `blocks_loaded`, and `blocks_failed`; and
+  `blocks_loaded`, `blocks_failed`, and `warnings`; and
 - the final row always has `type: "batch_summary"` with input, failure, and
   successfully processed block counts, profile, load conflict policy,
   `completed`, and cancellation state.

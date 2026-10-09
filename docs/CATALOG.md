@@ -91,7 +91,8 @@ summarized instead.
 - A data name repeated within a loop, or repeated as a scalar item within a
   block, keeps its first occurrence.
 - A data name that the catalog does not define is not stored. It is
-  recorded, unless its category is in the catalog and not selected.
+  recorded and becomes a load warning, unless its category is in the catalog
+  and not selected.
 
 Rows are held in PostgreSQL's binary COPY tuple layout, so that they can be
 sent to the database unchanged and their memory use is the sum of their
@@ -107,10 +108,13 @@ bytes.
 | date | `yyyy-mm-dd` with a four-digit year, a calendar date | `date` |
 | boolean | `YES` or `NO` | `boolean` |
 
-**Provisional:** a present value that does not fit its column type is stored
-as NULL and counted per item, with the position and text of the first such
-value in the block. Whether such a value should instead reject the entry is
-decided from a survey of the archive; see below.
+A present value that does not fit its column type is stored as NULL, and
+the load records a warning per item with the count and the position and text
+of the first such value
+([`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#import-provenance-and-warnings)).
+The entry is still loaded. The owner chose this over rejecting the entry on
+2026-10-09: the archive has no such value, so the rule matters for other
+inputs, where one odd value should not cost the whole entry.
 
 ## Survey
 
@@ -199,11 +203,6 @@ and also covers the 366 categories Mine does not have.
 
 ## Not decided yet
 
-- What happens when a value does not fit its column type. The survey found
-  none in the archive, so the rule only matters for other inputs. The value
-  still becomes NULL and is counted; nothing reports the count to the user
-  yet, and whether to store it as an import warning or to reject the entry
-  is the owner's decision.
 - Dates with a two-digit year or one-digit month or day, which the
   dictionary's `yyyy-mm-dd` pattern allows, do not occur in the archive and
   stay rejected.

@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 12 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 13 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -67,7 +67,9 @@ adds one table per selected mmCIF category and records the selection in
 the category tables to `zmine_block`. Version 12 removes the four hand-wired
 record tables (`zmine_entry`, `zmine_struct`, `zmine_entity`,
 `zmine_struct_asym`), which the category tables `entry`, `struct`, `entity`,
-and `struct_asym` replace. Version 11 and earlier databases are rejected.
+and `struct_asym` replace. Version 13 adds `block_name`, `data_name`, and
+`occurrences` to `zmine_import_warning` for the first warning producers.
+Version 12 and earlier databases are rejected.
 
 ## Tables
 
@@ -276,19 +278,32 @@ The storage API accepts a profile name, resolves it through the executable
 profile catalog, and writes that catalog's canonical complete JSON; callers
 cannot supply an abbreviated or contradictory profile document.
 
-`zmine_import_warning` stores ordered input-level typed warnings with code,
-message, and an optional one-based `line_number`/`column_number` pair. Run and
-warning rows are written together with block replacement/insertion in the same
-transaction, using binary COPY for warning and run-block batches.
+`zmine_import_warning` stores the warnings of a run in order. A warning has a
+`code`, a `message`, the `block_name` it is about (NULL for the input as a
+whole), the mmCIF `data_name` it is about if any, the number of
+`occurrences`, and the one-based `line_number`/`column_number` of the first
+occurrence when it has a position. Run and warning rows are written together
+with block replacement/insertion in the same transaction, using binary COPY
+for warning and run-block batches.
 
-No warning producer exists yet. The parser and transforms emit only fatal
-diagnostics, the CLI passes no warnings to the sink, and the table is
-therefore empty for every CLI load; only the sink API and its tests exercise
-it. Producers are not invented merely to populate the table. Its shape is the
-least settled part of the schema: it has no block reference and no occurrence
-count, which bounded per-block warnings would need. Warning codes and that
-shape are to be defined together with the first producers, in the profile
-version that introduces them.
+A load produces a warning, and still loads the input, for:
+
+| Code | Meaning | `data_name` | Position |
+| --- | --- | --- | --- |
+| `invalid_integer`, `integer_out_of_range`, `invalid_float`, `invalid_date`, `invalid_boolean`, `invalid_text` | values of one item of one block did not fit the item's column type and were stored as NULL | the item, as `_category.item` in dictionary spelling | the first such value |
+| `undefined_data_name` | a data name that the mmCIF dictionary does not define was not stored | the name as first written | none |
+
+There is one warning per item and reason per block, with `occurrences`
+counting the values, and one per undefined name per block, with
+`occurrences` counting its scalar items and loop headers. The message of a
+type warning ends with the first rejected value, cut to 64 source bytes and
+with non-printable bytes shown as `\xNN`. A data name of a category that is
+in the dictionary but not selected is not examined and produces nothing. The
+PDB archive produced no warning of either kind in the survey of 2026-10-09.
+
+The parser and the summaries still report what they reject as fatal
+diagnostics, not as warnings. The sink API also accepts warnings from its
+caller, which the CLI does not use.
 
 Single-file load commits all source blocks as one run. Manifest load commits
 one parsed input at a time, preserving input order and bounded parsing. If any
@@ -352,5 +367,8 @@ load is in progress; it does not take the writer lock described above.
   their mappings, and deleting a run that owns a live block fails;
 - inconsistent atom-site and non-atom summary rows are rejected by check
   constraints; and
+- a value that does not fit its column type and an undefined data name each
+  become one warning of the run, with the block, data name, count, and first
+  position;
 - zero-warning and located/unlocated warning records round-trip through a real
   Pixi-provided PostgreSQL server.

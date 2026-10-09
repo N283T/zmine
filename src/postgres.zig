@@ -19,7 +19,7 @@ const Selection = @import("category/selection.zig").Selection;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 12;
+pub const schema_version: i64 = 13;
 
 /// Blocks are identified by their data block name compared ASCII
 /// case-insensitively, as CIF block codes are.
@@ -47,6 +47,12 @@ pub const ImportWarning = struct {
     code: []const u8,
     message: []const u8,
     location: ?WarningLocation = null,
+    /// The block the warning is about; null for the input as a whole.
+    block_name: ?[]const u8 = null,
+    /// The mmCIF data name the warning is about, if it is about one.
+    data_name: ?[]const u8 = null,
+    /// How many times the condition occurred; `location` is the first.
+    occurrences: u64 = 1,
 };
 
 pub const ImportOptions = struct {
@@ -63,6 +69,8 @@ pub const ImportOptions = struct {
 pub const ImportReceipt = struct {
     run_id: i64,
     blocks_loaded: usize,
+    /// Rows written to `zmine_import_warning` for this run.
+    warnings: usize,
 };
 
 const create_metadata_sql =
@@ -463,6 +471,9 @@ pub const create_schema_sql =
     \\    ordinal bigint not null check (ordinal >= 0),
     \\    code text not null,
     \\    message text not null,
+    \\    block_name text,
+    \\    data_name text,
+    \\    occurrences bigint not null check (occurrences >= 1),
     \\    line_number bigint,
     \\    column_number bigint,
     \\    primary key (run_id, ordinal),
@@ -606,7 +617,8 @@ const copy_secondary_structure_summary_sql =
 
 const copy_import_warning_sql =
     \\copy zmine_import_warning (
-    \\    run_id, ordinal, code, message, line_number, column_number
+    \\    run_id, ordinal, code, message, block_name, data_name, occurrences,
+    \\    line_number, column_number
     \\) from stdin binary
 ;
 
@@ -794,7 +806,7 @@ pub fn importResults(
     try pinTargetSchema(conn);
     try requireSchema(conn, categories);
     const run_id = try insertImportRun(conn, options, resolved_profile_json, results.blocks.len);
-    try copyImportWarnings(conn, run_id, options.warnings);
+    const warning_count = try copyImportWarnings(conn, run_id, options.warnings, results);
     for (results.blocks, 0..) |*block, source_block_ordinal| {
         const block_ordinal = std.math.add(
             usize,
@@ -807,7 +819,7 @@ pub fn importResults(
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
 
     try conn.commit();
-    return .{ .run_id = run_id, .blocks_loaded = results.blocks.len };
+    return .{ .run_id = run_id, .blocks_loaded = results.blocks.len, .warnings = warning_count };
 }
 
 /// Delete the live block with this name, compared ASCII case-insensitively,
@@ -1076,14 +1088,31 @@ fn requireSchema(conn: *pg.Conn, categories: ?[]const u8) !void {
     if (!same_selection) return error.CategorySelectionMismatch;
 }
 
-fn copyImportWarnings(conn: *pg.Conn, run_id: i64, warnings: []const ImportWarning) !void {
-    if (warnings.len == 0) return;
+/// Write the caller's warnings and then, block by block, one warning per
+/// item whose values did not fit their column type and one per data name
+/// the catalog does not define. Returns the number written.
+fn copyImportWarnings(
+    conn: *pg.Conn,
+    run_id: i64,
+    warnings: []const ImportWarning,
+    results: *const ingest.Results,
+) !usize {
+    var total = warnings.len;
+    for (results.blocks) |*block| {
+        total += block.categories.issues.len;
+        for (block.categories.unknown_items, 0..) |_, index| {
+            if (firstSpelling(block.categories.unknown_items, index)) total += 1;
+        }
+    }
+    if (total == 0) return 0;
+
     var copy = try conn.copyIn(
         copy_import_warning_sql,
-        .{ i64, i64, []const u8, []const u8, ?i64, ?i64 },
+        .{ i64, i64, []const u8, []const u8, ?[]const u8, ?[]const u8, i64, ?i64, ?i64 },
     );
     defer copy.deinit();
-    for (warnings, 0..) |warning, ordinal| {
+    var ordinal: usize = 0;
+    for (warnings) |warning| {
         const line: ?i64 = if (warning.location) |location|
             try toI64(location.line)
         else
@@ -1097,11 +1126,75 @@ fn copyImportWarnings(conn: *pg.Conn, run_id: i64, warnings: []const ImportWarni
             try toI64(ordinal),
             warning.code,
             warning.message,
+            warning.block_name,
+            warning.data_name,
+            try toI64(warning.occurrences),
             line,
             column,
         });
+        ordinal += 1;
     }
-    try expectCopied(warnings.len, try copy.finish());
+
+    var name_buffer: [160]u8 = undefined;
+    var message_buffer: [640]u8 = undefined;
+    for (results.blocks) |*block| {
+        for (block.categories.issues) |issue| {
+            const category = catalog.categories[issue.category];
+            const item = category.items[issue.item];
+            const data_name = std.fmt.bufPrint(&name_buffer, "_{s}.{s}", .{ category.name, item.name }) catch
+                return error.WarningTooLong;
+            const message = std.fmt.bufPrint(
+                &message_buffer,
+                "{d} value(s) do not fit column type {s} and were stored as NULL; first: {s}",
+                .{ issue.count, @tagName(item.column_type), issue.example },
+            ) catch return error.WarningTooLong;
+            try copy.writeRow(.{
+                run_id,
+                try toI64(ordinal),
+                @as([]const u8, @tagName(issue.failure)),
+                @as([]const u8, message),
+                @as(?[]const u8, block.name),
+                @as(?[]const u8, data_name),
+                try toI64(issue.count),
+                @as(?i64, try toI64(issue.line)),
+                @as(?i64, try toI64(issue.column)),
+            });
+            ordinal += 1;
+        }
+        const unknown = block.categories.unknown_items;
+        for (unknown, 0..) |name, index| {
+            if (!firstSpelling(unknown, index)) continue;
+            var occurrences: usize = 0;
+            for (unknown[index..]) |other| {
+                if (std.ascii.eqlIgnoreCase(name, other)) occurrences += 1;
+            }
+            try copy.writeRow(.{
+                run_id,
+                try toI64(ordinal),
+                @as([]const u8, undefined_data_name_code),
+                @as([]const u8, "data name is not in the mmCIF dictionary and was not stored"),
+                @as(?[]const u8, block.name),
+                @as(?[]const u8, name),
+                try toI64(occurrences),
+                @as(?i64, null),
+                @as(?i64, null),
+            });
+            ordinal += 1;
+        }
+    }
+    try expectCopied(total, try copy.finish());
+    return total;
+}
+
+pub const undefined_data_name_code = "undefined_data_name";
+
+/// Whether no earlier name is the same data name, compared ASCII
+/// case-insensitively.
+fn firstSpelling(names: []const []u8, index: usize) bool {
+    for (names[0..index]) |earlier| {
+        if (std.ascii.eqlIgnoreCase(earlier, names[index])) return false;
+    }
+    return true;
 }
 
 fn copyImportRunBlocks(
