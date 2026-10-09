@@ -126,6 +126,11 @@ the category rows, item rows, and non-null counts equal those counted
 independently with Gemmi 0.7.5 (174 categories and 2,096 items in the
 sample), with no rejected value and no undefined data name.
 
+Over the complete local mirror on 2026-10-09, 232 categories and 2,604 items
+occur in 1.47 billion rows, no value was rejected for its column type, and
+no data name was undefined. The numbers are in
+[`MIRROR_SMOKE.md`](MIRROR_SMOKE.md#full-mirror-category-survey).
+
 ## Keys
 
 Each category records the columns of the dictionary's category key. Together
@@ -159,12 +164,15 @@ and also covers the 366 categories Mine does not have.
 
 ## Not decided yet
 
-- What happens when a value does not fit its column type. The archive
-  contains values that break the dictionary, and the choice between
-  rejecting the entry, storing NULL, and something else needs the survey of
-  the full mirror. Until then the value becomes NULL and is counted.
-- Whether dates with a two-digit year or one-digit month or day, which the
-  dictionary's `yyyy-mm-dd` pattern allows, should be accepted.
+- What happens when a value does not fit its column type. The survey found
+  none in the archive, so the rule only matters for other inputs. The value
+  still becomes NULL and is counted; nothing reports the count to the user
+  yet, and whether to store it as an import warning or to reject the entry
+  is the owner's decision.
+- Dates with a two-digit year or one-digit month or day, which the
+  dictionary's `yyyy-mm-dd` pattern allows, do not occur in the archive and
+  stay rejected.
 - The conversion of the date-time codes.
-- Which categories form the default set. It is empty for now.
+- Which categories form the default set. It is empty for now. The survey
+  gives each category's frequency and size.
 - Whether category tables declare the dictionary's keys as primary keys.
