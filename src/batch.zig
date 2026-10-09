@@ -6,6 +6,7 @@
 //! for the serialized database sink.
 
 const std = @import("std");
+const zmine = @import("zmine");
 const input = @import("input.zig");
 
 pub const default_jobs: usize = 4;
@@ -126,6 +127,8 @@ pub const Pipeline = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     entries: []const Entry,
+    /// Passed to every parse. What it borrows must outlive the pipeline.
+    options: zmine.ingest.Options,
     /// Ring of result slots; entry `i` uses slot `i % slots.len`.
     slots: []Slot,
     threads: []std.Thread,
@@ -154,8 +157,9 @@ pub const Pipeline = struct {
         io: std.Io,
         entries: []const Entry,
         jobs: usize,
+        options: zmine.ingest.Options,
     ) !*Pipeline {
-        return initWithWorkers(allocator, io, entries, jobs, jobs);
+        return initWithWorkers(allocator, io, entries, jobs, jobs, options);
     }
 
     fn initWithWorkers(
@@ -164,6 +168,7 @@ pub const Pipeline = struct {
         entries: []const Entry,
         jobs: usize,
         workers: usize,
+        options: zmine.ingest.Options,
     ) !*Pipeline {
         std.debug.assert(jobs != 0);
         const capacity = @max(1, @min(entries.len, jobs * lookahead_per_job));
@@ -179,6 +184,7 @@ pub const Pipeline = struct {
             .allocator = allocator,
             .io = io,
             .entries = entries,
+            .options = options,
             .slots = slots,
             .threads = threads,
         };
@@ -222,7 +228,7 @@ pub const Pipeline = struct {
 
         if (self.spawned == 0) {
             if (!slot.done) {
-                slot.result = input.ingestPath(self.allocator, self.io, self.entries[index].path);
+                slot.result = input.ingestPath(self.allocator, self.io, self.entries[index].path, self.options);
                 slot.done = true;
                 self.next_claim = index + 1;
             }
@@ -268,7 +274,7 @@ pub const Pipeline = struct {
 
             // The slot is free: its previous entry is more than a ring behind
             // the consumer and was released before this index became claimable.
-            const result = input.ingestPath(self.allocator, self.io, self.entries[index].path);
+            const result = input.ingestPath(self.allocator, self.io, self.entries[index].path, self.options);
 
             self.mutex.lockUncancelable(self.io);
             const slot = &self.slots[index % self.slots.len];
@@ -459,6 +465,7 @@ test "pipeline returns every result in manifest order beyond its lookahead" {
             entries,
             jobs,
             workers,
+            .{},
         );
         defer pipeline.deinit();
         try std.testing.expectEqual(jobs * lookahead_per_job, pipeline.slots.len);
@@ -484,6 +491,7 @@ test "pipeline releases unconsumed results when stopped early" {
             entries,
             4,
             workers,
+            .{},
         );
         // One result is released, one is taken but never released, and the
         // rest are parsed ahead or never started. The testing allocator fails
@@ -498,7 +506,7 @@ test "pipeline releases unconsumed results when stopped early" {
 test "pipeline over fewer entries than jobs" {
     const entries = try testEntries(std.testing.allocator, 2);
     defer std.testing.allocator.free(entries);
-    const pipeline = try Pipeline.init(std.testing.allocator, std.testing.io, entries, 8);
+    const pipeline = try Pipeline.init(std.testing.allocator, std.testing.io, entries, 8, .{});
     defer pipeline.deinit();
     try std.testing.expectEqual(@as(usize, 2), pipeline.slots.len);
 

@@ -8,6 +8,7 @@ const batch = @import("batch.zig");
 const cancel = @import("cancel.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
+const survey = @import("survey.zig");
 const profile = zmine.profile;
 
 const usage =
@@ -21,6 +22,7 @@ const usage =
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\      [--on-conflict error|replace]
     \\  zmine profile show [NAME]
+    \\  zmine survey --manifest FILE [--jobs N]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -31,6 +33,7 @@ const usage =
     \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v4)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  profile show     Print one fully resolved profile as compact JSON
+    \\  survey           Total the categories, items, and unstorable values of a manifest
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -102,6 +105,7 @@ pub fn main(init: std.process.Init) !u8 {
         .profile_show => |name| runProfileShow(init, name),
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
+        .survey => |request| runSurvey(init, request.manifest, request.jobs),
     };
 }
 
@@ -254,7 +258,7 @@ fn runInspectBatch(
     defer manifest.deinit();
 
     var summary = initBatchSummary("inspect", manifest_path, profile_name, null, jobs, manifest.entries.len);
-    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs) catch |err| {
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{}) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
         summary.completed = summary.total;
@@ -382,7 +386,7 @@ fn runLoadBatch(
         return Exit.database_error;
     };
 
-    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs) catch |err| {
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{}) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
         summary.completed = summary.total;
@@ -510,6 +514,90 @@ fn runLoadBatch(
     if (cancel_exit == null) cancel_exit = observeCancellation(&summary);
     try writeBatchSummary(init, summary);
     return cancel_exit orelse batchExitCode(summary);
+}
+
+/// Parse every manifest input with all categories selected and write one
+/// JSON document totalling what was found. Nothing is written to a database.
+fn runSurvey(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8 {
+    var cancellation = cancel.Guard.install();
+    defer cancellation.deinit();
+    var manifest = batch.readManifest(init.gpa, init.io, manifest_path) catch |err| {
+        try writeManifestFailure(init.io, manifest_path, err);
+        return if (err == error.OutOfMemory) Exit.internal else Exit.input_error;
+    };
+    defer manifest.deinit();
+
+    var totals = survey.Survey.init(init.gpa) catch |err| {
+        try writeInternalFailure(init.io, err);
+        return Exit.internal;
+    };
+    defer totals.deinit();
+
+    const selection = zmine.category.Selection.everything();
+    const pipeline = batch.Pipeline.init(
+        init.gpa,
+        init.io,
+        manifest.entries,
+        jobs,
+        .{ .categories = &selection },
+    ) catch |err| {
+        try writeInternalFailure(init.io, err);
+        return Exit.internal;
+    };
+    defer pipeline.deinit();
+
+    var counts: survey.InputCounts = .{ .total = manifest.entries.len };
+    var cancel_exit: ?u8 = null;
+    for (manifest.entries) |entry| {
+        if (cancel.poll()) |request| {
+            cancel_exit = request.exit_code;
+            pipeline.stop();
+            break;
+        }
+        const item = pipeline.take().?;
+        defer pipeline.release();
+        switch (item.*) {
+            .failure => |failure| {
+                try writeBatchInputFailure(init, manifest_path, entry, failure);
+                if (failure.stage == .memory)
+                    counts.internal_failed += 1
+                else
+                    counts.input_failed += 1;
+            },
+            .outcome => |*outcome| switch (outcome.*) {
+                .results => |*results| if (totals.add(entry.path, results)) {
+                    counts.succeeded += 1;
+                } else |err| {
+                    try writeBatchInternalFailure(init, manifest_path, entry, err);
+                    counts.internal_failed += 1;
+                },
+                .parser_diagnostic => |diagnostic| {
+                    try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                    counts.data_failed += 1;
+                },
+                .summary_diagnostic => |diagnostic| {
+                    try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                    counts.data_failed += 1;
+                },
+            },
+        }
+        counts.completed += 1;
+    }
+    counts.cancelled = cancel_exit != null;
+
+    const json = totals.jsonAlloc(init.gpa, counts) catch |err| {
+        try writeInternalFailure(init.io, err);
+        return Exit.internal;
+    };
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    try writeStdout(init.io, "\n");
+
+    if (cancel_exit) |exit_code| return exit_code;
+    if (counts.internal_failed != 0) return Exit.internal;
+    if (counts.data_failed != 0) return Exit.data_error;
+    if (counts.input_failed != 0) return Exit.input_error;
+    return Exit.success;
 }
 
 fn initBatchSummary(
@@ -665,7 +753,7 @@ const ResultsOrExit = union(enum) {
 };
 
 fn tryResults(init: std.process.Init, path: []const u8) !ResultsOrExit {
-    const input_result = input.ingestPath(init.gpa, init.io, path);
+    const input_result = input.ingestPath(init.gpa, init.io, path, .{});
     switch (input_result) {
         .failure => |failure| {
             switch (failure.stage) {
@@ -785,6 +873,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
             .{failure.value.?},
         ),
         .on_conflict_requires_load => "error: --on-conflict is only valid with load\n",
+        .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
     };
     try writeStderr(io, message);
 }
@@ -940,4 +1029,5 @@ test {
     _ = input;
     _ = batch;
     _ = profile;
+    _ = survey;
 }

@@ -20,6 +20,7 @@ pub fn ingestPath(
     allocator: std.mem.Allocator,
     io: std.Io,
     path: []const u8,
+    options: zmine.ingest.Options,
 ) Result {
     const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| {
         return .{ .failure = .{ .stage = .open, .reason = err } };
@@ -36,7 +37,7 @@ pub fn ingestPath(
     if (suffix_gzip or magic_gzip) {
         var gzip: zmine.compression.GzipReader = undefined;
         gzip.init(&file_reader.interface);
-        const outcome = zmine.ingest.ingestReader(allocator, gzip.reader(), path) catch |err| {
+        const outcome = zmine.ingest.ingestReaderWithOptions(allocator, gzip.reader(), path, options) catch |err| {
             return ingestError(err, gzip.failure());
         };
         switch (outcome) {
@@ -55,7 +56,7 @@ pub fn ingestPath(
         }
     }
 
-    const outcome = zmine.ingest.ingestReader(allocator, &file_reader.interface, path) catch |err| {
+    const outcome = zmine.ingest.ingestReaderWithOptions(allocator, &file_reader.interface, path, options) catch |err| {
         return ingestError(err, null);
     };
     return .{ .outcome = outcome };

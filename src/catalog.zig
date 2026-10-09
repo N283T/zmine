@@ -59,12 +59,18 @@ pub const categories: []const Category = &generated.categories;
 
 /// The category with this name, compared ASCII case-insensitively.
 pub fn findCategory(name: []const u8) ?*const Category {
+    return &categories[findCategoryIndex(name) orelse return null];
+}
+
+/// Index in `categories` of the category with this name, compared ASCII
+/// case-insensitively.
+pub fn findCategoryIndex(name: []const u8) ?usize {
     var low: usize = 0;
     var high: usize = categories.len;
     while (low < high) {
         const middle = low + (high - low) / 2;
         switch (orderIgnoreCase(categories[middle].name, name)) {
-            .eq => return &categories[middle],
+            .eq => return middle,
             .lt => low = middle + 1,
             .gt => high = middle,
         }

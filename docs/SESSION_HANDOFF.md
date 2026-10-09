@@ -92,7 +92,16 @@ fast-forwarded and pushed to the private `origin` repository.
   results, with ordered JSONL/diagnostics and serialized PostgreSQL writes.
 - A category catalog generated from the mmCIF dictionary (604 categories,
   6,766 items, with key items and column types) is in `src/catalog/`; see
-  `docs/CATALOG.md`. Nothing loads from it yet.
+  `docs/CATALOG.md`.
+- With a category selection, ingestion collects the rows of the selected
+  categories of each block, typed from the catalog and held as PostgreSQL
+  binary COPY tuples (`src/category/`). `.` and `?` are NULL; a value that
+  does not fit its column type is provisionally NULL and counted.
+  `atom_site` cannot be selected. No table is created or filled from these
+  rows yet, and `inspect` and `load` do not select any category.
+- `zmine survey --manifest FILE` totals categories, items, row bytes, and
+  rejected values over a corpus without a database. Its counts equal
+  Gemmi's on the fixtures and on a 100-entry mirror sample.
 - A reproducible benchmark driver captures repeated fresh-process samples,
   peak RSS, statistics, checksums, and run metadata without making a speedup
   claim.
@@ -155,15 +164,28 @@ is too slow or the database holds data that cannot be reproduced.
 
 ## Recommended next work
 
-1. Build general category loading (goal 2) on the catalog in
-   `docs/CATALOG.md`. Decided with the owner on 2026-10-09: compatibility
-   with Mine SQL is not needed, column names are lower case and quote-free,
-   the entry key column is `pdbid`, `.` and `?` both become SQL NULL, the
-   catalog comes from the mmCIF dictionary, and the selection is a list of
-   categories in a configuration file (a default set plus additions and
-   exclusions). Still open: what to do with values that do not fit their
-   column type, how rows reach PostgreSQL fast enough when an entry has
-   dozens of categories, and the default set.
+1. Finish general category loading (goal 2). Decided with the owner on
+   2026-10-09: compatibility with Mine SQL is not needed, column names are
+   lower case and quote-free, the entry key column is `pdbid`, `.` and `?`
+   both become SQL NULL, the catalog comes from the mmCIF dictionary, and
+   the selection is a list of categories in a configuration file (a default
+   set plus additions and exclusions). Collection and typing exist. In
+   order:
+   - Run `zmine survey` over the full mirror (three manifests, because a
+     manifest holds at most 100,000 inputs) and decide from it what happens
+     to values that do not fit their column type, which date spellings are
+     accepted, whether retained results need a byte bound, and the default
+     category set.
+   - Create one table per selected category from the catalog and COPY the
+     collected tuples into it inside the per-input transaction; read the
+     selection from a configuration file and record it in the resolved
+     profile; bump `schema_version`. pg.zig's `CopyIn` fixes its column
+     types at compile time, so sending pre-encoded tuples needs a small
+     addition there or a raw writer on top of it.
+   - Measure a full-mirror load before optimizing. The serialized writer
+     will issue one COPY per category per input, and foreign keys from every
+     category row to `zmine_block` add a per-row check; both are the first
+     things to look at if it is too slow.
 2. Decide what becomes of the four hand-wired record tables and the
    category-count summaries once general loading exists. The `atom_site`
    summary stays.

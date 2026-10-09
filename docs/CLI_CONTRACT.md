@@ -14,6 +14,7 @@ zmine load PATH [--profile NAME] [--on-conflict error|replace]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
 zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--on-conflict error|replace]
 zmine profile show [NAME]
+zmine survey --manifest FILE [--jobs N]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -60,6 +61,41 @@ Compression is detected from a case-insensitive `.gz` suffix or gzip magic
 bytes. A successful gzip run validates the member footer and physical end of
 the compressed stream so truncation, concatenated members, and trailing bytes
 are not silently accepted. Multi-member gzip support is deferred.
+
+## Survey
+
+`survey` parses every input of a manifest with all categories selected except
+`atom_site` and writes one compact JSON object to standard output. It opens
+no database connection. It accepts only `--manifest` and `--jobs`; a path
+argument or any other option is a usage error.
+
+The object has `type: "category_survey"` and:
+
+- `dictionary_version`, the mmCIF dictionary the catalog was generated from;
+- `inputs`, with `total`, `completed`, `succeeded`, `input_failed`,
+  `data_failed`, `internal_failed`, and `cancelled`;
+- `blocks`, the data blocks of the inputs that succeeded;
+- `block_bytes`, the category-row bytes held per block: `total`, `max` with
+  `max_source`, and the number of blocks over 1, 16, 64, and 256 MiB;
+- `categories`, in catalog order, only those that occurred. Each has
+  `blocks`, `rows`, `bytes`, `max_rows` and `max_bytes` with the input that
+  set them, and `items`;
+- `items`, in dictionary order, only those that occurred. Each has `column`,
+  `type`, `blocks`, `rows` (rows of the groups that carry the item), `stored`
+  (rows whose value was kept), `failed`, and `failures`. Rows that are
+  neither stored nor failed held `.` or `?`;
+- `failures`, one per reason: `count`, `blocks`, and the `example`, `source`,
+  `line`, and `column` of the first rejected value. The example is cut to 64
+  source bytes and shows a backslash and any byte outside printable ASCII as
+  `\xNN`; and
+- `unknown_items`, sorted, the data names the catalog does not define, in
+  lower case, with `occurrences`, `blocks`, and a `source`.
+
+Counts do not depend on `--jobs`. Inputs that fail are reported on standard
+error as in the manifest batches below and are counted, and the survey
+continues. The exit code is the highest-priority class observed. After
+`SIGINT` or `SIGTERM` the object covers the inputs completed so far, with
+`cancelled: true`.
 
 ## Output and exit behavior
 
