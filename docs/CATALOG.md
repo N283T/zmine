@@ -69,10 +69,25 @@ type and stores everything else as text.
 An item that states no type of its own takes the type of the parent item it
 is linked to. After that, no item is left without a type.
 
-Deliberately text for now: the range codes `int-range` and `float-range`,
-whose values may be one number or `low-high`, and the date-time codes
-`yyyy-mm-dd:hh:mm` and `yyyy-mm-dd:hh:mm-flex`, whose conversion has not
-been defined.
+Deliberately text: the range codes `int-range` and `float-range`, whose
+values may be one number or `low-high`, and the date-time codes
+`yyyy-mm-dd:hh:mm` and `yyyy-mm-dd:hh:mm-flex`.
+
+The owner decided on 2026-10-09 to keep the date-time codes as text. Of the
+44 items that have them, two occur in the archive, and a scan of all 250,059
+entries with Gemmi found no value with a time:
+
+| Item | Value | Count |
+| --- | --- | ---: |
+| `diffrn_detector.pdbx_collection_date` | `yyyy-mm-dd` | 188,726 |
+| | `.` or `?` | 9,895 |
+| | `yyyy-mm` | 2,125 |
+| | `yyyy` | 258 |
+| `pdbx_database_pdb_obs_spr.date` | `yyyy-mm-dd` | 3,590 |
+
+A date column would turn the 2,383 partial dates into NULL. As text nothing
+is lost, and because the values are zero-padded ISO dates, comparison and
+ordering as text give the chronological result.
 
 ## Collected rows
 
@@ -106,7 +121,7 @@ bytes.
 | text | valid UTF-8 without a NUL byte | the bytes |
 | integer | an optional `+` or `-` and decimal digits, within 64 bits | `bigint` |
 | float | the PDBx float construct, finite as binary64; a parenthesized standard uncertainty is dropped | `double precision` |
-| date | `yyyy-mm-dd` with a four-digit year, a calendar date | `date` |
+| date | `yyyy-mm-dd` with a four-digit year and two-digit month and day, a calendar date | `date` |
 | boolean | `YES` or `NO` | `boolean` |
 
 A present value that does not fit its column type is stored as NULL, and
@@ -116,6 +131,10 @@ of the first such value
 The entry is still loaded. The owner chose this over rejecting the entry on
 2026-10-09: the archive has no such value, so the rule matters for other
 inputs, where one odd value should not cost the whole entry.
+
+The dictionary's `yyyy-mm-dd` pattern also allows a two-digit year and a
+one-digit month or day. No such date occurs in the archive, and they are
+rejected like any other value that does not fit.
 
 ## Survey
 
@@ -211,10 +230,3 @@ catalog on 2026-10-09:
 
 So a catalog derived from the dictionary reproduces Mine's types and keys
 and also covers the 366 categories Mine does not have.
-
-## Not decided yet
-
-- Dates with a two-digit year or one-digit month or day, which the
-  dictionary's `yyyy-mm-dd` pattern allows, do not occur in the archive and
-  stay rejected.
-- The conversion of the date-time codes.
