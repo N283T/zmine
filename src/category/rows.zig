@@ -158,16 +158,16 @@ pub const Collector = struct {
     unknown_items: std.ArrayListUnmanaged([]u8) = .empty,
     next_sequence: usize = 0,
 
-    /// `selection` is borrowed and must outlive the collector. `entry_id` is
-    /// copied.
+    /// `selection` is borrowed and must outlive the collector. `pdbid`, the
+    /// entry key of every row, is copied.
     pub fn init(
         allocator: std.mem.Allocator,
         selection: *const Selection,
-        entry_id: []const u8,
+        pdbid: []const u8,
     ) !Collector {
         var field: std.ArrayListUnmanaged(u8) = .empty;
         errdefer field.deinit(allocator);
-        try value.appendText(allocator, &field, entry_id);
+        try value.appendText(allocator, &field, pdbid);
         return .{
             .allocator = allocator,
             .selection = selection,
@@ -494,21 +494,21 @@ test "scalar items and loops become typed tuples with NULL for . and ?" {
     }, 1);
     var entity = block.tables[0].reader();
     try expectRow(&entity, &.{
-        "DEMO", "1", "polymer", &bigEndian(u64, @bitCast(@as(f64, 1234.5))), null, null,
+        "demo", "1", "polymer", &bigEndian(u64, @bitCast(@as(f64, 1234.5))), null, null,
     });
     try std.testing.expectEqual(@as(?usize, null), entity.nextRow());
 
     // The loop also has an `atom_site` column, which is never collected.
     try expectTable(&block.tables[1], "entity_poly_seq", &.{ "entity_id", "num", "mon_id" }, 2);
     var sequence = block.tables[1].reader();
-    try expectRow(&sequence, &.{ "DEMO", "1", &bigEndian(i64, 1), "ALA" });
+    try expectRow(&sequence, &.{ "demo", "1", &bigEndian(i64, 1), "ALA" });
     // A quoted question mark is a present value, not an unknown one.
-    try expectRow(&sequence, &.{ "DEMO", "1", &bigEndian(i64, 2), "?" });
+    try expectRow(&sequence, &.{ "demo", "1", &bigEndian(i64, 2), "?" });
     try std.testing.expectEqual(@as(?usize, null), sequence.nextRow());
 
     try expectTable(&block.tables[2], "pdbx_database_status", &.{"recvd_initial_deposition_date"}, 1);
     var status = block.tables[2].reader();
-    try expectRow(&status, &.{ "DEMO", &bigEndian(i32, 2) });
+    try expectRow(&status, &.{ "demo", &bigEndian(i32, 2) });
 
     try std.testing.expectEqual(
         block.tables[0].bytes.len + block.tables[1].bytes.len + block.tables[2].bytes.len,

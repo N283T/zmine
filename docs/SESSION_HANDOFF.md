@@ -103,7 +103,8 @@ fast-forwarded and pushed to the private `origin` repository.
 - `load --categories FILE` reads a selection file of `+NAME` / `-NAME`
   directives and loads each selected category into a table named after it,
   created from the catalog, with `pdbid`, typed nullable item columns, and
-  the primary key `(pdbid, category key)`. Seventeen categories whose key
+  the primary key `(pdbid, category key)`. `pdbid` is the data block name in
+  lower case; items such as `entry.id` keep the file's spelling. Seventeen categories whose key
   has a free-text item, which PostgreSQL cannot index at archive sizes, have
   an index on `pdbid` instead. No row of the archive breaks a category key.
   There is no foreign key to `zmine_block`, because the
@@ -115,7 +116,7 @@ fast-forwarded and pushed to the private `origin` repository.
   `zmine_entity`, `zmine_struct_asym`) and their `_state`/`_value` columns
   are gone; the category tables replace them. Ingestion keeps only each
   entity's `id` and `type` and each `struct_asym` row's `entity_id`, for the
-  composition summary. PostgreSQL schema version is 12.
+  composition summary. That was schema version 12.
 - Without the option the default set is loaded: the 224 categories that
   occur in the archive minus eight per-atom, per-residue, and component-copy
   listings (`docs/CATALOG.md`), chosen with the owner on 2026-10-09 and
@@ -136,7 +137,7 @@ fast-forwarded and pushed to the private `origin` repository.
   after the identity/composition summary expansion.
 - `core-summary-v5` resolves to a deterministic executable profile; unknown
   profiles fail before input or database access.
-- PostgreSQL schema version 14 fails closed on earlier versions, unversioned,
+- PostgreSQL schema version 15 fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts. CLI loads
   atomically persist canonical profile provenance, warnings, historical
   run/block mappings, and the run producing each current block.
@@ -165,6 +166,12 @@ fast-forwarded and pushed to the private `origin` repository.
   ASCII case-insensitively. The parser rejects a repeated block name within
   one input, `replace` is unconditional last-commit-wins, and write
   transactions to one schema are serialized on the metadata row.
+- Schema version 15, decided with the owner on 2026-10-09, stores that
+  identity as `pdbid`, the block name in lower case. It is the primary key
+  of `zmine_block` and the key column of every summary table, of
+  `zmine_import_warning`, and of every category table.
+  `zmine_block.block_name` and `zmine_import_run_block.block_name` keep the
+  name as written, and CLI JSON output is unchanged.
 - The shell test scripts end every assertion in `|| fail`
   (`scripts/assert.sh`), because bash 3.2 does not abort on a failing
   `[[ ]]`.

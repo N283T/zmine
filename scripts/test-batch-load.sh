@@ -44,6 +44,9 @@ set -e
 [[ $(psql -X -Atqc "select string_agg(input_ordinal::text, ',' order by input_ordinal) from zmine_import_run") == '0,1' ]] || fail
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run where manifest_source = '$work/manifest.txt'") == 2 ]] || fail
 [[ $(psql -X -Atqc 'select count(*) from zmine_block b join zmine_import_run_block rb on rb.run_id = b.current_run_id and rb.block_name = b.block_name') == 2 ]] || fail
+# The entry key is the block name in lower case; the name is kept as written.
+[[ $(psql -X -Atqc "select string_agg(pdbid || '=' || block_name, ',' order by pdbid) from zmine_block") == '1crn=1CRN,1ubq=1UBQ' ]] || fail
+[[ $(psql -X -Atqc "select count(*) from zmine_composition_summary where pdbid in ('1crn', '1ubq')") == 2 ]] || fail
 grep -q '"type":"load_block_result".*"block":"1CRN".*"status":"loaded"' "$work/output.ndjson"
 grep -q '"type":"load_block_result".*"block":"1CRN".*"status":"failed","run_id":null' "$work/output.ndjson"
 grep -q '"type":"load_result".*"ordinal":2.*"run_id":null.*"blocks_loaded":0,"blocks_failed":1' "$work/output.ndjson"
@@ -63,7 +66,7 @@ set +e
 atomic_status=$?
 set -e
 [[ $atomic_status -eq 5 ]] || fail
-[[ $(psql -X -Atqc "select count(*) from zmine_block where block_name = 'atomic_new'") == 0 ]] || fail
+[[ $(psql -X -Atqc "select count(*) from zmine_block where pdbid = 'atomic_new'") == 0 ]] || fail
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 2 ]] || fail
 [[ $(grep -c '"type":"load_block_result".*"status":"failed","run_id":null' "$work/atomic.ndjson") == 2 ]] || fail
 grep -q '"type":"load_result".*"run_id":null.*"blocks_loaded":0,"blocks_failed":2' "$work/atomic.ndjson"
@@ -84,13 +87,13 @@ tail -n 1 "$work/replace.ndjson" | grep -q '"type":"batch_summary".*"profile":"c
 single_fixture=tests/fixtures/pdb/5pti.cif.gz
 ./zig-out/bin/zmine load "$single_fixture" >"$work/single.json" 2>"$work/single.error"
 [[ ! -s "$work/single.error" ]] || fail
-single_run=$(psql -X -Atqc "select current_run_id from zmine_block where block_name = '5PTI'")
+single_run=$(psql -X -Atqc "select current_run_id from zmine_block where pdbid = '5pti'")
 [[ -n "$single_run" ]] || fail
 grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|14' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|15' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -143,9 +146,9 @@ cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
 
 # Category tables. The loads above used the default set.
 [[ $(psql -X -Atqc "select count(*) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 224 ]] || fail
-[[ $(psql -X -Atqc "select count(*) from entity where pdbid = '1CRN'") == 1 ]] || fail
-[[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1CRN'") == 3 ]] || fail
-[[ $(psql -X -Atqc "select title is not null from struct where pdbid = '1UBQ'") == t ]] || fail
+[[ $(psql -X -Atqc "select count(*) from entity where pdbid = '1crn'") == 1 ]] || fail
+[[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1crn'") == 3 ]] || fail
+[[ $(psql -X -Atqc "select title is not null from struct where pdbid = '1ubq'") == t ]] || fail
 [[ $(psql -X -Atqc "select to_regclass('entity_poly_seq') is null and to_regclass('pdbx_poly_seq_scheme') is null") == t ]] || fail
 
 # The selection of a schema is fixed when it is created, so the schema
@@ -185,13 +188,13 @@ MANIFEST
     tail -n 1 "$work/category-batch.ndjson" | grep -q '"type":"batch_summary".*"succeeded":3.*"database_failed":0'
 
     [[ $(psql -X -Atqc "select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 'cell,entity,entity_poly_seq,struct_conn' ]] || fail
-    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity_poly_seq group by pdbid) counts") == '1CRN:46,1UBQ:76,4HHB:287' ]] || fail
-    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity group by pdbid) counts") == '1CRN:1,1UBQ:2,4HHB:5' ]] || fail
-    [[ $(psql -X -Atqc "select length_a || '|' || angle_beta || '|' || z_pdb from cell where pdbid = '1CRN'") == '40.96|90.77|2' ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity_poly_seq group by pdbid) counts") == '1crn:46,1ubq:76,4hhb:287' ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(pdbid || ':' || n, ',' order by pdbid) from (select pdbid, count(*) as n from entity group by pdbid) counts") == '1crn:1,1ubq:2,4hhb:5' ]] || fail
+    [[ $(psql -X -Atqc "select length_a || '|' || angle_beta || '|' || z_pdb from cell where pdbid = '1crn'") == '40.96|90.77|2' ]] || fail
     [[ $(psql -X -Atqc "select pg_typeof(length_a) || '|' || pg_typeof(z_pdb) || '|' || pg_typeof(pdbid) from cell limit 1") == 'double precision|bigint|text' ]] || fail
     [[ $(psql -X -Atqc "select count(*) from cell where length_a_esd is not null") == 0 ]] || fail
     # 1CRN was loaded twice; replacement left one copy of its rows.
-    [[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1CRN'") == 3 ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1crn'") == 3 ]] || fail
     [[ $(psql -X -Atqc "select count(distinct p.profile_id) || '|' || min(p.resolved_profile ->> 'categories') from zmine_import_run r join zmine_profile p using (profile_id)") == '1|["cell", "entity", "entity_poly_seq", "struct_conn"]' ]] || fail
 
     # The same database refuses a load with the default set.
@@ -219,8 +222,8 @@ _cell.entry_id WARN
 CIF
     ./zig-out/bin/zmine load "$work/warnings.cif" >"$work/warnings.json"
     grep -q '"blocks_loaded":1,"warnings":2}' "$work/warnings.json"
-    [[ $(psql -X -Atqc "select length_a is null and z_pdb = 2 from cell where pdbid = 'WARN'") == t ]] || fail
-    [[ $(psql -X -Atqc "select string_agg(code || '|' || block_name || '|' || data_name || '|' || occurrences || '|' || coalesce(line_number::text, '-'), ';' order by ordinal) from zmine_import_warning") == 'invalid_float|WARN|_cell.length_a|1|3;undefined_data_name|WARN|_local_note.text|1|-' ]] || fail
+    [[ $(psql -X -Atqc "select length_a is null and z_pdb = 2 from cell where pdbid = 'warn'") == t ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(code || '|' || pdbid || '|' || data_name || '|' || occurrences || '|' || coalesce(line_number::text, '-'), ';' order by ordinal) from zmine_import_warning") == 'invalid_float|warn|_cell.length_a|1|3;undefined_data_name|warn|_local_note.text|1|-' ]] || fail
     printf '%s\n' "$work/warnings.cif" >"$work/warnings-manifest.txt"
     ./zig-out/bin/zmine load --manifest "$work/warnings-manifest.txt" --on-conflict replace \
         >"$work/warnings.ndjson"
@@ -245,7 +248,7 @@ CIF
     duplicate_status=$?
     set -e
     [[ $duplicate_status -eq 5 ]] || fail
-    grep -q 'operation failed (PG): 23505 duplicate key value violates unique constraint "entity_pkey": Key (pdbid, id)=(DUPKEY, 1) already exists' "$work/duplicate-key.error"
-    [[ $(psql -X -Atqc "select count(*) from zmine_block where block_name = 'DUPKEY'") == 0 ]] || fail
+    grep -q 'operation failed (PG): 23505 duplicate key value violates unique constraint "entity_pkey": Key (pdbid, id)=(dupkey, 1) already exists' "$work/duplicate-key.error"
+    [[ $(psql -X -Atqc "select count(*) from zmine_block where pdbid = 'dupkey'") == 0 ]] || fail
     [[ $(psql -X -Atqc "select string_agg(attname, ',' order by k.ordinality) from pg_index i cross join lateral unnest(i.indkey) with ordinality as k(attnum, ordinality) join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum where i.indrelid = 'struct_conn'::regclass and i.indisprimary") == 'pdbid,id' ]] || fail
 ) || fail

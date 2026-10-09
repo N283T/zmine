@@ -149,7 +149,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     );
 
     var partial_count = try conn.query(
-        "select count(*)::int8 from zmine_block where block_name = 'new_block'",
+        "select count(*)::int8 from zmine_block where pdbid = 'new_block'",
         .{},
     );
     defer partial_count.deinit();
@@ -387,7 +387,7 @@ test "writers to one schema serialize on the metadata row" {
     var result = try writer.query(
         \\select
         \\    (select count(*) from zmine_import_run)::int8,
-        \\    (select count(*) from zmine_block where block_name = 'queued')::int8
+        \\    (select count(*) from zmine_block where pdbid = 'queued')::int8
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingWriterLockRow;
@@ -615,7 +615,7 @@ fn expectAtomSiteColumnsMatchProfile(conn: *pg.Conn) !void {
         \\from information_schema.columns
         \\where table_schema = current_schema()
         \\  and table_name = 'zmine_atom_site_summary'
-        \\  and column_name <> 'block_name'
+        \\  and column_name <> 'pdbid'
         \\order by ordinal_position
     , .{});
     defer result.deinit();
@@ -672,12 +672,12 @@ fn expectMetadataSummary(conn: *pg.Conn) !void {
         \\       n.entity_mapping_state, n.entity_mapping_row_count,
         \\       n.scheme_state, n.distinct_present_comp_id_count
         \\from zmine_composition_summary c
-        \\join zmine_struct_conn_summary sc using (block_name)
-        \\join zmine_unobserved_summary u using (block_name)
-        \\join zmine_assembly_summary a using (block_name)
-        \\join zmine_secondary_structure_summary s using (block_name)
-        \\join zmine_nonpoly_summary n using (block_name)
-        \\where block_name = 'copy'
+        \\join zmine_struct_conn_summary sc using (pdbid)
+        \\join zmine_unobserved_summary u using (pdbid)
+        \\join zmine_assembly_summary a using (pdbid)
+        \\join zmine_secondary_structure_summary s using (pdbid)
+        \\join zmine_nonpoly_summary n using (pdbid)
+        \\where pdbid = 'copy'
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingMetadataSummary;
@@ -711,7 +711,7 @@ fn expectMetadataSummary(conn: *pg.Conn) !void {
 
     var edges = try conn.query(
         \\select conn_type, label_asym_id_a, label_asym_id_b, row_count
-        \\from zmine_struct_conn_edge where block_name = 'copy'
+        \\from zmine_struct_conn_edge where pdbid = 'copy'
     , .{});
     defer edges.deinit();
     const edge = (try edges.next()) orelse return error.MissingStructConnEdge;
@@ -724,7 +724,7 @@ fn expectMetadataSummary(conn: *pg.Conn) !void {
 
 fn expectAtomSummary(conn: *pg.Conn) !void {
     var result = try conn.query(
-        \\select b.block_name, b.block_ordinal, a.block_name is not null,
+        \\select b.block_name, b.block_ordinal, a.pdbid is not null,
         \\       row_count, model_count_state, model_count,
         \\       has_altloc, altloc_id_count, altloc_row_count,
         \\       occupancy_state, occupancy_value_count, occupancy_minimum,
@@ -745,7 +745,7 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
         \\       label_asym_id_count_state, label_asym_id_count,
         \\       auth_asym_id_count_state, auth_asym_id_count
         \\from zmine_block b
-        \\left join zmine_atom_site_summary a using (block_name)
+        \\left join zmine_atom_site_summary a using (pdbid)
         \\order by b.block_ordinal
     , .{});
     defer result.deinit();
@@ -795,39 +795,39 @@ fn expectAtomSummary(conn: *pg.Conn) !void {
 
 fn expectNumericSummaryConstraints(conn: *pg.Conn) !void {
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set occupancy_state = 'present', occupancy_value_count = 1, occupancy_minimum = 'NaN', occupancy_maximum = 1, occupancy_out_of_range_row_count = 0 where block_name = 'copy'",
+        "update zmine_atom_site_summary set occupancy_state = 'present', occupancy_value_count = 1, occupancy_minimum = 'NaN', occupancy_maximum = 1, occupancy_out_of_range_row_count = 0 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set occupancy_value_count = row_count + 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set occupancy_value_count = row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set b_iso_or_equiv_state = 'present', b_iso_or_equiv_value_count = 1, b_iso_or_equiv_minimum = 0, b_iso_or_equiv_maximum = 1, b_iso_or_equiv_mean = 2, b_iso_or_equiv_negative_row_count = 0 where block_name = 'copy'",
+        "update zmine_atom_site_summary set b_iso_or_equiv_state = 'present', b_iso_or_equiv_value_count = 1, b_iso_or_equiv_minimum = 0, b_iso_or_equiv_maximum = 1, b_iso_or_equiv_mean = 2, b_iso_or_equiv_negative_row_count = 0 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set cartn_bounds_state = 'present', cartn_point_count = 1, cartn_x_minimum = '-Infinity', cartn_x_maximum = 1, cartn_y_minimum = 0, cartn_y_maximum = 1, cartn_z_minimum = 0, cartn_z_maximum = 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set cartn_bounds_state = 'present', cartn_point_count = 1, cartn_x_minimum = '-Infinity', cartn_x_maximum = 1, cartn_y_minimum = 0, cartn_y_maximum = 1, cartn_z_minimum = 0, cartn_z_maximum = 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set has_pdb_ins_code = true where block_name = 'copy'",
+        "update zmine_atom_site_summary set has_pdb_ins_code = true where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set group_pdb_unknown_row_count = row_count + 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set group_pdb_unknown_row_count = row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set label_asym_id_count_state = 'present', label_asym_id_count = null where block_name = 'copy'",
+        "update zmine_atom_site_summary set label_asym_id_count_state = 'present', label_asym_id_count = null where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set has_altloc = false where block_name = 'copy'",
+        "update zmine_atom_site_summary set has_altloc = false where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_atom_site_summary set altloc_id_count = altloc_row_count + 1 where block_name = 'copy'",
+        "update zmine_atom_site_summary set altloc_id_count = altloc_row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try expectAtomSummary(conn);
@@ -835,35 +835,35 @@ fn expectNumericSummaryConstraints(conn: *pg.Conn) !void {
 
 fn expectMetadataSummaryConstraints(conn: *pg.Conn) !void {
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_struct_conn_summary set partner3_row_count = row_count + 1 where block_name = 'copy'",
+        "update zmine_struct_conn_summary set partner3_row_count = row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_unobserved_summary set residue_unobserved_row_count = 1 where block_name = 'copy'",
+        "update zmine_unobserved_summary set residue_unobserved_row_count = 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_composition_summary set entity_polymer_row_count = entity_polymer_row_count + 1 where block_name = 'copy'",
+        "update zmine_composition_summary set entity_polymer_row_count = entity_polymer_row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_composition_summary set struct_asym_unresolved_entity_reference_row_count = struct_asym_unknown_type_row_count + 1 where block_name = 'copy'",
+        "update zmine_composition_summary set struct_asym_unresolved_entity_reference_row_count = struct_asym_unknown_type_row_count + 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_composition_summary set entity_poly_polypeptide_l_row_count = 1 where block_name = 'copy'",
+        "update zmine_composition_summary set entity_poly_polypeptide_l_row_count = 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_nonpoly_summary set distinct_present_comp_id_count = 1 where block_name = 'copy'",
+        "update zmine_nonpoly_summary set distinct_present_comp_id_count = 1 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_assembly_summary set operator_list_row_count = 0 where block_name = 'copy'",
+        "update zmine_assembly_summary set operator_list_row_count = 0 where pdbid = 'copy'",
         .{},
     ));
     try std.testing.expectError(error.PG, conn.exec(
-        "update zmine_secondary_structure_summary set struct_sheet_order_parallel_row_count = 1 where block_name = 'copy'",
+        "update zmine_secondary_structure_summary set struct_sheet_order_parallel_row_count = 1 where pdbid = 'copy'",
         .{},
     ));
     try expectMetadataSummary(conn);
@@ -883,14 +883,14 @@ fn expectBlockWithoutAtomSite(allocator: std.mem.Allocator, conn: *pg.Conn) !voi
 
     var result = try conn.query(
         \\select
-        \\    (select count(*) from zmine_block where block_name = 'no_atoms')::int8,
+        \\    (select count(*) from zmine_block where pdbid = 'no_atoms')::int8,
         \\    (select count(*) from zmine_atom_site_summary
-        \\     where block_name = 'no_atoms')::int8,
+        \\     where pdbid = 'no_atoms')::int8,
         \\    (select count(*) from zmine_composition_summary
-        \\     where block_name = 'no_atoms' and entity_state = 'not_reported'
+        \\     where pdbid = 'no_atoms' and entity_state = 'not_reported'
         \\       and entity_row_count is null)::int8,
         \\    (select count(*) from zmine_nonpoly_summary
-        \\     where block_name = 'no_atoms' and scheme_state = 'not_reported'
+        \\     where pdbid = 'no_atoms' and scheme_state = 'not_reported'
         \\       and scheme_row_count is null)::int8
     , .{});
     defer result.deinit();
@@ -922,7 +922,8 @@ fn importSingleEntryBlock(
     );
 }
 
-/// Block names that differ only in ASCII letter case identify one block.
+/// Block names that differ only in ASCII letter case identify one block,
+/// whose key is the lower-case name.
 fn expectCaseInsensitiveBlockIdentity(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
     try importSingleEntryBlock(allocator, conn, "CaseBlock", .@"error");
     try std.testing.expectError(
@@ -934,20 +935,33 @@ fn expectCaseInsensitiveBlockIdentity(allocator: std.mem.Allocator, conn: *pg.Co
 
     try importSingleEntryBlock(allocator, conn, "CASEBLOCK", .replace);
     try expectCaseBlock(conn, "CASEBLOCK");
+
+    // The history keeps the name each committed run wrote.
+    var history = try conn.query(
+        \\select string_agg(block_name, ',' order by run_id)
+        \\from zmine_import_run_block
+        \\where lower(block_name collate "C") = 'caseblock'
+    , .{});
+    defer history.deinit();
+    const row = (try history.next()) orelse return error.MissingCaseBlockHistory;
+    try std.testing.expectEqualStrings("CaseBlock,CASEBLOCK", try row.get([]const u8, 0));
+    try std.testing.expectEqual(null, try history.next());
 }
 
-/// The block and its only summary row both carry the given spelling.
+/// The one block with this key, in any letter case, and its only summary row
+/// carry the lower-case key; the block keeps the given spelling of its name.
 fn expectCaseBlock(conn: *pg.Conn, block_name: []const u8) !void {
     var result = try conn.query(
-        \\select b.block_name, c.block_name
+        \\select b.pdbid, b.block_name, c.pdbid
         \\from zmine_block b
-        \\full join zmine_composition_summary c on c.block_name = b.block_name
-        \\where lower(coalesce(b.block_name, c.block_name) collate "C") = 'caseblock'
+        \\full join zmine_composition_summary c on c.pdbid = b.pdbid
+        \\where lower(coalesce(b.pdbid, c.pdbid) collate "C") = 'caseblock'
     , .{});
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingCaseBlock;
-    try std.testing.expectEqualStrings(block_name, (try row.get(?[]const u8, 0)).?);
+    try std.testing.expectEqualStrings("caseblock", (try row.get(?[]const u8, 0)).?);
     try std.testing.expectEqualStrings(block_name, (try row.get(?[]const u8, 1)).?);
+    try std.testing.expectEqualStrings("caseblock", (try row.get(?[]const u8, 2)).?);
     try std.testing.expectEqual(null, try result.next());
 }
 
@@ -1049,12 +1063,12 @@ fn expectReplacementState(conn: *pg.Conn, current_run_id: i64) !void {
         \\select b.block_ordinal, b.current_run_id,
         \\       a.row_count, a.model_count,
         \\       c.entity_state, c.struct_asym_state, sc.state,
-        \\       (select count(*) from zmine_struct_conn_edge where block_name = b.block_name)::int8
+        \\       (select count(*) from zmine_struct_conn_edge where pdbid = b.pdbid)::int8
         \\from zmine_block b
-        \\join zmine_atom_site_summary a on a.block_name = b.block_name
-        \\join zmine_composition_summary c on c.block_name = b.block_name
-        \\join zmine_struct_conn_summary sc on sc.block_name = b.block_name
-        \\where b.block_name = 'copy'
+        \\join zmine_atom_site_summary a on a.pdbid = b.pdbid
+        \\join zmine_composition_summary c on c.pdbid = b.pdbid
+        \\join zmine_struct_conn_summary sc on sc.pdbid = b.pdbid
+        \\where b.pdbid = 'copy'
     , .{});
     defer result.deinit();
 

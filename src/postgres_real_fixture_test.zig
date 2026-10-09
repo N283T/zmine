@@ -108,26 +108,30 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
 
 fn expectMetadataGoldenRows(conn: *pg.Conn) !void {
     var result = try conn.query(
-        \\select c.block_name, sc.row_count, u.atom_row_count,
+        \\select c.pdbid, sc.row_count, u.atom_row_count,
         \\       c.entity_poly_seq_row_count, n.scheme_row_count,
         \\       s.struct_conf_row_count, s.struct_sheet_range_row_count,
         \\       (select coalesce(sum(e.row_count), 0)::int8
-        \\        from zmine_struct_conn_edge e where e.block_name = c.block_name),
+        \\        from zmine_struct_conn_edge e where e.pdbid = c.pdbid),
         \\       s.struct_sheet_order_row_count,
         \\       s.struct_sheet_order_parallel_row_count,
         \\       s.struct_sheet_order_antiparallel_row_count,
         \\       s.struct_sheet_order_unknown_sense_row_count
         \\from zmine_composition_summary c
-        \\join zmine_struct_conn_summary sc using (block_name)
-        \\join zmine_unobserved_summary u using (block_name)
-        \\join zmine_secondary_structure_summary s using (block_name)
-        \\join zmine_nonpoly_summary n using (block_name)
-        \\order by c.block_name
+        \\join zmine_struct_conn_summary sc using (pdbid)
+        \\join zmine_unobserved_summary u using (pdbid)
+        \\join zmine_secondary_structure_summary s using (pdbid)
+        \\join zmine_nonpoly_summary n using (pdbid)
+        \\order by c.pdbid
     , .{});
     defer result.deinit();
     for (expected) |want| {
         const row = (try result.next()) orelse return error.MissingMetadataGoldenRow;
-        try std.testing.expectEqualStrings(want.block_name, try row.get([]const u8, 0));
+        var pdbid_buffer: [16]u8 = undefined;
+        try std.testing.expectEqualStrings(
+            std.ascii.lowerString(&pdbid_buffer, want.block_name),
+            try row.get([]const u8, 0),
+        );
         try std.testing.expectEqual(want.struct_conn_rows, (try row.get(?i64, 1)) orelse 0);
         try std.testing.expectEqual(want.unobserved_atom_rows, (try row.get(?i64, 2)) orelse 0);
         try std.testing.expectEqual(want.entity_poly_seq_rows, try row.get(i64, 3));
@@ -205,11 +209,11 @@ fn importFixture(
 fn expectGoldenRows(conn: *pg.Conn) !void {
     var result = try conn.query(
         \\select b.block_name,
-        \\       (select count(*) from entry where pdbid = b.block_name)::int8,
-        \\       (select count(*) from "struct" where pdbid = b.block_name)::int8,
-        \\       (select count(*) from entity where pdbid = b.block_name)::int8,
-        \\       (select count(*) from struct_asym where pdbid = b.block_name)::int8,
-        \\       a.block_name is not null, row_count, model_count_state,
+        \\       (select count(*) from entry where pdbid = b.pdbid)::int8,
+        \\       (select count(*) from "struct" where pdbid = b.pdbid)::int8,
+        \\       (select count(*) from entity where pdbid = b.pdbid)::int8,
+        \\       (select count(*) from struct_asym where pdbid = b.pdbid)::int8,
+        \\       a.pdbid is not null, row_count, model_count_state,
         \\       model_count, has_altloc, altloc_id_count, altloc_row_count,
         \\       occupancy_state, occupancy_value_count, occupancy_minimum,
         \\       occupancy_maximum, occupancy_out_of_range_row_count,
@@ -227,10 +231,11 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
         \\       element_hydrogen_row_count, element_deuterium_row_count,
         \\       element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
         \\       label_asym_id_count_state, label_asym_id_count,
-        \\       auth_asym_id_count_state, auth_asym_id_count
+        \\       auth_asym_id_count_state, auth_asym_id_count,
+        \\       b.pdbid
         \\from zmine_block b
-        \\left join zmine_atom_site_summary a using (block_name)
-        \\order by b.block_name
+        \\left join zmine_atom_site_summary a using (pdbid)
+        \\order by b.pdbid
     , .{});
     defer result.deinit();
 
@@ -281,6 +286,11 @@ fn expectGoldenRows(conn: *pg.Conn) !void {
         try std.testing.expectEqual(want.label_asym_count, try row.get(i64, 44));
         try std.testing.expectEqualStrings("present", try row.get([]const u8, 45));
         try std.testing.expectEqual(want.auth_asym_count, try row.get(i64, 46));
+        var pdbid_buffer: [16]u8 = undefined;
+        try std.testing.expectEqualStrings(
+            std.ascii.lowerString(&pdbid_buffer, want.block_name),
+            try row.get([]const u8, 47),
+        );
     }
     try std.testing.expectEqual(null, try result.next());
 }
@@ -326,6 +336,10 @@ fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixtur
     const parsed = try std.json.parseFromSlice(Golden, allocator, text, .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const golden = &parsed.value;
+    // The goldens name the block as the file does; rows are keyed in lower
+    // case.
+    const pdbid: []const u8 = try std.ascii.allocLowerString(allocator, golden.data_block);
+    defer allocator.free(pdbid);
 
     inline for (@typeInfo(@TypeOf(golden.records)).@"struct".fields) |category| {
         const records = @field(golden.records, category.name);
@@ -333,7 +347,7 @@ fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixtur
         try expectCount(
             conn,
             "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1",
-            .{golden.data_block},
+            .{pdbid},
             records.len,
         );
         const fields = @typeInfo(@TypeOf(records[0])).@"struct".fields;
@@ -353,7 +367,7 @@ fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixtur
                     conn,
                     "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1 and \"" ++
                         fields[0].name ++ "\" = $2 and \"" ++ field.name ++ "\" is not distinct from $3::text",
-                    .{ golden.data_block, key.value.?, want.value },
+                    .{ pdbid, key.value.?, want.value },
                     1,
                 );
             }
