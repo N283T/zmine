@@ -88,8 +88,12 @@ The batch implementation is an ordered, bounded pipeline. Up to `jobs` worker
 threads parse manifest entries, results are consumed in source ordinal order
 by one thread, and PostgreSQL writes are serialized through one connection.
 Workers may run ahead of the consumer, but at most `16 * jobs` results exist
-at once, complete or in flight; that bound is the backpressure boundary. Any
-replacement must preserve the same boundedness and deterministic output.
+at once, complete or in flight, and no further entry is started while the
+completed, unconsumed results hold 256 MiB or more of category rows. Those
+two bounds are the backpressure boundary. The byte bound is soft: a result
+is counted once it is parsed, so up to `jobs` parses in flight come on top
+of it. Any replacement must preserve the same boundedness and deterministic
+output.
 
 The lookahead exists because entry sizes are heavy-tailed. An earlier version
 parsed fixed windows of `jobs` entries and waited for each whole window, so
