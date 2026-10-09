@@ -116,10 +116,9 @@ fast-forwarded and pushed to the private `origin` repository.
   occur in the archive minus eight per-atom, per-residue, and component-copy
   listings (`docs/CATALOG.md`), chosen with the owner on 2026-10-09 and
   generated into `src/category/default_set.zig`.
-- The tuples are sent through pg.zig by appending to the buffer of a `CopyIn`
-  opened with no column types (`copy._buf`), because pg.zig's public COPY
-  writer fixes column types at compile time. A public raw-write method in the
-  pg.zig fork would remove the reach into its internals.
+- The tuples are sent through pg.zig with `CopyIn.writeTuples`, opened with
+  no column types, because the column types of a catalog table are only known
+  at run time. The method was added to the pg.zig fork for this.
 - `zmine survey --manifest FILE` totals categories, items, row bytes, and
   rejected values over a corpus without a database. Its counts equal
   Gemmi's on the fixtures and on a 100-entry mirror sample.
