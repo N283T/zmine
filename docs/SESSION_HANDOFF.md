@@ -247,7 +247,10 @@ decided.
    table per input and the primary key indexes are what is left on the
    database side; batching rows of several inputs per table would change
    the per-input transaction and must be discussed first.
-3. The GUI (goal 4) waits until the database layer is settled.
+3. Chemistry reference data (CCD, component models, BIRD) is not loaded.
+   `CHEM_DOMAIN.md` (2026-10-28) surveys it and lists the questions for the
+   owner; the identity and provenance model of D7 follows from the answers.
+4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
 
