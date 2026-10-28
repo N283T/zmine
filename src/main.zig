@@ -280,8 +280,8 @@ fn runImportSmiles(init: std.process.Init, request: cli.ImportSmilesRequest) !u8
     };
     const json = try std.fmt.allocPrint(
         init.gpa,
-        "{{\"import_id\":{d},\"source\":{f},\"records\":{d}}}\n",
-        .{ receipt.import_id, std.json.fmt(path, .{}), receipt.records },
+        "{{\"import_id\":{d},\"source\":{f},\"records\":{d},\"molecules\":{?d}}}\n",
+        .{ receipt.import_id, std.json.fmt(path, .{}), receipt.records, receipt.molecules },
     );
     defer init.gpa.free(json);
     try writeStdout(init.io, json);

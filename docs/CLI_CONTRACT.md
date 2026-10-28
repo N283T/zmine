@@ -128,7 +128,10 @@ are not silently accepted. Multi-member gzip support is deferred.
 writes and, in one transaction, replaces every row of `zmine_chem_smiles`
 in the target schema, which must be a chem layout; see
 [`CHEM_DOMAIN.md`](CHEM_DOMAIN.md#smiles). `--schema` works as for `load`.
-Success prints `{"import_id":N,"source":"FILE","records":N}`. A file that
+Success prints `{"import_id":N,"source":"FILE","records":N,"molecules":M}`,
+where `M` is the row count of `zmine_chem_mol`, rebuilt in the same
+transaction when the database has the RDKit cartridge, and `null` when it
+does not. A file that
 cannot be read exits 3; a missing or unknown header, a malformed record, or
 a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
 that is not a chem layout exits 5 with `LayoutMismatch`.

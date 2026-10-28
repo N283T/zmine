@@ -24,7 +24,7 @@ const smiles = @import("smiles.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 18;
+pub const schema_version: i64 = 19;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -554,6 +554,7 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
 }
 
 pub const drop_schema_sql =
+    \\drop table if exists zmine_chem_mol;
     \\drop table if exists zmine_chem_smiles;
     \\drop table if exists zmine_chem_smiles_import;
     \\drop table if exists zmine_import_warning;
@@ -769,6 +770,9 @@ pub fn useSchema(conn: *pg.Conn, name: []const u8) !void {
 pub const SmilesReceipt = struct {
     import_id: i64,
     records: usize,
+    /// Rows of `zmine_chem_mol`; null when the database has no RDKit
+    /// cartridge.
+    molecules: ?usize,
 };
 
 /// Replace every canonical SMILES row of a chem schema with the records of
@@ -810,9 +814,67 @@ pub fn importSmiles(conn: *pg.Conn, source: []const u8, file: *const smiles.File
         });
     }
     try expectCopied(file.records.len, try copy.finish());
+    const molecules = try rebuildMolecules(conn);
     try conn.commit();
-    return .{ .import_id = import_id, .records = file.records.len };
+    return .{ .import_id = import_id, .records = file.records.len, .molecules = molecules };
 }
+
+/// Rebuild `zmine_chem_mol` from the SMILES when the RDKit cartridge is
+/// installed in the database: one RDKit molecule and Morgan fingerprint per
+/// SMILES the cartridge reads, each with a GiST index for substructure and
+/// similarity search. The cartridge's schema is named explicitly because the
+/// sink's search path holds only the target schema. Returns the row count,
+/// or null without the cartridge.
+fn rebuildMolecules(conn: *pg.Conn) !?usize {
+    _ = try conn.exec("drop table if exists zmine_chem_mol", .{});
+    const allocator = std.heap.page_allocator;
+    const sql = blk: {
+        var result = try conn.query(
+            \\select pg_catalog.format($1, pg_catalog.quote_ident(n.nspname))
+            \\from pg_catalog.pg_extension e
+            \\join pg_catalog.pg_namespace n on n.oid = e.extnamespace
+            \\where e.extname = 'rdkit'
+        , .{@as([]const u8, molecule_table_sql)});
+        defer result.deinit();
+        const row = (try result.next()) orelse return null;
+        const text = try allocator.dupe(u8, try row.get([]const u8, 0));
+        if (try result.next() != null) {
+            allocator.free(text);
+            return error.InvalidSchemaState;
+        }
+        break :blk text;
+    };
+    defer allocator.free(sql);
+    _ = try conn.exec(sql, .{});
+    var count = try conn.query("select count(*)::int8 from zmine_chem_mol", .{});
+    defer count.deinit();
+    const row = (try count.next()) orelse return error.MissingSchemaState;
+    const molecules: usize = @intCast(try row.get(i64, 0));
+    if (try count.next() != null) return error.InvalidSchemaState;
+    return molecules;
+}
+
+/// `%1$s` is the cartridge's quoted schema name.
+const molecule_table_sql =
+    \\create table zmine_chem_mol (
+    \\    block_id text primary key,
+    \\    comp_id text,
+    \\    mol %1$s.mol not null,
+    \\    morgan_fp %1$s.bfp not null
+    \\);
+    \\insert into zmine_chem_mol (block_id, comp_id, mol, morgan_fp)
+    \\select block_id, comp_id, mol, %1$s.morganbv_fp(mol)
+    \\from (
+    \\    select block_id, comp_id,
+    \\        %1$s.mol_from_smiles(canonical_smiles::cstring) as mol
+    \\    from zmine_chem_smiles
+    \\    where canonical_smiles is not null
+    \\) as parsed
+    \\where mol is not null;
+    \\create index zmine_chem_mol_mol_idx on zmine_chem_mol using gist (mol);
+    \\create index zmine_chem_mol_morgan_fp_idx on zmine_chem_mol using gist (morgan_fp);
+    \\create index zmine_chem_mol_comp_id_idx on zmine_chem_mol (comp_id);
+;
 
 /// Drop the zmine tables and the category tables the schema was created with.
 pub fn dropSchema(conn: *pg.Conn) !void {
@@ -1212,7 +1274,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_secondary_structure_summary',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
-        \\        'zmine_chem_smiles_import', 'zmine_chem_smiles'
+        \\        'zmine_chem_smiles_import', 'zmine_chem_smiles', 'zmine_chem_mol'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
