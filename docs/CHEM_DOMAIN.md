@@ -182,27 +182,26 @@ Decided with the owner on 2026-10-28.
    stock RDKit cartridge can build its `mol` column from the imported
    SMILES.
 
-## Still open
+9. **The record key column is `block_id`.** A `chem` table needs a column
+   naming the data block its row came from, because some dictionary keys
+   are unique only within a block (`pdbx_chem_comp_pcm.pcm_id` restarts at
+   1 in each component, the family `citation` is keyed by `id`), and
+   because PRDCC rows are replaced as a block. `block_id` holds the block
+   name as written (`00A`, `PRDCC_000001`, `PRD_000001`, `FAM_000001`,
+   `M_94M_00001`) and reads the same in every table.
+10. **The amino-acid variants are not loaded.** They redefine CCD ids
+    (`ALA`), so they cannot share the component tables, and they are not
+    needed.
 
-- **The record key column.** Entry tables carry `pdbid`. A `chem` table
-  needs a column naming the data block its row came from, because some
-  dictionary keys are unique only within a block (`pdbx_chem_comp_pcm` is
-  keyed by `pcm_id`, the family `citation` by `id`), and because PRDCC rows
-  are replaced as a block. The column holds the block name as written
-  (`00A`, `PRDCC_000001`, `PRD_000001`, `FAM_000001`, `M_94M_00001`); its
-  name is to be chosen. A neutral name such as `block_id` reads the same in
-  every table; Mine's per-source names do not fit shared tables.
-- **The amino-acid variants.** They redefine CCD ids, so they cannot share
-  the component tables. Leave them out, or load them under their own
-  tables.
-- **Obsolete records.** 758 CCD components and 9 PRDs are `OBS`. The plan
-  loads them as they are; their status is in `chem_comp.pdbx_release_status`
+The owner left the remaining points to the implementation:
+
+- **Obsolete records** (758 CCD components and 9 PRDs are `OBS`) are
+  loaded as they are; their status is in `chem_comp.pdbx_release_status`
   and `pdbx_reference_molecule.release_status`.
 - **Invalid audit dates.** `3PX` and `TH5` lose audit dates to NULL under
-  the current rule, which breaks the audit key. The plan gives
-  `pdbx_chem_comp_audit` an index instead of a primary key, as for the
-  seventeen entry categories with free-text keys, and records the values as
-  import warnings.
+  the current rule, which breaks the audit key. `pdbx_chem_comp_audit` gets
+  an index instead of a primary key, as the seventeen entry categories with
+  free-text keys do, and the values are recorded as import warnings.
 - **Entry copies of component definitions** stay outside the entry default
   set. Comparing an entry's copy with the CCD is a later question.
 
@@ -212,11 +211,10 @@ Each step is one pull request and ends with the tests passing.
 
 1. **A layout kind.** `zmine_schema_metadata` records whether a schema is
    an `entry` or a `chem` layout, fixed at creation like the category
-   selection. A `chem` layout keys rows by the block name as written instead
-   of the lower-cased `pdbid`, creates no summary tables, and writes no
-   summaries. The record key column is renamed from the constant
-   `catalog.entry_key_column` to a per-layout name. Entry behavior and its
-   tests do not change.
+   selection. A `chem` layout keys rows by `block_id`, the block name as
+   written, instead of the lower-cased `pdbid`, creates no summary tables,
+   and writes no summaries. The constant `catalog.entry_key_column` becomes
+   a per-layout name. Entry behavior and its tests do not change.
 2. **Loading the sources.** `zmine load --layout chem` with all categories
    selected loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
    `family-all.cif.gz`, and `chem_comp_model.cif.gz` into one schema. The

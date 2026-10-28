@@ -249,8 +249,7 @@ decided.
    the per-input transaction and must be discussed first.
 3. Chemistry reference data (CCD, component models, BIRD) is not loaded.
    `CHEM_DOMAIN.md` records the direction decided with the owner on
-   2026-10-28 and plans a minimal version in five steps; the record key
-   column name and the amino-acid variants are still open.
+   2026-10-28 and plans a minimal version in five steps.
 4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
