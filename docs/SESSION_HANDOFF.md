@@ -141,9 +141,9 @@ file, a default set plus additions and exclusions.
 
 ### Summaries
 
-- The only profile, `core-summary-v5`, resolves to a deterministic
+- The entry profile, `core-summary-v5`, resolves to a deterministic
   executable profile; unknown profiles fail before input or database
-  access.
+  access. The second profile, `chem-v1`, derives nothing (see below).
 - It derives numeric envelopes, Cartesian bounds and missingness,
   insertion-code and PDB-group facts, coarse element buckets, and distinct
   asym counts from `atom_site` (`ATOM_SITE_SUMMARY_CONTRACT.md`).
@@ -164,7 +164,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 15. It fails closed on earlier versions, unversioned,
+- Schema version 16. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -183,6 +183,11 @@ decided.
   `zmine_import_run` from 518 MB to 84 MB on the full mirror. Run history is kept
   indefinitely; `POSTGRES_LIFECYCLE.md` gives the tested statement for
   pruning runs that no live block points to.
+- A schema is an `entry` or a `chem` layout, fixed by the profile of the
+  load that creates it (`POSTGRES_LIFECYCLE.md#layouts`). A chem layout
+  keys every table by `block_id`, the block name as written, and has no
+  summary tables; it is for the chemistry reference data
+  (`CHEM_DOMAIN.md`).
 - Schema changes are applied by rebuilding the database from its inputs; no
   migration system is planned until rebuilding is too slow or the database
   holds data that cannot be reproduced.
@@ -249,7 +254,8 @@ decided.
    the per-input transaction and must be discussed first.
 3. Chemistry reference data (CCD, component models, BIRD) is not loaded.
    `CHEM_DOMAIN.md` records the direction decided with the owner on
-   2026-10-28 and plans a minimal version in five steps.
+   2026-10-28 and plans a minimal version in five steps. Step 1, the chem
+   layout (profile `chem-v1`, schema version 16), is done.
 4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:

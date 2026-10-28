@@ -50,7 +50,7 @@ test "synthetic ingest results round-trip through binary COPY" {
             std.debug.panic("failed to remove synthetic test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_synthetic", .{});
-    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
+    try zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none);
     try expectAtomSiteColumnsMatchProfile(&conn);
 
     const cif =
@@ -304,7 +304,7 @@ test "the previous PostgreSQL schema version fails closed" {
             std.debug.panic("failed to remove schema-version test schema: {s}", .{@errorName(err)});
     }
     _ = try conn.exec("set search_path to zmine_test_schema_version", .{});
-    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
+    try zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none);
     _ = try conn.exec(
         "update zmine_schema_metadata set schema_version = $1 where schema_key = 'zmine'",
         .{zmine.postgres.schema_version - 1},
@@ -318,7 +318,7 @@ test "the previous PostgreSQL schema version fails closed" {
     };
     defer rejected.deinit();
 
-    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,
         zmine.postgres.importResults(
@@ -359,7 +359,7 @@ test "writers to one schema serialize on the metadata row" {
             std.debug.panic("failed to remove writer-lock test schema: {s}", .{@errorName(err)});
     }
     _ = try writer.exec("set search_path to zmine_test_writer_lock", .{});
-    try zmine.postgres.createSchema(&writer, &zmine.category.Selection.none);
+    try zmine.postgres.createSchema(&writer, .entry, &zmine.category.Selection.none);
     _ = try writer.exec("set lock_timeout = '200ms'", .{});
 
     // Stand in for another writer that is inside its import transaction.
@@ -469,7 +469,7 @@ test "unversioned PostgreSQL layout fails closed" {
     _ = try conn.exec("set search_path to zmine_test_unversioned_schema", .{});
     _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
 
-    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
 
     {
         var result = try conn.query(
@@ -487,14 +487,15 @@ test "unversioned PostgreSQL layout fails closed" {
         \\create table zmine_schema_metadata (
         \\    schema_key text primary key check (schema_key = 'zmine'),
         \\    schema_version bigint not null check (schema_version > 0),
+        \\    layout text not null,
         \\    categories text not null
         \\)
     , .{});
     _ = try conn.exec(
-        "insert into zmine_schema_metadata values ('zmine', $1, '')",
+        "insert into zmine_schema_metadata values ('zmine', $1, 'entry', '')",
         .{zmine.postgres.schema_version},
     );
-    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
     var incomplete = try conn.query("select to_regclass('zmine_atom_site_summary') is null", .{});
     defer incomplete.deinit();
     const incomplete_row = (try incomplete.next()) orelse return error.MissingIncompleteState;
@@ -548,7 +549,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     }
 
     _ = try conn.exec("set search_path to zmine_test_shadow_target", .{});
-    try zmine.postgres.createSchema(&conn, &zmine.category.Selection.none);
+    try zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none);
     _ = try conn.exec("set search_path to zmine_test_shadow_front", .{});
     _ = try conn.exec("create table zmine_block (block_name text primary key)", .{});
     _ = try conn.exec(
@@ -556,7 +557,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
         .{},
     );
 
-    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.SchemaVersionMissing, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
 
     {
         var result = try conn.query(
@@ -578,7 +579,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     defer {
         _ = conn.exec("drop table if exists pg_temp.zmine_block", .{}) catch {};
     }
-    try std.testing.expectError(error.SchemaNamespaceMismatch, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.SchemaNamespaceMismatch, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
 
     {
         var temp_result = try conn.query(
@@ -592,7 +593,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     }
 
     _ = try conn.exec("set search_path to pg_temp, zmine_test_temp_target", .{});
-    try std.testing.expectError(error.ForbiddenTargetSchema, zmine.postgres.createSchema(&conn, &zmine.category.Selection.none));
+    try std.testing.expectError(error.ForbiddenTargetSchema, zmine.postgres.createSchema(&conn, .entry, &zmine.category.Selection.none));
 
     var explicit_temp_result = try conn.query(
         \\select

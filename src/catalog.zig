@@ -17,7 +17,9 @@ pub const dictionary_version = generated.dictionary_version;
 /// plain integers, floats, calendar dates, or YES/NO flags are stored as text.
 pub const ColumnType = enum { text, integer, float, date, boolean };
 
-/// Column that holds the entry identifier in every category table.
+/// Column that holds the entry identifier in every category table of an
+/// entry layout. A chem layout uses `block_id`, which no dictionary item is
+/// named; `storedColumn` renames items in both layouts alike.
 pub const entry_key_column = "pdbid";
 
 pub const Item = struct {

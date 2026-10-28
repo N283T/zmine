@@ -146,7 +146,8 @@ fn runInspectPath(init: std.process.Init, path: []const u8) !u8 {
 
 fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
     if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
-    const selection = switch (try readSelection(init, request.categories_path)) {
+    const layout = (profile.resolve(request.profile_name) catch unreachable).layout;
+    const selection = switch (try readSelection(init, request.categories_path, layout)) {
         .selection => |value| value,
         .exit_code => |code| return code,
     };
@@ -169,11 +170,15 @@ const SelectionOrExit = union(enum) {
     exit_code: u8,
 };
 
-/// The category selection of a selection file, or the default selection
-/// when no file is named. A file that cannot be read is an input error and
-/// a directive that cannot be applied a usage error.
-fn readSelection(init: std.process.Init, path: ?[]const u8) !SelectionOrExit {
-    const file_path = path orelse return .{ .selection = Selection.default };
+/// The category selection of a selection file, or the default selection of
+/// the layout when no file is named: the default set for entries, every
+/// category for the chemistry reference data. A file that cannot be read is
+/// an input error and a directive that cannot be applied a usage error.
+fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layout) !SelectionOrExit {
+    const file_path = path orelse return .{ .selection = switch (layout) {
+        .entry => Selection.default,
+        .chem => Selection.everything(),
+    } };
     const text = std.Io.Dir.cwd().readFileAlloc(
         init.io,
         file_path,
@@ -219,11 +224,11 @@ fn readSelection(init: std.process.Init, path: ?[]const u8) !SelectionOrExit {
 const max_selection_bytes = 1024 * 1024;
 
 fn runProfileShow(init: std.process.Init, show: cli.ProfileShow) !u8 {
-    _ = profile.resolve(show.name) catch {
+    const resolved = profile.resolve(show.name) catch {
         try writeUnknownProfile(init.io, show.name);
         return Exit.usage_error;
     };
-    const selection = switch (try readSelection(init, show.categories_path)) {
+    const selection = switch (try readSelection(init, show.categories_path, resolved.layout)) {
         .selection => |value| value,
         .exit_code => |code| return code,
     };
@@ -252,7 +257,8 @@ fn runLoadPath(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
 ) !u8 {
-    var results = switch (try tryResults(init, path, .{ .categories = selection })) {
+    const layout = (profile.resolve(profile_name) catch unreachable).layout;
+    var results = switch (try tryResults(init, path, .{ .categories = selection, .layout = layout })) {
         .results => |value| value,
         .exit_code => |code| return code,
     };
@@ -270,7 +276,7 @@ fn runLoadPath(
     };
     defer conn.deinit();
 
-    zmine.postgres.createSchema(&conn, selection) catch |err| {
+    zmine.postgres.createSchema(&conn, layout, selection) catch |err| {
         try writeDatabaseFailure(init.io, path, err, &conn);
         return Exit.database_error;
     };
@@ -402,6 +408,7 @@ fn runLoadBatch(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
 ) !u8 {
+    const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var cancellation = cancel.Guard.install();
     defer cancellation.deinit();
     const conflict_name = conflictPolicyName(conflict_policy);
@@ -449,7 +456,7 @@ fn runLoadBatch(
         try writeBatchSummary(init, summary);
         return exit_code;
     }
-    zmine.postgres.createSchema(&conn, selection) catch |err| {
+    zmine.postgres.createSchema(&conn, layout, selection) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err, &conn);
         summary.database_failed = manifest.entries.len;
         summary.completed = summary.total;
@@ -457,7 +464,10 @@ fn runLoadBatch(
         return Exit.database_error;
     };
 
-    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{ .categories = selection }) catch |err| {
+    const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{
+        .categories = selection,
+        .layout = layout,
+    }) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
         summary.completed = summary.total;

@@ -92,7 +92,7 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
     _ = try conn.exec("set search_path to zmine_test_real_corpus", .{});
     var selection = Selection.none;
     for ([_][]const u8{ "entry", "struct", "entity", "struct_asym" }) |name| try selection.add(name);
-    try zmine.postgres.createSchema(&conn, &selection);
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
 
     for (expected) |fixture| {
         try importFixture(allocator, &conn, &selection, fixture.fixture_name);

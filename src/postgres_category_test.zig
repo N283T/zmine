@@ -131,9 +131,9 @@ test "selected categories load into typed tables named after them" {
         "struct_sheet_order",        "struct_conn",          "pdbx_dcc_density",
         "pdbx_audit_revision_group",
     });
-    try zmine.postgres.createSchema(&conn, &selection);
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
     // Verifying an existing layout with the same selection changes nothing.
-    try zmine.postgres.createSchema(&conn, &selection);
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
 
     try expectCount(&conn,
         \\select count(*) from pg_tables
@@ -333,7 +333,7 @@ test "selected categories load into typed tables named after them" {
 
     // A different selection is refused before anything is written.
     const other = try select(&.{"entity"});
-    try std.testing.expectError(error.CategorySelectionMismatch, zmine.postgres.createSchema(&conn, &other));
+    try std.testing.expectError(error.CategorySelectionMismatch, zmine.postgres.createSchema(&conn, .entry, &other));
     try std.testing.expectError(
         error.CategorySelectionMismatch,
         zmine.postgres.importResults(&conn, &replacement, importOptions(&other, .replace)),
@@ -429,7 +429,7 @@ test "every table carries the lower-case entry key of a block named in upper cas
     _ = try conn.exec("set search_path to zmine_test_category_key", .{});
 
     const selection = try select(&.{ "cell", "entity", "struct_conn" });
-    try zmine.postgres.createSchema(&conn, &selection);
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
 
     var mixed = try ingestText(allocator, &selection, mixed_case_input);
     defer mixed.deinit();
@@ -498,7 +498,7 @@ test "a relation named like a selected category is never adopted" {
     _ = try conn.exec("create table entity (mine integer)", .{});
 
     const selection = try select(&.{ "cell", "entity" });
-    try std.testing.expectError(error.PG, zmine.postgres.createSchema(&conn, &selection));
+    try std.testing.expectError(error.PG, zmine.postgres.createSchema(&conn, .entry, &selection));
     // The failed setup left neither metadata nor the other category table.
     try expectCount(&conn,
         \\select count(*) from pg_tables
@@ -511,12 +511,12 @@ test "a relation named like a selected category is never adopted" {
 
     // Without the conflicting category the same schema is usable.
     const without = try select(&.{"cell"});
-    try zmine.postgres.createSchema(&conn, &without);
+    try zmine.postgres.createSchema(&conn, .entry, &without);
     try expectCount(&conn, "select count(*) from cell", 0);
 
     // A category table that later disappears makes the layout incomplete.
     _ = try conn.exec("drop table cell", .{});
-    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, &without));
+    try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, .entry, &without));
 }
 
 test "a layout from before category selections is reported by its version" {
@@ -543,7 +543,7 @@ test "a layout from before category selections is reported by its version" {
 
     try std.testing.expectError(
         error.UnsupportedSchemaVersion,
-        zmine.postgres.createSchema(&conn, &Selection.none),
+        zmine.postgres.createSchema(&conn, .entry, &Selection.none),
     );
     try std.testing.expectError(error.UnsupportedSchemaVersion, zmine.postgres.dropSchema(&conn));
 }
@@ -561,7 +561,7 @@ test "real fixtures load every category with the counts that were collected" {
     _ = try conn.exec("set search_path to zmine_test_category_real", .{});
 
     const selection = Selection.everything();
-    try zmine.postgres.createSchema(&conn, &selection);
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
     try expectCount(&conn,
         \\select count(*) from pg_tables
         \\where schemaname = current_schema() and tablename not like 'zmine\_%'
@@ -608,7 +608,7 @@ test "real fixtures load every category with the counts that were collected" {
                 "select count(*)::int8 from \"{s}\" where pdbid = $1",
                 .{zmine.catalog.categories[table.category].name},
             );
-            var result = try conn.query(sql, .{@as([]const u8, block.pdbid)});
+            var result = try conn.query(sql, .{@as([]const u8, block.key)});
             defer result.deinit();
             const row = (try result.next()) orelse return error.MissingCountRow;
             try std.testing.expectEqual(@as(i64, @intCast(table.row_count)), try row.get(i64, 0));

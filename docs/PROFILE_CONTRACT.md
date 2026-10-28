@@ -44,9 +44,12 @@ distinct record once, identified by the SHA-256 of its canonical JSON; see
 - The fully resolved profile is deterministic and can be printed before work
   begins.
 
-## 3. Current implementation profile
+## 3. Current implementation profiles
 
-The current code has one explicit provisional profile, `core-summary-v5`:
+The current code has two explicit provisional profiles. Each fixes a layout
+(`POSTGRES_LIFECYCLE.md#layouts`), which the resolved record names.
+
+`core-summary-v5`, the default, is for PDB entries:
 
 | Dimension | Resolved value |
 | --- | --- |
@@ -57,9 +60,21 @@ The current code has one explicit provisional profile, `core-summary-v5`:
 | raw `atom_site` rows | omitted |
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
+| layout | `entry` |
 
-The provisional CLI accepts `--profile core-summary-v5` and prints the fully
-resolved record with `zmine profile show core-summary-v5`, with
+`chem-v1` is for the chemistry reference data (`CHEM_DOMAIN.md`):
+
+| Dimension | Resolved value |
+| --- | --- |
+| category tables | every category, or what a selection file makes of it |
+| derived inputs and records | none |
+| raw `atom_site` rows | omitted |
+| optional indexes | none beyond provisional schema keys |
+| enrichment | none |
+| layout | `chem` |
+
+The provisional CLI accepts `--profile NAME` and prints the fully resolved
+record with `zmine profile show NAME`, with
 `--categories FILE` including that file's selection. Unknown names fail
 before input or database access. The name is not yet a stable public API. The
 parser still validates rejected CIF values needed to preserve structural
@@ -72,7 +87,9 @@ version, and each derived summary carries its own definition version.
 secondary-structure inventory to definition version 2. `core-summary-v5`
 replaced `core-summary-v4` when the hand-wired `entry`, `struct`, `entity`,
 and `struct_asym` records were removed and the seven items read only for them
-left the profile. Earlier names are not
+left the profile; its resolved record gained the `layout` field with the
+chem profile, without a new name, because a database from before that
+change is rejected by its schema version anyway. Earlier names are not
 kept resolvable; a database records the resolved profile each run used.
 
 ## 4. Configuration boundary

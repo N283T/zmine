@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|15' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|16' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -251,4 +251,48 @@ CIF
     grep -q 'operation failed (PG): 23505 duplicate key value violates unique constraint "entity_pkey": Key (pdbid, id)=(dupkey, 1) already exists' "$work/duplicate-key.error"
     [[ $(psql -X -Atqc "select count(*) from zmine_block where pdbid = 'dupkey'") == 0 ]] || fail
     [[ $(psql -X -Atqc "select string_agg(attname, ',' order by k.ordinality) from pg_index i cross join lateral unnest(i.indkey) with ordinality as k(attnum, ordinality) join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum where i.indrelid = 'struct_conn'::regclass and i.indisprimary") == 'pdbid,id' ]] || fail
+) || fail
+
+# The chem profile keeps block names as written, keys every table by
+# `block_id`, loads every category by default, and has no summary tables.
+# A schema is one layout: the entry profile is refused on it.
+(
+    createdb zmine_chem
+    export PGDATABASE=zmine_chem
+    cat >"$work/chem.cif" <<'CIF'
+data_00A
+_chem_comp.id 00A
+_chem_comp.name "test component"
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+00A C1 C
+00A O1 O
+data_PRDCC_000001
+_chem_comp.id PRD_000001
+loop_
+_pdbx_chem_comp_pcm.pcm_id
+_pdbx_chem_comp_pcm.comp_id
+1 PRD_000001
+CIF
+    ./zig-out/bin/zmine load "$work/chem.cif" --profile chem-v1 >"$work/chem.out"
+    grep -q '"profile":"chem-v1","on_conflict":"error","blocks_loaded":2,"warnings":0}' "$work/chem.out" || fail
+    [[ $(psql -X -Atqc "select layout from zmine_schema_metadata") == chem ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(block_id, ',' order by block_id) from zmine_block") == '00A,PRDCC_000001' ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(block_id || ':' || id, ',' order by block_id) from chem_comp") == '00A:00A,PRDCC_000001:PRD_000001' ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from chem_comp_atom where block_id = '00A'") == 2 ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from pdbx_chem_comp_pcm where block_id = 'PRDCC_000001'") == 1 ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from pg_class where relname like 'zmine\\_%summary' and relnamespace = 'public'::regnamespace") == 0 ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from information_schema.columns where table_schema = 'public' and column_name = 'pdbid'") == 0 ]] || fail
+
+    ./zig-out/bin/zmine load "$work/chem.cif" --profile chem-v1 --on-conflict replace >/dev/null
+    [[ $(psql -X -Atqc "select count(*) from chem_comp_atom") == 2 ]] || fail
+
+    set +e
+    ./zig-out/bin/zmine load "$work/chem.cif" --categories /dev/null >/dev/null 2>"$work/chem-entry.error"
+    entry_status=$?
+    set -e
+    [[ $entry_status -eq 5 ]] || fail
+    grep -q 'LayoutMismatch' "$work/chem-entry.error" || fail
 ) || fail

@@ -1,12 +1,13 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 15 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 16 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
 `zmine_schema_metadata` contains the single supported schema version. Every
 schema creation, import, replacement, and provenance write verifies that exact
-version, together with the category selection the schema was created with.
+version, together with the layout and the category selection the schema was
+created with.
 An existing zmine-shaped database without metadata and a database with an
 unknown version both fail closed. A current-version metadata row with
 missing tables is treated as an incomplete/corrupt layout rather than silently
@@ -73,8 +74,25 @@ and `struct_asym` replace. Version 13 adds `block_name`, `data_name`, and
 Version 14 declares the category keys as primary keys. Version 15 makes the
 lower-case `pdbid` the entry key of every table: `zmine_block`, the summary
 tables, and `zmine_import_warning` are keyed by it instead of by the block
-name as written, which `zmine_block.block_name` keeps. Version 14 and earlier
-databases are rejected.
+name as written, which `zmine_block.block_name` keeps. Version 16 adds the
+layout to `zmine_schema_metadata` and the chem layout described below.
+Version 15 and earlier databases are rejected.
+
+## Layouts
+
+A schema holds one of two layouts, chosen by the profile of the load that
+creates it and stored in `zmine_schema_metadata.layout`. A load whose profile
+has the other layout is refused with `LayoutMismatch`.
+
+| Layout | Profile | Block key column | Block key value | Summary tables |
+| --- | --- | --- | --- | --- |
+| `entry` | `core-summary-v5` | `pdbid` | the block name, ASCII letters in lower case | yes |
+| `chem` | `chem-v1` | `block_id` | the block name as written | none |
+
+The chem layout holds the chemistry reference data (`CHEM_DOMAIN.md`).
+Everything below that names `pdbid` applies to it with `block_id`, except
+that it has no summary tables. Entry and chem schemas are separate
+PostgreSQL schemas; nothing links them but the ids queries join on.
 
 ## Tables
 
