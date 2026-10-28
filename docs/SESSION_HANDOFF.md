@@ -229,11 +229,13 @@ is too slow or the database holds data that cannot be reproduced.
    summaries stay for now, because they exist whether or not their category
    is selected, and are to be reviewed one by one once the default set is in
    use. The `atom_site` summary stays.
-3. Profile single-file ingest before optimizing it. On 2026-10-08, three
-   large entries (`4v6x`, `7k00`, `1aon`) ingested at roughly 120 MB/s of
-   uncompressed CIF in ReleaseFast, with gzip decompression about a sixth of
-   the time. Tokenizing, projection, and summarizing therefore dominate, and
-   no profile has yet said which of them.
+3. Single-file ingest is profiled (`INGEST_PROFILE.md`, 2026-10-28): on
+   twenty large entries one worker runs at about 92 MB/s of CIF for
+   `inspect` and 81 MB/s for a default-set `load`, and spends about 58% of
+   its time tokenizing and parsing, 21% in gzip, 18% summarizing, and 3%
+   typing category values. COPY overlaps the parse. Nothing has been
+   optimized; the summary share is to be measured again once the summaries
+   are reviewed.
 
 Deliberately not next, with the reason:
 

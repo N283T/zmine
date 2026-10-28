@@ -89,6 +89,7 @@ load every category.
 - [Provisional PostgreSQL lifecycle](docs/POSTGRES_LIFECYCLE.md)
 - [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
 - [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
+- [Single-file ingest profile](docs/INGEST_PROFILE.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
 - [Session handoff](docs/SESSION_HANDOFF.md)
