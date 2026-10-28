@@ -180,7 +180,8 @@ what a database contains.
 
 Before unifying CC-related data into `chem`, write an identity and provenance
 model. Defer RDKit and molecular conversion choices until the core ingestion
-path is stable.
+path is stable. `CHEM_DOMAIN.md` surveys the data and lists the questions
+that model has to answer; none is decided.
 
 ## D8. Supported Zig version and release targets
 

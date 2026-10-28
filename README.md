@@ -90,6 +90,7 @@ load every category.
 - [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
 - [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Single-file ingest profile](docs/INGEST_PROFILE.md)
+- [Chemistry reference data: survey and open questions](docs/CHEM_DOMAIN.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
 - [Session handoff](docs/SESSION_HANDOFF.md)
