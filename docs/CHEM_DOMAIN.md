@@ -240,8 +240,10 @@ files into an empty ephemeral PostgreSQL 18 took 35 seconds and produced a
 1.1 GB database: 74,832 blocks (49,613 CCD, 802 PRDCC, 1,175 PRD, 193
 families, 23,049 models), no failure, and two `invalid_date` warnings
 (`3PX` once, `TH5` three times). Peak RSS was 1.36 GB, because the CCD is
-one input whose rows are all held until its transaction; nothing is done
-about that yet. The first attempt failed on the audit key of those two
+one input whose rows are all held until its transaction. Packing each
+block's rows into one allocation later brought it to 1.06 GB, and to 829 MB
+for the CCD alone, whose rows are 608 MiB as tuples; the CCD loads in 27
+seconds. The first attempt failed on the audit key of those two
 components, which is why `pdbx_chem_comp_audit` has no primary key in a
 chem layout (decision list above). That load used 8.5 s of user CPU in
 all; ingest also computed the entry summaries of chem blocks, which the sink
