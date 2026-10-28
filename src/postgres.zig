@@ -24,7 +24,7 @@ const smiles = @import("smiles.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 19;
+pub const schema_version: i64 = 20;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -34,6 +34,12 @@ pub const ConflictPolicy = enum {
     @"error",
     /// Delete and reinsert the block in one transaction.
     replace,
+    /// Make the blocks that came from this input's source equal the input,
+    /// in one transaction: write new blocks, replace blocks whose stored
+    /// rows differ (`zmine_block.content_digest`), leave equal blocks alone,
+    /// and delete the source's blocks that the input no longer has. Chem
+    /// layout only, where the category rows are everything a block stores.
+    sync,
 };
 
 pub const ImportProvenance = struct {
@@ -75,7 +81,13 @@ pub const ImportOptions = struct {
 
 pub const ImportReceipt = struct {
     run_id: i64,
+    /// Blocks written: every block, except those `sync` left alone.
     blocks_loaded: usize,
+    /// Blocks `sync` found equal and left alone.
+    blocks_unchanged: usize = 0,
+    /// Blocks of the source that `sync` deleted because the input no longer
+    /// has them.
+    blocks_deleted: usize = 0,
     /// Rows written to `zmine_import_warning` for this run.
     warnings: usize,
 };
@@ -132,7 +144,7 @@ const lifecycle_head_sql =
     \\    source text not null,
     \\    manifest_source text,
     \\    input_ordinal bigint check (input_ordinal is null or input_ordinal >= 0),
-    \\    on_conflict text not null check (on_conflict in ('error', 'replace')),
+    \\    on_conflict text not null check (on_conflict in ('error', 'replace', 'sync')),
     \\    block_count bigint not null check (block_count >= 0),
     \\    profile_id bigint not null references zmine_profile(profile_id),
     \\    tool text not null,
@@ -145,6 +157,7 @@ const lifecycle_head_sql =
     \\    @key@ text primary key,
     \\    block_name text not null,
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
+    \\    content_digest text not null check (content_digest ~ '^[0-9a-f]{64}$'),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
     \\);
     \\create index if not exists zmine_block_current_run_id_idx
@@ -575,7 +588,7 @@ pub const drop_schema_sql =
 
 const copy_block_sql =
     \\copy zmine_block (
-    \\    @key@, block_name, block_ordinal, current_run_id
+    \\    @key@, block_name, block_ordinal, content_digest, current_run_id
     \\) from stdin binary
 ;
 
@@ -1098,37 +1111,141 @@ pub fn importResults(
     try requireSchema(conn, layout, categories);
     const run_id = try insertImportRun(conn, options, resolved_profile_json, results.blocks.len);
     const warning_count = try copyImportWarnings(conn, layout, run_id, options.warnings, results);
-    for (results.blocks, 0..) |*block, source_block_ordinal| {
+    var receipt: ImportReceipt = .{ .run_id = run_id, .blocks_loaded = 0, .warnings = warning_count };
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var stored: std.StringHashMapUnmanaged(StoredBlock) = .empty;
+    if (options.on_conflict == .sync) {
+        if (layout != .chem) return error.SyncRequiresChemLayout;
+        stored = try storedBlocksAlloc(arena.allocator(), conn, options.provenance.source);
+    }
+    // Which blocks to write, and which stored blocks to delete first. The
+    // deletes run as one statement per table, because one per block and
+    // table is far too slow for an input of tens of thousands of blocks.
+    const write = try arena.allocator().alloc(bool, results.blocks.len);
+    @memset(write, true);
+    var doomed: std.ArrayListUnmanaged([]const u8) = .empty;
+    switch (options.on_conflict) {
+        .@"error" => {},
+        .replace => for (results.blocks) |*block| try doomed.append(arena.allocator(), block.key),
+        .sync => {
+            for (results.blocks, write) |*block, *wanted| {
+                const existing = stored.getPtr(block.key) orelse continue;
+                existing.seen = true;
+                // A block last written from another source is rewritten, so
+                // that it belongs to this one.
+                if (existing.same_source and std.mem.eql(u8, &existing.digest, &contentDigest(block))) {
+                    wanted.* = false;
+                    receipt.blocks_unchanged += 1;
+                } else {
+                    try doomed.append(arena.allocator(), block.key);
+                }
+            }
+            var entries = stored.iterator();
+            while (entries.next()) |entry| {
+                if (entry.value_ptr.same_source and !entry.value_ptr.seen) {
+                    try doomed.append(arena.allocator(), entry.key_ptr.*);
+                    receipt.blocks_deleted += 1;
+                }
+            }
+        },
+    }
+    try deleteBlocks(conn, layout, doomed.items, options.categories);
+    for (results.blocks, write, 0..) |*block, wanted, source_block_ordinal| {
+        if (!wanted) continue;
         const block_ordinal = std.math.add(
             usize,
             options.first_block_ordinal,
             source_block_ordinal,
         ) catch return error.ValueOutOfRange;
-        if (options.on_conflict == .replace) try deleteBlock(conn, layout, block.key, options.categories);
         try copyBlockRecords(conn, layout, block, block_ordinal, run_id);
+        receipt.blocks_loaded += 1;
     }
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
 
     try conn.commit();
-    return .{ .run_id = run_id, .blocks_loaded = results.blocks.len, .warnings = warning_count };
+    return receipt;
 }
 
-/// Delete the live block with this key and everything it owns. The zmine
-/// tables follow by cascade; the category tables have no foreign key and are
-/// cleared here.
-fn deleteBlock(conn: *pg.Conn, layout: Layout, key: []const u8, categories: *const Selection) !void {
-    const deleted = (try conn.exec(keyedFor(layout, "delete from zmine_block where @key@ = $1"), .{key})) orelse
+const StoredBlock = struct {
+    digest: [Sha256.digest_length * 2]u8,
+    /// Whether the run that wrote the block read the same source.
+    same_source: bool,
+    /// Whether the input being synced has the block.
+    seen: bool = false,
+};
+
+/// Every live block of a chem schema, keyed by `block_id`.
+fn storedBlocksAlloc(
+    allocator: std.mem.Allocator,
+    conn: *pg.Conn,
+    source: []const u8,
+) !std.StringHashMapUnmanaged(StoredBlock) {
+    var blocks: std.StringHashMapUnmanaged(StoredBlock) = .empty;
+    var result = try conn.query(
+        \\select b.block_id, b.content_digest, r.source = $1
+        \\from zmine_block b
+        \\join zmine_import_run r on r.run_id = b.current_run_id
+    , .{source});
+    defer result.deinit();
+    while (try result.next()) |row| {
+        const digest = try row.get([]const u8, 1);
+        if (digest.len != Sha256.digest_length * 2) return error.InvalidSchemaState;
+        var stored: StoredBlock = .{ .digest = undefined, .same_source = try row.get(bool, 2) };
+        @memcpy(&stored.digest, digest);
+        try blocks.put(allocator, try allocator.dupe(u8, try row.get([]const u8, 0)), stored);
+    }
+    return blocks;
+}
+
+const Sha256 = std.crypto.hash.sha2.Sha256;
+
+/// Lower-case hexadecimal SHA-256 of what a block stores in its category
+/// tables: its key, and for each table the category, the items, the row
+/// count, and the tuples. Summaries are not part of it.
+fn contentDigest(block: *const ingest.BlockResult) [Sha256.digest_length * 2]u8 {
+    var hasher = Sha256.init(.{});
+    var length: [8]u8 = undefined;
+    std.mem.writeInt(u64, &length, block.key.len, .big);
+    hasher.update(&length);
+    hasher.update(block.key);
+    for (block.categories.tables) |table| {
+        var head: [2 + 8 + 8]u8 = undefined;
+        std.mem.writeInt(u16, head[0..2], table.category, .big);
+        std.mem.writeInt(u64, head[2..10], table.items.len, .big);
+        std.mem.writeInt(u64, head[10..18], table.row_count, .big);
+        hasher.update(&head);
+        for (table.items) |item| {
+            var bytes: [2]u8 = undefined;
+            std.mem.writeInt(u16, &bytes, item, .big);
+            hasher.update(&bytes);
+        }
+        std.mem.writeInt(u64, &length, table.bytes.len, .big);
+        hasher.update(&length);
+        hasher.update(table.bytes);
+    }
+    var digest: [Sha256.digest_length]u8 = undefined;
+    hasher.final(&digest);
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+/// Delete the live blocks with these keys and everything they own. The
+/// zmine tables follow by cascade; the category tables have no foreign key
+/// and are cleared here.
+fn deleteBlocks(conn: *pg.Conn, layout: Layout, keys: []const []const u8, categories: *const Selection) !void {
+    if (keys.len == 0) return;
+    const deleted = (try conn.exec(keyedFor(layout, "delete from zmine_block where @key@ = any ($1::text[])"), .{keys})) orelse
         return error.MissingDeleteCount;
     if (deleted == 0 or categories.count() == 0) return;
 
     const allocator = std.heap.page_allocator;
     const sql = try deleteCategoryRowsSqlAlloc(allocator, layout, categories);
     defer allocator.free(sql);
-    _ = try conn.exec(sql, .{key});
+    _ = try conn.exec(sql, .{keys});
 }
 
-/// One statement that deletes a block's rows from every selected category
-/// table; `$1` is the block key.
+/// One statement that deletes the rows of some blocks from every selected
+/// category table; `$1` is the array of block keys.
 fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, layout: Layout, selection: *const Selection) ![]u8 {
     var sql: std.Io.Writer.Allocating = .init(allocator);
     defer sql.deinit();
@@ -1136,7 +1253,7 @@ fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, layout: Layout, sele
     var first = true;
     for (catalog.categories, 0..) |category, index| {
         if (!selection.contains(index)) continue;
-        writer.print("{s} d{d} as (delete from \"{s}\" where {s} = $1)", .{
+        writer.print("{s} d{d} as (delete from \"{s}\" where {s} = any ($1::text[]))", .{
             if (first) "with" else ",",
             index,
             category.name,
@@ -1527,12 +1644,14 @@ fn copyBlock(
     block_ordinal: usize,
     run_id: i64,
 ) !void {
-    var copy = try conn.copyIn(keyedFor(layout, copy_block_sql), .{ []const u8, []const u8, i64, i64 });
+    var copy = try conn.copyIn(keyedFor(layout, copy_block_sql), .{ []const u8, []const u8, i64, []const u8, i64 });
     defer copy.deinit();
+    const digest = contentDigest(block);
     try copy.writeRow(.{
         @as([]const u8, block.key),
         @as([]const u8, block.name),
         try toI64(block_ordinal),
+        @as([]const u8, &digest),
         run_id,
     });
     try expectCopied(1, try copy.finish());
@@ -1658,6 +1777,7 @@ fn conflictPolicyName(policy: ConflictPolicy) []const u8 {
     return switch (policy) {
         .@"error" => "error",
         .replace => "replace",
+        .sync => "sync",
     };
 }
 
@@ -2041,7 +2161,7 @@ test "every category's widest copy statement fits the statement buffer" {
     try std.testing.expect(std.mem.endsWith(u8, sql, "\") from stdin binary"));
 }
 
-test "one statement deletes an entry from every selected category table" {
+test "one statement deletes blocks from every selected category table" {
     var selection = Selection.none;
     try selection.add("entity");
     try selection.add("cell");
@@ -2050,7 +2170,8 @@ test "one statement deletes an entry from every selected category table" {
     var expected_buffer: [256]u8 = undefined;
     const expected = try std.fmt.bufPrint(
         &expected_buffer,
-        "with d{d} as (delete from \"cell\" where pdbid = $1), d{d} as (delete from \"entity\" where pdbid = $1) select 1",
+        "with d{d} as (delete from \"cell\" where pdbid = any ($1::text[])), " ++
+            "d{d} as (delete from \"entity\" where pdbid = any ($1::text[])) select 1",
         .{ catalog.findCategoryIndex("cell").?, catalog.findCategoryIndex("entity").? },
     );
     try std.testing.expectEqualStrings(expected, sql);

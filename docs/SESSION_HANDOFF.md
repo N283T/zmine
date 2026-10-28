@@ -164,7 +164,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 19. It fails closed on earlier versions, unversioned,
+- Schema version 20. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -174,7 +174,8 @@ decided.
   `zmine_block.block_name` and `zmine_import_run_block.block_name` keep the
   name as written, and CLI JSON output uses it.
 - `replace` is unconditional last-commit-wins, and write transactions to
-  one schema are serialized on the metadata row.
+  one schema are serialized on the metadata row. Chem layouts also have
+  `sync`, which leaves unchanged blocks alone and deletes vanished ones.
 - Every parsed input is loaded atomically, in single-file and manifest
   operation. Loads persist canonical profile provenance, warnings,
   historical run/block mappings, and the run producing each current block.
@@ -260,9 +261,9 @@ decided.
    add `ccd2rdmol` canonical SMILES identical to `pdb-mine-builder`'s; and
    the view `zmine_compound` lists every CCD component and PRD once with
    its SMILES; and with the RDKit cartridge installed, `import-smiles`
-   builds `zmine_chem_mol` for substructure and similarity search. Not
-   done: incremental updates. The standalone ZBioKit SMILES tool is the
-   owner's, outside this repository.
+   builds `zmine_chem_mol` for substructure and similarity search;
+   `--on-conflict sync` updates a source incrementally. The standalone
+   ZBioKit SMILES tool is the owner's, outside this repository.
    The CCD is one input held until its transaction commits: 829 MB at its
    peak for 608 MiB of tuples.
 4. The GUI (goal 4) waits until the database layer is settled.

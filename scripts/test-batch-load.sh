@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|19' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|20' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -177,7 +177,7 @@ createdb zmine_categories
     export PGDATABASE=zmine_categories
     ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" \
         --categories "$work/categories.txt" >"$work/category-single.json"
-    grep -q '"blocks_loaded":1,"warnings":0}' "$work/category-single.json"
+    grep -q '"blocks_loaded":1,"blocks_unchanged":0,"blocks_deleted":0,"warnings":0}' "$work/category-single.json"
     cat >"$work/category-manifest.txt" <<MANIFEST
 $root/tests/fixtures/pdb/4hhb.cif.gz
 $root/tests/fixtures/pdb/1ubq.cif.gz
@@ -221,13 +221,13 @@ _local_note.text hello
 _cell.entry_id WARN
 CIF
     ./zig-out/bin/zmine load "$work/warnings.cif" >"$work/warnings.json"
-    grep -q '"blocks_loaded":1,"warnings":2}' "$work/warnings.json"
+    grep -q '"blocks_loaded":1,"blocks_unchanged":0,"blocks_deleted":0,"warnings":2}' "$work/warnings.json"
     [[ $(psql -X -Atqc "select length_a is null and z_pdb = 2 from cell where pdbid = 'warn'") == t ]] || fail
     [[ $(psql -X -Atqc "select string_agg(code || '|' || pdbid || '|' || data_name || '|' || occurrences || '|' || coalesce(line_number::text, '-'), ';' order by ordinal) from zmine_import_warning") == 'invalid_float|warn|_cell.length_a|1|3;undefined_data_name|warn|_local_note.text|1|-' ]] || fail
     printf '%s\n' "$work/warnings.cif" >"$work/warnings-manifest.txt"
     ./zig-out/bin/zmine load --manifest "$work/warnings-manifest.txt" --on-conflict replace \
         >"$work/warnings.ndjson"
-    grep -q '"type":"load_result".*"blocks_loaded":1,"blocks_failed":0,"warnings":2}' "$work/warnings.ndjson"
+    grep -q '"type":"load_result".*"blocks_loaded":1,"blocks_failed":0,"warnings":2,"blocks_unchanged":0,"blocks_deleted":0}' "$work/warnings.ndjson"
 ) || fail
 
 # A category key is the table's primary key. An input that repeats one is
@@ -277,7 +277,7 @@ _pdbx_chem_comp_pcm.comp_id
 1 PRD_000001
 CIF
     ./zig-out/bin/zmine load "$work/chem.cif" --profile chem-v1 >"$work/chem.out"
-    grep -q '"profile":"chem-v1","on_conflict":"error","blocks_loaded":2,"warnings":0}' "$work/chem.out" || fail
+    grep -q '"profile":"chem-v1","on_conflict":"error","blocks_loaded":2,"blocks_unchanged":0,"blocks_deleted":0,"warnings":0}' "$work/chem.out" || fail
     [[ $(psql -X -Atqc "select layout from zmine_schema_metadata") == chem ]] || fail
     [[ $(psql -X -Atqc "select string_agg(block_id, ',' order by block_id) from zmine_block") == '00A,PRDCC_000001' ]] || fail
     [[ $(psql -X -Atqc "select string_agg(block_id || ':' || id, ',' order by block_id) from chem_comp") == '00A:00A,PRDCC_000001:PRD_000001' ]] || fail
@@ -386,4 +386,40 @@ CIF
     [[ "$(count "select canonical_smiles from \"Chem Ref\".zmine_compound where compound_id = 'PRD_002386'")" == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'")" ]] || fail
     [[ "$(count "select canonical_smiles from \"Chem Ref\".zmine_compound where compound_id = 'PRD_000020'")" == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'")" ]] || fail
     [[ $(count "select count(*) from \"Chem Ref\".zmine_compound where canonical_smiles is null") == 0 ]] || fail
+) || fail
+
+# --on-conflict sync makes a chem source's blocks equal the input: equal
+# blocks are left alone, changed ones replaced, vanished ones deleted.
+(
+    createdb zmine_chem_sync
+    export PGDATABASE=zmine_chem_sync
+    count() { psql -X -Atqc "$1"; }
+    cp "$root/tests/fixtures/chem/components.cif" "$work/ccd.cif"
+    ./zig-out/bin/zmine load --manifest "$work/chem-manifest.txt" --profile chem-v1 >/dev/null
+    ./zig-out/bin/zmine load "$work/ccd.cif" --profile chem-v1 --on-conflict sync >"$work/sync1.out"
+    grep -q '"blocks_loaded":5,"blocks_unchanged":0,"blocks_deleted":0,' "$work/sync1.out" || fail
+    ./zig-out/bin/zmine load "$work/ccd.cif" --profile chem-v1 --on-conflict sync >"$work/sync2.out"
+    grep -q '"blocks_loaded":0,"blocks_unchanged":5,"blocks_deleted":0,' "$work/sync2.out" || fail
+
+    # Drop 3PX and rename ALA.
+    awk '/^data_/ { skip = ($0 == "data_3PX") } !skip' "$work/ccd.cif" |
+        sed 's/^_chem_comp.name                                  ALANINE/_chem_comp.name                                  "ALANINE, RENAMED"/' >"$work/ccd-next.cif"
+    mv "$work/ccd-next.cif" "$work/ccd.cif"
+    grep -q 'ALANINE, RENAMED' "$work/ccd.cif" || fail
+    ./zig-out/bin/zmine load "$work/ccd.cif" --profile chem-v1 --on-conflict sync >"$work/sync3.out"
+    grep -q '"blocks_loaded":1,"blocks_unchanged":3,"blocks_deleted":1,' "$work/sync3.out" || fail
+    [[ $(count "select name from chem_comp where id = 'ALA'") == 'ALANINE, RENAMED' ]] || fail
+    [[ $(count "select count(*) from zmine_block where block_id = '3PX'") == 0 ]] || fail
+    [[ $(count "select count(*) from chem_comp_atom where block_id = '3PX'") == 0 ]] || fail
+    [[ $(count "select count(*) from pdbx_chem_comp_audit where block_id = '3PX'") == 0 ]] || fail
+    # The other sources are untouched.
+    [[ $(count "select count(*) from zmine_block") == 11 ]] || fail
+    [[ $(count "select count(*) from pdbx_reference_molecule") == 3 ]] || fail
+
+    set +e
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" --schema pdb --on-conflict sync >/dev/null 2>"$work/sync-entry.error"
+    sync_entry_status=$?
+    set -e
+    [[ $sync_entry_status -eq 5 ]] || fail
+    grep -q 'SyncRequiresChemLayout' "$work/sync-entry.error" || fail
 ) || fail

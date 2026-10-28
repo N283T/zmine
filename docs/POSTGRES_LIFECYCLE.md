@@ -80,7 +80,8 @@ layout to `zmine_schema_metadata` and the chem layout described below.
 Version 17 adds `zmine_chem_smiles` and `zmine_chem_smiles_import` to the
 chem layout. Version 18 adds the view `zmine_compound`. Version 19 adds
 `zmine_chem_mol`, which `import-smiles` rebuilds when the RDKit cartridge
-is installed. Version 18 and earlier databases are rejected.
+is installed. Version 20 adds `zmine_block.content_digest` and the `sync`
+policy. Version 19 and earlier databases are rejected.
 
 ## Layouts
 
@@ -288,6 +289,18 @@ committed import of a block defines its contents. Deciding which source should
 win is the caller's responsibility, exercised through what is loaded and in
 which order. A revision-aware policy would need revision items in a new
 profile version and is not part of this schema version.
+
+The deletes of an input run as one statement per table over all the keys
+being replaced, so replacing the 49,613 blocks of the CCD takes 48 seconds.
+
+`sync`, for chem layouts, compares `zmine_block.content_digest`, the SHA-256
+of a block's key and of everything its category tables store, with the
+digest of each block of the input. A block written last from the same
+source path with an equal digest is left alone; any other block of the
+input is replaced or inserted; blocks written last from that source path
+that the input no longer has are deleted. The source path is the input's
+identity, so a moved file is a new source. Entry layouts refuse `sync`
+because their summaries are not part of the digest.
 
 ## Concurrent writers
 
