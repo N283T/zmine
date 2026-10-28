@@ -180,8 +180,10 @@ what a database contains.
 
 Before unifying CC-related data into `chem`, write an identity and provenance
 model. Defer RDKit and molecular conversion choices until the core ingestion
-path is stable. `CHEM_DOMAIN.md` surveys the data and lists the questions
-that model has to answer; none is decided.
+path is stable. `CHEM_DOMAIN.md` surveys the data and records the direction
+decided with the owner on 2026-10-28: one `chem` layout with shared
+CCD/PRDCC component tables, and SMILES from `ccd2rdmol` in a separate
+Python step rather than in the Zig path.
 
 ## D8. Supported Zig version and release targets
 

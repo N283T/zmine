@@ -1,6 +1,7 @@
-# Chemistry reference data: survey and open questions
+# Chemistry reference data
 
-Status: **draft for discussion; nothing here is decided**.
+Status: **direction decided with the owner on 2026-10-28; minimal version
+planned, not implemented**.
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -9,7 +10,8 @@ owner wants it eventually unified under a `chem` domain
 (`SESSION_HANDOFF.md`), and D7 in `DESIGN_DECISIONS.md` asks for an identity
 and provenance model first. This document collects what that model has to
 decide, from the local mirror, the original Mine schemas, and
-`pdb-mine-builder`. It proposes no answer.
+`pdb-mine-builder`, records what the owner decided, and plans a minimal
+version.
 
 ## What the data is
 
@@ -114,57 +116,126 @@ component to accessions in other databases.
   truncate and reload. An upsert does not remove a child row that left a
   record that still exists.
 
-## Questions for the owner
+## How PRD, PRDCC, and CCD overlap
 
-Each question lists the options seen so far; none is preferred here.
+Counted on the mirror files of 2026-02-28:
 
-1. **Scope.** Which sources are loaded: CCD, the amino-acid variants,
-   component models, PRD, PRDCC, families? The family file has not changed
-   since 2018. Is the per-component `refdata/` layout ever the source, or
-   only the `*-all` files?
-2. **Where the tables live.** The CCD categories have the same names as
-   entry categories (`chem_comp`, `chem_comp_atom`, ...), and an entry
-   schema already has a `chem_comp` table keyed by `pdbid`. Options: one
-   PostgreSQL schema per source as in Mine (`cc`, `ccmodel`, `prd`,
-   `prd_family`); one `chem` schema with the source as part of the key; or
-   one `chem` schema with a table prefix per source. zmine already writes
-   one layout per PostgreSQL schema, so the first fits the current code
-   with the least change.
-3. **What "unified under `chem`" means.** It could be a shared compound
-   list across CCD and PRD, as `chem.compounds` is; one set of
-   `chem_comp*` tables holding both CCD and PRDCC rows; or links from entry
-   tables to the reference data (entry `chem_comp.id` to a CCD component,
-   `pdbx_molecule.prd_id` to a PRD). These are not exclusive.
-4. **The record key column.** Entry tables use `pdbid`, the lower-cased
-   block name. The reference sources could use `comp_id`, `model_id`,
-   `prd_id`, and `family_prd_id` as Mine does, or one common name. CCD ids
-   are upper case in the files and in entry `chem_comp.id`; is the key kept
-   as written? For PRDCC the block name (`PRDCC_000001`) differs from the
-   PRD it belongs to (`PRD_000001`).
-5. **One selection or all categories.** The whole set is under 1 GiB, so
-   loading every category is cheap. Is the category selection of goal 2
-   needed here at all?
-6. **Derived values.** The files already carry SMILES and InChI from
-   several programs in `pdbx_chem_comp_descriptor`. A canonical SMILES, as
-   `pdb-mine-builder` computes, needs a cheminformatics toolkit, which D7
-   defers and which the Zig path does not have. Options: no computed
-   values for now; the RDKit cartridge on the database side; a later
-   standalone ZBioKit tool whose output zmine imports. Is a Mine-style
-   `brief_summary` wanted, or a `zmine_*` summary table, or neither?
-7. **Lifecycle and provenance.** Is the reference data its own zmine
-   layout with its own schema version and rebuild, or part of the entry
-   layout? Which provenance is kept per load: file path, checksum, the
-   dictionary or file date? Entries and the reference data are refreshed on
-   different schedules; does anything need to stay consistent between
-   them?
-8. **Obsolete components.** 758 CCD components are `OBS`. Are they loaded
-   like the others, filtered, or flagged?
-9. **Invalid audit dates.** Under the current rule `3PX` and `TH5` lose
-   their audit dates to NULL, which breaks the audit key. Options: index the
-   table on the record key instead of a primary key, as for the seventeen
-   entry categories with free-text keys; or keep the text as written for
-   this item. Normalizing `11-03-24` would guess a century.
-10. **Entry copies.** `chem_comp_atom` and `chem_comp_bond` are outside the
-    entry default set because each entry repeats the CCD definitions. Once
-    the CCD is loaded, does that stay so, and is a component that an entry
-    defines differently from the CCD of interest?
+| `represent_as` | PRDs | PRDCC block | `pdbx_reference_molecule.chem_comp_id` |
+| --- | ---: | --- | --- |
+| polymer | 647 | yes | none |
+| single molecule | 373 | no | a CCD component, all present in the CCD |
+| branched | 153 | yes | none |
+| polymer | 2 | yes | `PRD_002386` to `EIZ`, `PRD_002387` to `EJG` |
+
+- Every PRD has at least one component definition: its PRDCC block, or the
+  CCD component it names. Only the last two PRDs have both.
+- Every PRDCC block belongs to a PRD, and its `chem_comp.id` is that PRD's
+  id. No PRDCC `chem_comp.id` is a CCD id, so CCD and PRDCC components can
+  share tables.
+- The family file names 498 PRDs, all present in `prd-all.cif.gz`. Upstream
+  it has had the same size since 2018; only its timestamp changes.
+- `aa-variants-v1.cif.gz` reuses CCD ids: its `ALA` block is a second
+  definition of the CCD `ALA`, beside variants such as `ALA_LEO2`.
+
+## Decisions
+
+Decided with the owner on 2026-10-28.
+
+1. **Scope.** All of it is wanted: looking up the CCD definition of an
+   entry's components, finding entries by component, and searching
+   compounds across the CCD and BIRD. Mine kept the CCD and PRD apart;
+   zmine unifies them where it can.
+2. **One `chem` layout.** The reference data is loaded into its own
+   PostgreSQL schema, `chem` by convention, apart from the entry schema.
+   Every category of the sources is loaded; the set is under 1 GiB, so no
+   selection is needed.
+3. **Component definitions are shared.** CCD and PRDCC have the same
+   format and disjoint ids, so both fill one set of `chem_comp`,
+   `chem_comp_atom`, `chem_comp_bond`, `pdbx_chem_comp_descriptor`,
+   `pdbx_chem_comp_identifier`, ... tables. Component ids are kept as
+   written, in upper case, which is how entries refer to them.
+4. **Every PRD resolves to its definitions in one way.** A view maps each
+   PRD to component ids: the PRDCC component for polymer and branched PRDs,
+   the named CCD component for single molecules, and both for the two PRDs
+   that have both. The PRD categories (`pdbx_reference_*`,
+   `pdbx_prd_audit`) are keyed by `prd_id`.
+5. **Families and component models are loaded** into the same layout, keyed
+   by `family_prd_id` and `model_id`. Models refer to components by
+   `comp_id`.
+6. **Entries link by id, without foreign keys.** An entry's `chem_comp.id`
+   names a component and its `pdbx_molecule.prd_id` names a PRD; queries
+   join the entry schema to `chem` on those.
+7. **SMILES come from ccd2rdmol, outside the Zig path.** RDKit cannot read
+   many CCD SMILES, which is why `pdb-mine-builder` builds molecules from
+   atoms and bonds with `ccd2rdmol`. zmine keeps doing that, as a separate
+   Python step: it reads the CCD and PRDCC files with gemmi, converts each
+   component with `ccd2rdmol`, and writes one record per component with the
+   canonical SMILES, whether it sanitized, and the RDKit and `ccd2rdmol`
+   versions. zmine imports those records with their provenance. The Zig
+   ingestion path does not depend on Python or RDKit.
+8. **The longer-term home of the SMILES step is a standalone ZBioKit tool**
+   (option (c) before), keeping the record format. A PostgreSQL extension
+   that reimplements `ccd2rdmol` was considered and not chosen: it would
+   need a C++ port of the stereochemistry and valence handling, a custom
+   extension in every database, and a second implementation to keep equal
+   to `ccd2rdmol`. If similarity or substructure search is wanted, the
+   stock RDKit cartridge can build its `mol` column from the imported
+   SMILES.
+
+9. **The record key column is `block_id`.** A `chem` table needs a column
+   naming the data block its row came from, because some dictionary keys
+   are unique only within a block (`pdbx_chem_comp_pcm.pcm_id` restarts at
+   1 in each component, the family `citation` is keyed by `id`), and
+   because PRDCC rows are replaced as a block. `block_id` holds the block
+   name as written (`00A`, `PRDCC_000001`, `PRD_000001`, `FAM_000001`,
+   `M_94M_00001`) and reads the same in every table.
+10. **The amino-acid variants are not loaded.** They redefine CCD ids
+    (`ALA`), so they cannot share the component tables, and they are not
+    needed.
+
+The owner left the remaining points to the implementation:
+
+- **Obsolete records** (758 CCD components and 9 PRDs are `OBS`) are
+  loaded as they are; their status is in `chem_comp.pdbx_release_status`
+  and `pdbx_reference_molecule.release_status`.
+- **Invalid audit dates.** `3PX` and `TH5` lose audit dates to NULL under
+  the current rule, which breaks the audit key. `pdbx_chem_comp_audit` gets
+  an index instead of a primary key, as the seventeen entry categories with
+  free-text keys do, and the values are recorded as import warnings.
+- **Entry copies of component definitions** stay outside the entry default
+  set. Comparing an entry's copy with the CCD is a later question.
+
+## Minimal version
+
+Each step is one pull request and ends with the tests passing.
+
+1. **A layout kind.** `zmine_schema_metadata` records whether a schema is
+   an `entry` or a `chem` layout, fixed at creation like the category
+   selection. A `chem` layout keys rows by `block_id`, the block name as
+   written, instead of the lower-cased `pdbid`, creates no summary tables,
+   and writes no summaries. The constant `catalog.entry_key_column` becomes
+   a per-layout name. Entry behavior and its tests do not change.
+2. **Loading the sources.** `zmine load --layout chem` with all categories
+   selected loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
+   `family-all.cif.gz`, and `chem_comp_model.cif.gz` into one schema. The
+   CCD is one input of 49,613 blocks, so its load is one transaction that
+   holds about 600 MiB of rows; that is measured before anything is done
+   about it. `zmine_block` records the input each block came from, which
+   tells CCD and PRDCC components apart. Tests use a few blocks of each
+   source as fixtures.
+3. **Views.** `zmine_prd_component (prd_id, comp_id, via)` maps PRDs to
+   their component definitions as in decision 4, and `CHEM_DOMAIN.md`
+   gives example queries that join an entry schema to `chem`.
+4. **The SMILES step.** A Python script under `tools/chem/`, in its own
+   Pixi environment with RDKit, gemmi, and `ccd2rdmol`, writes the
+   component records as JSONL. `zmine chem import-smiles FILE` loads them
+   into `zmine_chem_smiles (comp_id, canonical_smiles, sanitized, error,
+   rdkit_version, ccd2rdmol_version)` with an import run as provenance. Its
+   output is compared with `pdb-mine-builder`'s `canonical_smiles` on the
+   whole CCD.
+5. **A full load and a record.** Load the current mirror files, report time,
+   size, and warnings in `MIRROR_SMOKE.md`, and update the handoff.
+
+Not in the minimal version: a unified compound table across CCD and PRD
+beyond the view, search with the RDKit cartridge, incremental updates, and
+the standalone ZBioKit tool.
