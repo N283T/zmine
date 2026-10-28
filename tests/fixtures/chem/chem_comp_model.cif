@@ -1,0 +1,77 @@
+data_M_ALA_00001
+# 
+_pdbx_chem_comp_model.id        M_ALA_00001 
+_pdbx_chem_comp_model.comp_id   ALA 
+# 
+loop_
+_pdbx_chem_comp_model_atom.model_id 
+_pdbx_chem_comp_model_atom.atom_id 
+_pdbx_chem_comp_model_atom.type_symbol 
+_pdbx_chem_comp_model_atom.charge 
+_pdbx_chem_comp_model_atom.model_Cartn_x 
+_pdbx_chem_comp_model_atom.model_Cartn_y 
+_pdbx_chem_comp_model_atom.model_Cartn_z 
+_pdbx_chem_comp_model_atom.ordinal_id 
+M_ALA_00001 N    N 1 -0.1763 2.4983 5.3192 1  
+M_ALA_00001 CA   C 0 -0.9719 3.7202 5.0828 2  
+M_ALA_00001 C    C 0 -0.1073 4.9667 5.2402 3  
+M_ALA_00001 O    O 0 -0.3936 5.9765 4.6539 4  
+M_ALA_00001 CB   C 0 -2.1433 3.7342 6.0593 5  
+M_ALA_00001 OXT  O 0 0.8519  4.8145 6.0823 6  
+M_ALA_00001 H    H 0 0.1095  2.4886 6.1620 7  
+M_ALA_00001 H2   H 0 0.5236  2.4886 4.7688 8  
+M_ALA_00001 HA   H 0 -1.3234 3.6947 4.1681 9  
+M_ALA_00001 HB1  H 0 -1.8314 3.9929 6.9294 10 
+M_ALA_00001 HB2  H 0 -2.5321 2.8581 6.1060 11 
+M_ALA_00001 HB3  H 0 -2.8042 4.3615 5.7568 12 
+M_ALA_00001 HXT  H 0 1.2625  5.5200 6.1599 13 
+M_ALA_00001 HEX0 H 0 -0.6815 1.7814 5.1690 14 
+# 
+loop_
+_pdbx_chem_comp_model_bond.model_id 
+_pdbx_chem_comp_model_bond.atom_id_1 
+_pdbx_chem_comp_model_bond.atom_id_2 
+_pdbx_chem_comp_model_bond.value_order 
+_pdbx_chem_comp_model_bond.ordinal_id 
+M_ALA_00001 N    CA  SING 1  
+M_ALA_00001 N    H   SING 2  
+M_ALA_00001 N    H2  SING 3  
+M_ALA_00001 CA   C   SING 4  
+M_ALA_00001 CA   CB  SING 5  
+M_ALA_00001 CA   HA  SING 6  
+M_ALA_00001 C    O   DOUB 7  
+M_ALA_00001 C    OXT SING 8  
+M_ALA_00001 CB   HB1 SING 9  
+M_ALA_00001 CB   HB2 SING 10 
+M_ALA_00001 CB   HB3 SING 11 
+M_ALA_00001 OXT  HXT SING 12 
+M_ALA_00001 HEX0 N   SING 13 
+# 
+loop_
+_pdbx_chem_comp_model_descriptor.model_id 
+_pdbx_chem_comp_model_descriptor.type 
+_pdbx_chem_comp_model_descriptor.descriptor 
+M_ALA_00001 SMILES           'CC(C(=O)O)[NH3+]'                                                
+M_ALA_00001 SMILES_CANONICAL 'C[C@@H](C(=O)O)[NH3+]'                                           
+M_ALA_00001 InChI            'InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/p+1/t2-/m0/s1' 
+M_ALA_00001 InChIKey         QNAYBMKLOCPYGJ-REOHCLBHSA-O                                       
+# 
+_pdbx_chem_comp_model_reference.model_id   M_ALA_00001 
+_pdbx_chem_comp_model_reference.db_name    CSD 
+_pdbx_chem_comp_model_reference.db_code    NAFCAB 
+# 
+loop_
+_pdbx_chem_comp_model_feature.model_id 
+_pdbx_chem_comp_model_feature.feature_name 
+_pdbx_chem_comp_model_feature.feature_value 
+M_ALA_00001 experiment_temperature  298.0                     
+M_ALA_00001 publication_doi         10.2478/s11532-014-0548-9 
+M_ALA_00001 r_factor                1.330                     
+M_ALA_00001 csd_version             543                       
+M_ALA_00001 all_atoms_have_sites    Y                         
+M_ALA_00001 tautomer_protomer_match Y                         
+# 
+_pdbx_chem_comp_model_audit.model_id      M_ALA_00001 
+_pdbx_chem_comp_model_audit.action_type   'Initial release' 
+_pdbx_chem_comp_model_audit.date          2021-02-06 
+# 

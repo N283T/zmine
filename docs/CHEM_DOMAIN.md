@@ -1,7 +1,7 @@
 # Chemistry reference data
 
 Status: **direction decided with the owner on 2026-10-28; minimal version
-in progress (step 1 done)**.
+in progress (steps 1 and 2 done)**.
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -217,8 +217,9 @@ Each step is one pull request and ends with the tests passing.
    written, instead of the lower-cased `pdbid`, creates no summary tables,
    and writes no summaries. The constant `catalog.entry_key_column` becomes
    a per-layout name. Entry behavior and its tests do not change.
-2. **Loading the sources.** `zmine load --profile chem-v1`, which selects
-   every category by default, loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
+2. **Loading the sources.** Done; see "Full load" below.
+   `zmine load --profile chem-v1`, which selects every category by default,
+   loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
    `family-all.cif.gz`, and `chem_comp_model.cif.gz` into one schema. The
    CCD is one input of 49,613 blocks, so its load is one transaction that
    holds about 600 MiB of rows; that is measured before anything is done
@@ -237,6 +238,21 @@ Each step is one pull request and ends with the tests passing.
    whole CCD.
 5. **A full load and a record.** Load the current mirror files, report time,
    size, and warnings in `MIRROR_SMOKE.md`, and update the handoff.
+
+### Full load
+
+On 2026-10-28, at the revision that completed step 2, a ReleaseFast
+`zmine load --manifest ... --profile chem-v1 --jobs 2` of the five mirror
+files into an empty ephemeral PostgreSQL 18 took 35 seconds and produced a
+1.1 GB database: 74,832 blocks (49,613 CCD, 802 PRDCC, 1,175 PRD, 193
+families, 23,049 models), no failure, and two `invalid_date` warnings
+(`3PX` once, `TH5` three times). Peak RSS was 1.36 GB, because the CCD is
+one input whose rows are all held until its transaction; nothing is done
+about that yet. The first attempt failed on the audit key of those two
+components, which is why `pdbx_chem_comp_audit` has no primary key in a
+chem layout (decision list above). Ingest still computes the entry
+summaries of chem blocks, which the sink drops; that is 8.5 s of CPU across
+the whole load.
 
 Not in the minimal version: a unified compound table across CCD and PRD
 beyond the view, search with the RDKit cartridge, incremental updates, and

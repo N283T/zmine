@@ -745,14 +745,33 @@ fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
     };
 }
 
+/// Categories of a chem layout whose dictionary key the reference data
+/// breaks. In the CCD of 2026-02-28 the components `3PX` and `TH5` have audit
+/// dates the `date` type rejects (`2011-4-27`, `11-03-24`); stored as NULL,
+/// they leave the key `(comp_id, date, action_type)` incomplete.
+const chem_unkeyed_categories = [_][]const u8{"pdbx_chem_comp_audit"};
+
+/// Whether a category table gets the dictionary key as its primary key, or
+/// only an index on the block key.
+fn hasPrimaryKey(layout: Layout, category: *const catalog.Category) bool {
+    if (!category.keyIsIndexable()) return false;
+    if (layout == .chem) {
+        for (chem_unkeyed_categories) |name| {
+            if (std.mem.eql(u8, category.name, name)) return false;
+        }
+    }
+    return true;
+}
+
 /// DDL for the tables of the selected categories. Every identifier comes
 /// from the catalog and matches `[a-z0-9_]+`; all are quoted because a few
 /// are reserved words.
 ///
 /// A table's primary key is the block key column of the layout plus the
 /// dictionary's category key, which every entry of the PDB archive
-/// satisfies. A category whose key cannot be indexed has a plain index on
-/// the block key instead.
+/// satisfies. A category whose key cannot be indexed, or that the
+/// reference data of a chem layout breaks, has a plain index on the block key
+/// instead.
 ///
 /// The block key deliberately has no foreign key to `zmine_block`. The check it
 /// adds to every inserted row doubled the load time of a 2,000-entry sample
@@ -777,7 +796,7 @@ pub fn categoryTablesSqlAlloc(
             writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), pgTypeName(item.column_type) }) catch
                 return error.OutOfMemory;
         }
-        if (category.keyIsIndexable()) {
+        if (hasPrimaryKey(layout, &category)) {
             // The dictionary's category key, within one block. Its index also
             // serves lookups by block, so the table needs no other.
             writer.print(",\n    primary key ({s}", .{key}) catch return error.OutOfMemory;
@@ -1751,6 +1770,16 @@ test "a chem layout keys category tables by block_id and has no summary tables" 
     try std.testing.expect(std.mem.indexOf(u8, sql, "primary key (block_id, \"comp_id\", \"atom_id\")") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "primary key (block_id, \"pcm_id\")") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "pdbid") == null);
+
+    var audit = Selection.none;
+    try audit.add("pdbx_chem_comp_audit");
+    const chem_audit = try categoryTablesSqlAlloc(std.testing.allocator, .chem, &audit);
+    defer std.testing.allocator.free(chem_audit);
+    try std.testing.expect(std.mem.indexOf(u8, chem_audit, "primary key") == null);
+    try std.testing.expect(std.mem.indexOf(u8, chem_audit, "create index on \"pdbx_chem_comp_audit\" (block_id);") != null);
+    const entry_audit = try categoryTablesSqlAlloc(std.testing.allocator, .entry, &audit);
+    defer std.testing.allocator.free(entry_audit);
+    try std.testing.expect(std.mem.indexOf(u8, entry_audit, "primary key (pdbid, ") != null);
 
     const chem_sql = schemaSqlFor(.chem);
     try std.testing.expect(std.mem.indexOf(u8, chem_sql, "block_id text primary key") != null);

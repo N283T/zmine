@@ -296,3 +296,29 @@ CIF
     [[ $entry_status -eq 5 ]] || fail
     grep -q 'LayoutMismatch' "$work/chem-entry.error" || fail
 ) || fail
+
+# The chem fixtures, cut from the mirror's reference files, load into one
+# chem schema. Expected counts are Gemmi's (tests/fixtures/chem/README.md).
+(
+    createdb zmine_chem_fixtures
+    export PGDATABASE=zmine_chem_fixtures
+    for name in components prdcc prd family chem_comp_model; do
+        printf '%s\n' "$root/tests/fixtures/chem/$name.cif"
+    done >"$work/chem-manifest.txt"
+    ./zig-out/bin/zmine load --manifest "$work/chem-manifest.txt" --profile chem-v1 >"$work/chem-fixtures.ndjson"
+    grep -q '"succeeded":5,.*"blocks_processed":12}' "$work/chem-fixtures.ndjson" || fail
+    count() { psql -X -Atqc "$1"; }
+    [[ $(count "select count(*) from zmine_block") == 12 ]] || fail
+    [[ $(count "select string_agg(id, ',' order by id) from chem_comp") == '0G6,3PX,ALA,EIZ,PRD_000001,PRD_002386,TH5' ]] || fail
+    [[ $(count "select count(*) from chem_comp_atom") == 412 ]] || fail
+    [[ $(count "select count(*) from chem_comp_bond") == 418 ]] || fail
+    [[ $(count "select count(*) from pdbx_chem_comp_audit") == 25 ]] || fail
+    [[ $(count "select count(*) from pdbx_chem_comp_audit where date is null") == 4 ]] || fail
+    [[ $(count "select count(*) from pdbx_reference_molecule") == 3 ]] || fail
+    [[ $(count "select count(*) from pdbx_reference_molecule_list where block_id = 'FAM_000001'") == 6 ]] || fail
+    [[ $(count "select count(*) from pdbx_chem_comp_model_atom") == 14 ]] || fail
+    [[ $(count "select count(*) from citation") == 14 ]] || fail
+    [[ $(count "select sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I', t), false, true, '')))[1]::text::bigint) from unnest(string_to_array((select categories from zmine_schema_metadata), ',')) as t") == 1288 ]] || fail
+    [[ $(count "select count(*) from unnest(string_to_array((select categories from zmine_schema_metadata), ',')) as t where (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I', t), false, true, '')))[1]::text::bigint > 0") == 33 ]] || fail
+    [[ $(count "select string_agg(block_id || ':' || occurrences, ',' order by block_id) from zmine_import_warning where code = 'invalid_date'") == '3PX:1,TH5:3' ]] || fail
+) || fail
