@@ -328,3 +328,22 @@ CIF
     export PGDATABASE=zmine_chem_fixtures
     [[ $(psql -X -Atqc "select string_agg(prd_id || ':' || comp_id || ':' || via, ',' order by prd_id, via) from zmine_prd_component") == 'PRD_000001:PRD_000001:prdcc,PRD_000020:0G6:ccd,PRD_002386:EIZ:ccd,PRD_002386:PRD_002386:prdcc' ]] || fail
 ) || fail
+
+# --schema loads into a named PostgreSQL schema, created if missing, so that
+# entries and the reference data share one database.
+(
+    createdb zmine_two_schemas
+    export PGDATABASE=zmine_two_schemas
+    ./zig-out/bin/zmine load --manifest "$work/chem-manifest.txt" --profile chem-v1 --schema 'Chem Ref' >/dev/null
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/4hhb.cif.gz" --schema pdb >/dev/null
+    [[ $(psql -X -Atqc "select layout from \"Chem Ref\".zmine_schema_metadata") == chem ]] || fail
+    [[ $(psql -X -Atqc "select layout from pdb.zmine_schema_metadata") == entry ]] || fail
+    [[ $(psql -X -Atqc "select count(*) from pg_tables where schemaname = 'public'") == 0 ]] || fail
+    [[ $(psql -X -Atqc "select string_agg(e.id || ':' || c.name, ',' order by e.id) from pdb.chem_comp e join \"Chem Ref\".chem_comp c on c.id = e.id") == 'ALA:ALANINE' ]] || fail
+    set +e
+    ./zig-out/bin/zmine inspect "$root/tests/fixtures/pdb/4hhb.cif.gz" --schema pdb >/dev/null 2>"$work/schema-inspect.error"
+    inspect_status=$?
+    set -e
+    [[ $inspect_status -eq 2 ]] || fail
+    grep -q -- '--schema is only valid with load' "$work/schema-inspect.error" || fail
+) || fail

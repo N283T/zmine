@@ -26,6 +26,9 @@ pub const Request = struct {
     on_conflict: ConflictPolicy = .@"error",
     /// Selection file naming the categories to load as tables.
     categories_path: ?[]const u8 = null,
+    /// PostgreSQL schema to load into, created if missing; null for the
+    /// connection's current schema.
+    schema: ?[]const u8 = null,
 };
 
 pub const ProfileShow = struct {
@@ -63,6 +66,7 @@ pub const ArgumentFailure = struct {
         invalid_conflict_policy,
         on_conflict_requires_load,
         categories_require_load,
+        schema_requires_load,
         survey_requires_manifest,
     },
     value: ?[]const u8 = null,
@@ -137,6 +141,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     var profile_name: ?[]const u8 = null;
     var on_conflict: ?ConflictPolicy = null;
     var categories_path: ?[]const u8 = null;
+    var schema: ?[]const u8 = null;
     var index: usize = 1;
     while (index < args.len) {
         const option = args[index];
@@ -165,6 +170,7 @@ pub fn parse(args: []const []const u8) ParseResult {
             !std.mem.eql(u8, option, "--jobs") and
             !std.mem.eql(u8, option, "--profile") and
             !std.mem.eql(u8, option, "--categories") and
+            !std.mem.eql(u8, option, "--schema") and
             !std.mem.eql(u8, option, "--on-conflict"))
         {
             return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
@@ -191,6 +197,9 @@ pub fn parse(args: []const []const u8) ParseResult {
         } else if (std.mem.eql(u8, option, "--categories")) {
             if (categories_path != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             categories_path = value;
+        } else if (std.mem.eql(u8, option, "--schema")) {
+            if (schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            schema = value;
         } else {
             if (on_conflict != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             on_conflict = if (std.mem.eql(u8, value, "error"))
@@ -222,6 +231,9 @@ pub fn parse(args: []const []const u8) ParseResult {
     if (command == .inspect and categories_path != null) {
         return .{ .failure = .{ .kind = .categories_require_load } };
     }
+    if (command == .inspect and schema != null) {
+        return .{ .failure = .{ .kind = .schema_requires_load } };
+    }
     if (manifest == null and path == null) return .{ .failure = .{ .kind = .missing_path } };
     const request: Request = .{
         .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
@@ -230,6 +242,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         .profile_name = profile_name orelse profile.default_name,
         .on_conflict = on_conflict orelse .@"error",
         .categories_path = categories_path,
+        .schema = schema,
     };
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
@@ -553,6 +566,22 @@ test "argument parser accepts a category selection file for load and profile sho
     try std.testing.expectEqual(.missing_option_value, parse(&show_missing).failure.kind);
     const show_unknown = [_][]const u8{ "profile", "show", "--jobs", "2" };
     try std.testing.expectEqual(.unknown_argument, parse(&show_unknown).failure.kind);
+}
+
+test "argument parser accepts a target schema for load only" {
+    const single = [_][]const u8{ "load", "entry.cif", "--schema", "chem" };
+    try std.testing.expectEqualStrings("chem", parse(&single).command.load.schema.?);
+    const batch_args = [_][]const u8{ "load", "--schema", "pdb", "--manifest", "entries.txt" };
+    try std.testing.expectEqualStrings("pdb", parse(&batch_args).command.load.schema.?);
+    const plain = [_][]const u8{ "load", "entry.cif" };
+    try std.testing.expectEqual(null, parse(&plain).command.load.schema);
+
+    const inspect_args = [_][]const u8{ "inspect", "entry.cif", "--schema", "chem" };
+    try std.testing.expectEqual(.schema_requires_load, parse(&inspect_args).failure.kind);
+    const twice = [_][]const u8{ "load", "entry.cif", "--schema", "a", "--schema", "b" };
+    try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
+    const missing = [_][]const u8{ "load", "entry.cif", "--schema" };
+    try std.testing.expectEqual(.missing_option_value, parse(&missing).failure.kind);
 }
 
 test "argument parser accepts a survey of a manifest only" {

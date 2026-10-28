@@ -262,19 +262,12 @@ PRDCC component, whose `chem_comp.id` is the PRD id, and `ccd` for the CCD
 component a PRD names. On the full load it has 802 `prdcc` and 375 `ccd`
 rows, and every one of the 1,175 PRDs has at least one.
 
-zmine writes to the current schema of its connection, which is the first
-schema of the role's `search_path`; it does not read `PGOPTIONS`. To keep
-entries in `public` and the reference data in `chem` in one database, load
-the reference data as a role whose `search_path` is `chem`:
-
-```sql
-create schema chem;
-alter role chem_loader set search_path = chem;
-```
+Entries and the reference data share a database in separate schemas,
+chosen with `--schema`, which creates the schema if it is missing:
 
 ```sh
-PGUSER=chem_loader zmine load --manifest chem.txt --profile chem-v1
-zmine load --manifest entries.txt
+zmine load --manifest chem.txt --profile chem-v1 --schema chem
+zmine load --manifest entries.txt --schema public
 ```
 
 These queries ran on 2026-10-28 against the full chem load and 23 entries
@@ -309,6 +302,4 @@ its PRDCC component.
 
 Not in the minimal version: a unified compound table across CCD and PRD
 beyond the view, search with the RDKit cartridge, incremental updates, and
-the standalone ZBioKit tool. Choosing the target schema other than by the
-role's `search_path` (an option, or `PGOPTIONS`) is a CLI decision still to
-be made with the owner.
+the standalone ZBioKit tool.
