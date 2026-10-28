@@ -3,7 +3,7 @@
 Status: **operational, but not a stable public interface**.
 
 The provisional CLI exposes single-file and bounded manifest commands for
-exercising the native ingestion path. One profile is executable. The mmCIF
+exercising the native ingestion path. Two profiles are executable. The mmCIF
 categories loaded as tables are chosen in a selection file that is always
 named explicitly; nothing is discovered from the environment or the working
 directory.
@@ -43,9 +43,11 @@ value that does not fit its column type, or a data name outside the mmCIF
 dictionary, is a warning and does not fail the load; see
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#import-provenance-and-warnings).
 
-`profile show` emits the complete deterministic resolved record. The only
-implemented profile is `core-summary-v5`; it is also the default. Unknown names
-fail before input or database access. With `--categories FILE` the record
+`profile show` emits the complete deterministic resolved record. The
+implemented profiles are `core-summary-v5`, the default, for PDB entries and
+`chem-v1` for the chemistry reference data; see
+[`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md#3-current-implementation-profiles).
+Unknown names fail before input or database access. With `--categories FILE` the record
 lists the selected categories, exactly as a load with that file stores it.
 
 ## Category selection
@@ -53,9 +55,9 @@ lists the selected categories, exactly as a load with that file stores it.
 `--categories FILE` names the mmCIF categories that `load` stores as tables,
 one table per category; see
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#category-tables). Without the
-option the default set is loaded.
+option `core-summary-v5` loads the default set and `chem-v1` every category.
 
-The file has one directive per line, applied in order to the default set:
+The file has one directive per line, applied in order to that starting set:
 
 | Directive | Effect |
 | --- | --- |

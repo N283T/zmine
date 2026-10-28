@@ -1,7 +1,7 @@
 # Chemistry reference data
 
 Status: **direction decided with the owner on 2026-10-28; minimal version
-planned, not implemented**.
+in progress (step 1 done)**.
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -209,14 +209,16 @@ The owner left the remaining points to the implementation:
 
 Each step is one pull request and ends with the tests passing.
 
-1. **A layout kind.** `zmine_schema_metadata` records whether a schema is
+1. **A layout kind.** Done in schema version 16, as the profile `chem-v1`
+   (`zmine load --profile chem-v1`), which fixes the layout, rather than a
+   separate `--layout` option. `zmine_schema_metadata` records whether a schema is
    an `entry` or a `chem` layout, fixed at creation like the category
    selection. A `chem` layout keys rows by `block_id`, the block name as
    written, instead of the lower-cased `pdbid`, creates no summary tables,
    and writes no summaries. The constant `catalog.entry_key_column` becomes
    a per-layout name. Entry behavior and its tests do not change.
-2. **Loading the sources.** `zmine load --layout chem` with all categories
-   selected loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
+2. **Loading the sources.** `zmine load --profile chem-v1`, which selects
+   every category by default, loads `components.cif.gz`, `prdcc-all.cif.gz`, `prd-all.cif.gz`,
    `family-all.cif.gz`, and `chem_comp_model.cif.gz` into one schema. The
    CCD is one input of 49,613 blocks, so its load is one transaction that
    holds about 600 MiB of rows; that is measured before anything is done

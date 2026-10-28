@@ -1,14 +1,40 @@
 //! Executable resolution for the provisional ingestion profile surface.
 //!
-//! Only one profile exists today. Keeping its complete resolved record in code
-//! makes explicit selection auditable without stabilizing this as a public
-//! API. The categories loaded as tables are the one part a user chooses; they
-//! are added to the record when it is rendered.
+//! Two profiles exist: one for PDB entries and one for the chemistry
+//! reference data. Keeping each complete resolved record in code makes
+//! explicit selection auditable without stabilizing this as a public API.
+//! The categories loaded as tables are the one part a user chooses; they are
+//! added to the record when it is rendered.
 
 const std = @import("std");
 const Selection = @import("category/selection.zig").Selection;
 
 pub const default_name = "core-summary-v5";
+pub const chem_name = "chem-v1";
+
+/// What the blocks of a schema are, which fixes how they are keyed and
+/// whether they are summarized.
+pub const Layout = enum {
+    /// PDB entries: keyed by `pdbid`, the block name in lower case, and
+    /// summarized.
+    entry,
+    /// Chemistry reference data (CCD, PRDCC, PRD, families, component
+    /// models): keyed by `block_id`, the block name as written, and not
+    /// summarized.
+    chem,
+
+    /// The column every table of the layout carries its block key in.
+    pub fn keyColumn(self: Layout) []const u8 {
+        return switch (self) {
+            .entry => "pdbid",
+            .chem => "block_id",
+        };
+    }
+
+    pub fn summarizes(self: Layout) bool {
+        return self == .entry;
+    }
+};
 
 pub const DerivedField = struct {
     name: []const u8,
@@ -20,6 +46,7 @@ pub const Resolved = struct {
     type: []const u8 = "resolved_profile",
     name: []const u8,
     profile_version: u8,
+    layout: Layout,
     source_items: []const []const u8,
     /// Categories loaded as tables, in catalog order.
     categories: []const []const u8 = &.{},
@@ -141,8 +168,20 @@ const no_features = [_][]const u8{};
 const core: Resolved = .{
     .name = default_name,
     .profile_version = 5,
+    .layout = .entry,
     .source_items = &core_source_items,
     .derived_fields = &core_derived_fields,
+    .raw_atom_site = false,
+    .optional_indexes = &no_features,
+    .enrichments = &no_features,
+};
+
+const chem: Resolved = .{
+    .name = chem_name,
+    .profile_version = 1,
+    .layout = .chem,
+    .source_items = &no_features,
+    .derived_fields = &.{},
     .raw_atom_site = false,
     .optional_indexes = &no_features,
     .enrichments = &no_features,
@@ -152,6 +191,7 @@ pub const ResolveError = error{UnknownProfile};
 
 pub fn resolve(name: []const u8) ResolveError!Resolved {
     if (std.mem.eql(u8, name, default_name)) return core;
+    if (std.mem.eql(u8, name, chem_name)) return chem;
     return error.UnknownProfile;
 }
 
@@ -225,6 +265,19 @@ test "profile digest is the lowercase hexadecimal SHA-256 of the JSON" {
     const second = digestHex(canonical);
     try std.testing.expectEqualStrings(&first, &second);
     try std.testing.expect(!std.mem.eql(u8, &first, &digestHex("")));
+}
+
+test "chem profile keys blocks as written and derives nothing" {
+    const resolved = try resolve(chem_name);
+    try std.testing.expectEqual(Layout.chem, resolved.layout);
+    try std.testing.expectEqualStrings("block_id", resolved.layout.keyColumn());
+    try std.testing.expect(!resolved.layout.summarizes());
+    try std.testing.expectEqual(@as(usize, 0), resolved.source_items.len);
+    try std.testing.expectEqual(@as(usize, 0), resolved.derived_fields.len);
+
+    const json = try jsonAlloc(std.testing.allocator, resolved);
+    defer std.testing.allocator.free(json);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"layout\":\"chem\"") != null);
 }
 
 test "unknown profile is rejected" {

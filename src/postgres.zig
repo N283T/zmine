@@ -2,8 +2,10 @@
 //!
 //! zmine's own tables are prefixed `zmine_`. Each selected mmCIF category has
 //! a table named after it, created from the catalog, with one column per
-//! item. Every table that belongs to an entry carries its key in `pdbid`, the
-//! data block name in lower case. One parsed input, its
+//! item. Every table that belongs to a block carries the block key: in an
+//! entry layout `pdbid`, the data block name in lower case; in a chem layout
+//! `block_id`, the name as written. Only an entry layout has the summary
+//! tables. One parsed input, its
 //! provenance, warnings, and every contained block are committed atomically.
 //! Block and warning ordinals are zero-based positions in deterministic
 //! ingest-result and warning slices.
@@ -17,14 +19,15 @@ const metadata = @import("summary/metadata.zig");
 const catalog = @import("catalog.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
+const Layout = profile.Layout;
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 15;
+pub const schema_version: i64 = 16;
 
-/// Blocks are identified by `pdbid`, their data block name with ASCII
-/// letters lower-cased, so names that differ only in letter case are one
-/// block, as CIF block codes are.
+/// Blocks are identified by their key (`ingest.BlockResult.key`). In an
+/// entry layout names that differ only in letter case are one block, as CIF
+/// block codes are.
 pub const ConflictPolicy = enum {
     /// Preserve the existing PostgreSQL uniqueness error on a duplicate block.
     @"error",
@@ -49,9 +52,9 @@ pub const ImportWarning = struct {
     code: []const u8,
     message: []const u8,
     location: ?WarningLocation = null,
-    /// The entry key of the block the warning is about, in lower case as
-    /// `ingest.BlockResult.pdbid` is; null for the input as a whole.
-    pdbid: ?[]const u8 = null,
+    /// The key of the block the warning is about, as
+    /// `ingest.BlockResult.key` is; null for the input as a whole.
+    key: ?[]const u8 = null,
     /// The mmCIF data name the warning is about, if it is about one.
     data_name: ?[]const u8 = null,
     /// How many times the condition occurred; `location` is the first.
@@ -80,9 +83,30 @@ const create_metadata_sql =
     \\create table zmine_schema_metadata (
     \\    schema_key text primary key check (schema_key = 'zmine'),
     \\    schema_version bigint not null check (schema_version > 0),
+    \\    layout text not null check (layout in ('entry', 'chem')),
     \\    categories text not null
     \\)
 ;
+
+/// Replace each `@key@` in `sql` with the block key column of `layout`.
+fn keyed(comptime layout: Layout, comptime sql: []const u8) []const u8 {
+    @setEvalBranchQuota(100_000);
+    const marker = "@key@";
+    comptime var out: []const u8 = "";
+    comptime var rest: []const u8 = sql;
+    inline while (comptime std.mem.indexOf(u8, rest, marker)) |at| {
+        out = out ++ rest[0..at] ++ comptime layout.keyColumn();
+        rest = rest[at + marker.len ..];
+    }
+    return out ++ rest;
+}
+
+/// `sql` with the block key column of a layout known only at run time.
+fn keyedFor(layout: Layout, comptime sql: []const u8) []const u8 {
+    return switch (layout) {
+        inline else => |known| comptime keyed(known, sql),
+    };
+}
 
 // Naming rules for the derived-summary tables:
 // - one table per summary domain, named `zmine_<domain>_summary`;
@@ -91,7 +115,7 @@ const create_metadata_sql =
 // - a category's row count is always `row_count` and its state `state`.
 // Group and field names are the ones exported by `summary/atom_site.zig`,
 // `summary/metadata.zig`, and the inspect JSON document.
-pub const create_schema_sql =
+const lifecycle_head_sql =
     \\create table if not exists zmine_profile (
     \\    profile_id bigint generated always as identity primary key,
     \\    profile_digest text not null unique check (profile_digest ~ '^[0-9a-f]{64}$'),
@@ -117,13 +141,16 @@ pub const create_schema_sql =
     \\    check ((manifest_source is null) = (input_ordinal is null))
     \\);
     \\create table if not exists zmine_block (
-    \\    pdbid text primary key,
+    \\    @key@ text primary key,
     \\    block_name text not null,
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
     \\);
     \\create index if not exists zmine_block_current_run_id_idx
     \\    on zmine_block (current_run_id);
+;
+
+const summary_schema_sql =
     \\create table if not exists zmine_atom_site_summary (
     \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    row_count bigint not null check (row_count >= 0),
@@ -460,6 +487,9 @@ pub const create_schema_sql =
     \\            = coalesce(struct_sheet_order_row_count, 0)
     \\    )
     \\);
+;
+
+const lifecycle_tail_sql =
     \\create table if not exists zmine_import_run_block (
     \\    run_id bigint not null references zmine_import_run(run_id) on delete cascade,
     \\    source_block_ordinal bigint not null check (source_block_ordinal >= 0),
@@ -473,7 +503,7 @@ pub const create_schema_sql =
     \\    ordinal bigint not null check (ordinal >= 0),
     \\    code text not null,
     \\    message text not null,
-    \\    pdbid text,
+    \\    @key@ text,
     \\    data_name text,
     \\    occurrences bigint not null check (occurrences >= 1),
     \\    line_number bigint,
@@ -486,6 +516,19 @@ pub const create_schema_sql =
     \\    )
     \\);
 ;
+
+/// The zmine tables of a layout; the category tables are created apart.
+fn schemaSql(comptime layout: Layout) []const u8 {
+    return comptime keyed(layout, lifecycle_head_sql) ++
+        (if (layout.summarizes()) summary_schema_sql else "") ++
+        keyed(layout, lifecycle_tail_sql);
+}
+
+pub fn schemaSqlFor(layout: Layout) []const u8 {
+    return switch (layout) {
+        inline else => |known| comptime schemaSql(known),
+    };
+}
 
 pub const drop_schema_sql =
     \\drop table if exists zmine_import_warning;
@@ -506,7 +549,7 @@ pub const drop_schema_sql =
 
 const copy_block_sql =
     \\copy zmine_block (
-    \\    pdbid, block_name, block_ordinal, current_run_id
+    \\    @key@, block_name, block_ordinal, current_run_id
     \\) from stdin binary
 ;
 
@@ -619,7 +662,7 @@ const copy_secondary_structure_summary_sql =
 
 const copy_import_warning_sql =
     \\copy zmine_import_warning (
-    \\    run_id, ordinal, code, message, pdbid, data_name, occurrences,
+    \\    run_id, ordinal, code, message, @key@, data_name, occurrences,
     \\    line_number, column_number
     \\) from stdin binary
 ;
@@ -630,11 +673,12 @@ const copy_import_run_block_sql =
     \\) from stdin binary
 ;
 
-/// Create the zmine tables and one table per selected category, or verify
-/// that an existing layout has this version and exactly this selection. The
-/// selection of a schema is fixed when it is created; a category table is
-/// never added to or adopted into an existing layout.
-pub fn createSchema(conn: *pg.Conn, selection: *const Selection) !void {
+/// Create the zmine tables of `layout` and one table per selected category,
+/// or verify that an existing schema has this version, this layout, and
+/// exactly this selection. The layout and selection of a schema are fixed
+/// when it is created; a category table is never added to or adopted into an
+/// existing schema.
+pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection) !void {
     const allocator = std.heap.page_allocator;
     const categories = try selection.textAlloc(allocator);
     defer allocator.free(categories);
@@ -643,25 +687,25 @@ pub fn createSchema(conn: *pg.Conn, selection: *const Selection) !void {
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    const state = try inspectSchemaState(conn, categories, selection.count());
+    const state = try inspectSchemaState(conn, layout, categories, selection.count());
     if (state.has_metadata) {
-        try requireSchema(conn, categories);
+        try requireSchema(conn, layout, categories);
         if (!state.has_all_data_tables) return error.IncompleteSchema;
-        _ = try conn.exec(create_schema_sql, .{});
+        _ = try conn.exec(schemaSqlFor(layout), .{});
     } else {
         // Refuse to assign a version to an unversioned/partially-known layout.
         // A migration must make that decision explicitly.
         if (state.has_any_data_tables) return error.SchemaVersionMissing;
         _ = try conn.exec(create_metadata_sql, .{});
         _ = try conn.exec(
-            "insert into zmine_schema_metadata (schema_key, schema_version, categories) values ('zmine', $1, $2)",
-            .{ schema_version, @as([]const u8, categories) },
+            "insert into zmine_schema_metadata (schema_key, schema_version, layout, categories) values ('zmine', $1, $2, $3)",
+            .{ schema_version, @as([]const u8, @tagName(layout)), @as([]const u8, categories) },
         );
-        try requireSchema(conn, categories);
-        _ = try conn.exec(create_schema_sql, .{});
+        try requireSchema(conn, layout, categories);
+        _ = try conn.exec(schemaSqlFor(layout), .{});
         // A plain `create table` fails if the target schema already has a
         // relation named like a selected category.
-        const ddl = try categoryTablesSqlAlloc(allocator, selection);
+        const ddl = try categoryTablesSqlAlloc(allocator, layout, selection);
         defer allocator.free(ddl);
         if (ddl.len != 0) _ = try conn.exec(ddl, .{});
     }
@@ -675,7 +719,7 @@ pub fn dropSchema(conn: *pg.Conn) !void {
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    try requireSchema(conn, null);
+    try requireSchema(conn, null, null);
     const drop_categories = blk: {
         var result = try conn.query("select categories from zmine_schema_metadata where schema_key = 'zmine'", .{});
         defer result.deinit();
@@ -705,32 +749,38 @@ fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
 /// from the catalog and matches `[a-z0-9_]+`; all are quoted because a few
 /// are reserved words.
 ///
-/// A table's primary key is `pdbid` plus the dictionary's category key,
-/// which every entry of the PDB archive satisfies. A category whose key
-/// cannot be indexed has a plain index on `pdbid` instead.
+/// A table's primary key is the block key column of the layout plus the
+/// dictionary's category key, which every entry of the PDB archive
+/// satisfies. A category whose key cannot be indexed has a plain index on
+/// the block key instead.
 ///
-/// `pdbid` deliberately has no foreign key to `zmine_block`. The check it
+/// The block key deliberately has no foreign key to `zmine_block`. The check it
 /// adds to every inserted row doubled the load time of a 2,000-entry sample
 /// with every category selected. Rows are only written together with their
 /// block, and `deleteBlock` removes them with it.
-pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
+pub fn categoryTablesSqlAlloc(
+    allocator: std.mem.Allocator,
+    layout: Layout,
+    selection: *const Selection,
+) ![]u8 {
     var sql: std.Io.Writer.Allocating = .init(allocator);
     defer sql.deinit();
     const writer = &sql.writer;
+    const key = layout.keyColumn();
     for (catalog.categories, 0..) |category, index| {
         if (!selection.contains(index)) continue;
         writer.print(
-            "create table \"{s}\" (\n    " ++ catalog.entry_key_column ++ " text not null",
-            .{category.name},
+            "create table \"{s}\" (\n    {s} text not null",
+            .{ category.name, key },
         ) catch return error.OutOfMemory;
         for (category.items) |*item| {
             writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), pgTypeName(item.column_type) }) catch
                 return error.OutOfMemory;
         }
         if (category.keyIsIndexable()) {
-            // The dictionary's category key, within one entry. Its index also
-            // serves lookups by entry, so the table needs no other.
-            writer.writeAll(",\n    primary key (" ++ catalog.entry_key_column) catch return error.OutOfMemory;
+            // The dictionary's category key, within one block. Its index also
+            // serves lookups by block, so the table needs no other.
+            writer.print(",\n    primary key ({s}", .{key}) catch return error.OutOfMemory;
             for (category.keys) |column| {
                 const item = category.items[category.findColumn(column).?];
                 writer.print(", \"{s}\"", .{item.storedColumn()}) catch return error.OutOfMemory;
@@ -738,8 +788,8 @@ pub fn categoryTablesSqlAlloc(allocator: std.mem.Allocator, selection: *const Se
             writer.writeAll(")\n);\n") catch return error.OutOfMemory;
         } else {
             writer.print(
-                "\n);\ncreate index on \"{s}\" (" ++ catalog.entry_key_column ++ ");\n",
-                .{category.name},
+                "\n);\ncreate index on \"{s}\" ({s});\n",
+                .{ category.name, key },
             ) catch return error.OutOfMemory;
         }
     }
@@ -766,10 +816,10 @@ fn dropCategoryTablesSqlAlloc(allocator: std.mem.Allocator, categories: []const 
 /// Room for the longest `copy` statement a category table can need.
 const max_copy_sql_bytes = 8 * 1024;
 
-fn categoryCopySql(buffer: []u8, table: *const category_rows.Table) ![]const u8 {
+fn categoryCopySql(buffer: []u8, layout: Layout, table: *const category_rows.Table) ![]const u8 {
     const category = catalog.categories[table.category];
     var writer: std.Io.Writer = .fixed(buffer);
-    try writer.print("copy \"{s}\" (" ++ catalog.entry_key_column, .{category.name});
+    try writer.print("copy \"{s}\" ({s}", .{ category.name, layout.keyColumn() });
     for (table.items) |item| try writer.print(", \"{s}\"", .{category.items[item].storedColumn()});
     try writer.writeAll(") from stdin binary");
     return writer.buffered();
@@ -784,11 +834,11 @@ fn copyTuples(conn: *pg.Conn, sql: []const u8, bytes: []const u8, row_count: u64
     try expectCopied(row_count, try copy.finish());
 }
 
-fn copyCategoryTables(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
+fn copyCategoryTables(conn: *pg.Conn, layout: Layout, block: *const ingest.BlockResult) !void {
     var buffer: [max_copy_sql_bytes]u8 = undefined;
     for (block.categories.tables) |*table| {
         if (table.row_count == 0) continue;
-        const sql = categoryCopySql(&buffer, table) catch return error.CopyStatementTooLong;
+        const sql = categoryCopySql(&buffer, layout, table) catch return error.CopyStatementTooLong;
         try copyTuples(conn, sql, table.bytes, table.row_count);
     }
 }
@@ -808,21 +858,23 @@ pub fn importResults(
     defer std.heap.page_allocator.free(resolved_profile_json);
     const categories = try options.categories.textAlloc(std.heap.page_allocator);
     defer std.heap.page_allocator.free(categories);
+    // The profile fixes the layout.
+    const layout = (try profile.resolve(options.provenance.profile_name)).layout;
     try conn.begin();
     errdefer conn.rollback() catch {};
 
     try pinTargetSchema(conn);
-    try requireSchema(conn, categories);
+    try requireSchema(conn, layout, categories);
     const run_id = try insertImportRun(conn, options, resolved_profile_json, results.blocks.len);
-    const warning_count = try copyImportWarnings(conn, run_id, options.warnings, results);
+    const warning_count = try copyImportWarnings(conn, layout, run_id, options.warnings, results);
     for (results.blocks, 0..) |*block, source_block_ordinal| {
         const block_ordinal = std.math.add(
             usize,
             options.first_block_ordinal,
             source_block_ordinal,
         ) catch return error.ValueOutOfRange;
-        if (options.on_conflict == .replace) try deleteBlock(conn, block.pdbid, options.categories);
-        try copyBlockRecords(conn, block, block_ordinal, run_id);
+        if (options.on_conflict == .replace) try deleteBlock(conn, layout, block.key, options.categories);
+        try copyBlockRecords(conn, layout, block, block_ordinal, run_id);
     }
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
 
@@ -830,33 +882,34 @@ pub fn importResults(
     return .{ .run_id = run_id, .blocks_loaded = results.blocks.len, .warnings = warning_count };
 }
 
-/// Delete the live block with this entry key and everything it owns. The
-/// zmine tables follow by cascade; the category tables have no foreign key
-/// and are cleared here.
-fn deleteBlock(conn: *pg.Conn, pdbid: []const u8, categories: *const Selection) !void {
-    const deleted = (try conn.exec("delete from zmine_block where pdbid = $1", .{pdbid})) orelse
+/// Delete the live block with this key and everything it owns. The zmine
+/// tables follow by cascade; the category tables have no foreign key and are
+/// cleared here.
+fn deleteBlock(conn: *pg.Conn, layout: Layout, key: []const u8, categories: *const Selection) !void {
+    const deleted = (try conn.exec(keyedFor(layout, "delete from zmine_block where @key@ = $1"), .{key})) orelse
         return error.MissingDeleteCount;
     if (deleted == 0 or categories.count() == 0) return;
 
     const allocator = std.heap.page_allocator;
-    const sql = try deleteCategoryRowsSqlAlloc(allocator, categories);
+    const sql = try deleteCategoryRowsSqlAlloc(allocator, layout, categories);
     defer allocator.free(sql);
-    _ = try conn.exec(sql, .{pdbid});
+    _ = try conn.exec(sql, .{key});
 }
 
-/// One statement that deletes an entry's rows from every selected category
-/// table; `$1` is the entry identifier.
-fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
+/// One statement that deletes a block's rows from every selected category
+/// table; `$1` is the block key.
+fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, layout: Layout, selection: *const Selection) ![]u8 {
     var sql: std.Io.Writer.Allocating = .init(allocator);
     defer sql.deinit();
     const writer = &sql.writer;
     var first = true;
     for (catalog.categories, 0..) |category, index| {
         if (!selection.contains(index)) continue;
-        writer.print("{s} d{d} as (delete from \"{s}\" where " ++ catalog.entry_key_column ++ " = $1)", .{
+        writer.print("{s} d{d} as (delete from \"{s}\" where {s} = $1)", .{
             if (first) "with" else ",",
             index,
             category.name,
+            layout.keyColumn(),
         }) catch return error.OutOfMemory;
         first = false;
     }
@@ -866,14 +919,17 @@ fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, selection: *const Se
 
 fn copyBlockRecords(
     conn: *pg.Conn,
+    layout: Layout,
     block: *const ingest.BlockResult,
     block_ordinal: usize,
     run_id: i64,
 ) !void {
-    try copyBlock(conn, block, block_ordinal, run_id);
-    try copyAtomSiteSummary(conn, block);
-    try copyMetadataSummaries(conn, block);
-    try copyCategoryTables(conn, block);
+    try copyBlock(conn, layout, block, block_ordinal, run_id);
+    if (layout.summarizes()) {
+        try copyAtomSiteSummary(conn, block);
+        try copyMetadataSummaries(conn, block);
+    }
+    try copyCategoryTables(conn, layout, block);
 }
 
 fn insertImportRun(
@@ -1001,7 +1057,10 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
     if (!belongs_to_target) return error.SchemaNamespaceMismatch;
 }
 
-fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: usize) !SchemaState {
+/// Every zmine table of an entry layout is counted; a chem layout has the
+/// five lifecycle tables only.
+fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
+    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 5;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1034,7 +1093,7 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning')
-        \\    ) = 13
+        \\    ) = $3::bigint
         \\    and (
         \\        select count(*)
         \\        from unnest(string_to_array($1::text, ',')) as wanted(name)
@@ -1042,7 +1101,7 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
         \\        join pg_catalog.pg_namespace n
         \\          on n.oid = c.relnamespace and n.nspname = current_schema()
         \\    ) = $2::bigint
-    , .{ categories, try toI64(category_count) });
+    , .{ categories, try toI64(category_count), zmine_table_count });
     defer result.deinit();
 
     const row = (try result.next()) orelse return error.MissingSchemaState;
@@ -1055,30 +1114,34 @@ fn inspectSchemaState(conn: *pg.Conn, categories: []const u8, category_count: us
     return state;
 }
 
-/// Verifies the schema version and, when `categories` is given, that the
-/// schema was created with that selection text. It locks the metadata row
-/// until the transaction ends, so that writers to one zmine schema run one
-/// at a time.
-fn requireSchema(conn: *pg.Conn, categories: ?[]const u8) !void {
-    // The selection is read through the row's JSON form so that a layout
-    // from before the column existed is reported by its version.
+/// Verifies the schema version and, when given, that the schema was created
+/// with that layout and that selection text. It locks the metadata row until
+/// the transaction ends, so that writers to one zmine schema run one at a
+/// time.
+fn requireSchema(conn: *pg.Conn, layout: ?Layout, categories: ?[]const u8) !void {
+    // The layout and selection are read through the row's JSON form so that
+    // a schema from before those columns existed is reported by its version.
+    const layout_name: ?[]const u8 = if (layout) |known| @tagName(known) else null;
     var result = try conn.query(
         \\select
         \\    schema_version,
-        \\    coalesce(to_jsonb(m) ->> 'categories' = $1::text, $1::text is null)
+        \\    coalesce(to_jsonb(m) ->> 'layout' = $1::text, $1::text is null),
+        \\    coalesce(to_jsonb(m) ->> 'categories' = $2::text, $2::text is null)
         \\from zmine_schema_metadata m
         \\where schema_key = 'zmine'
         \\for update
-    , .{categories});
+    , .{ layout_name, categories });
     defer result.deinit();
 
     const row = (try result.next()) orelse return error.SchemaVersionMissing;
     const actual = try row.get(i64, 0);
-    const same_selection = try row.get(bool, 1);
+    const same_layout = try row.get(bool, 1);
+    const same_selection = try row.get(bool, 2);
     var has_extra = false;
     while (try result.next()) |_| has_extra = true;
     if (has_extra) return error.InvalidSchemaMetadata;
     if (actual != schema_version) return error.UnsupportedSchemaVersion;
+    if (!same_layout) return error.LayoutMismatch;
     if (!same_selection) return error.CategorySelectionMismatch;
 }
 
@@ -1087,6 +1150,7 @@ fn requireSchema(conn: *pg.Conn, categories: ?[]const u8) !void {
 /// the catalog does not define. Returns the number written.
 fn copyImportWarnings(
     conn: *pg.Conn,
+    layout: Layout,
     run_id: i64,
     warnings: []const ImportWarning,
     results: *const ingest.Results,
@@ -1101,7 +1165,7 @@ fn copyImportWarnings(
     if (total == 0) return 0;
 
     var copy = try conn.copyIn(
-        copy_import_warning_sql,
+        keyedFor(layout, copy_import_warning_sql),
         .{ i64, i64, []const u8, []const u8, ?[]const u8, ?[]const u8, i64, ?i64, ?i64 },
     );
     defer copy.deinit();
@@ -1120,7 +1184,7 @@ fn copyImportWarnings(
             try toI64(ordinal),
             warning.code,
             warning.message,
-            warning.pdbid,
+            warning.key,
             warning.data_name,
             try toI64(warning.occurrences),
             line,
@@ -1147,7 +1211,7 @@ fn copyImportWarnings(
                 try toI64(ordinal),
                 @as([]const u8, @tagName(issue.failure)),
                 @as([]const u8, message),
-                @as(?[]const u8, block.pdbid),
+                @as(?[]const u8, block.key),
                 @as(?[]const u8, data_name),
                 try toI64(issue.count),
                 @as(?i64, try toI64(issue.line)),
@@ -1167,7 +1231,7 @@ fn copyImportWarnings(
                 try toI64(ordinal),
                 @as([]const u8, undefined_data_name_code),
                 @as([]const u8, "data name is not in the mmCIF dictionary and was not stored"),
-                @as(?[]const u8, block.pdbid),
+                @as(?[]const u8, block.key),
                 @as(?[]const u8, name),
                 try toI64(occurrences),
                 @as(?i64, null),
@@ -1221,14 +1285,15 @@ fn copyImportRunBlocks(
 
 fn copyBlock(
     conn: *pg.Conn,
+    layout: Layout,
     block: *const ingest.BlockResult,
     block_ordinal: usize,
     run_id: i64,
 ) !void {
-    var copy = try conn.copyIn(copy_block_sql, .{ []const u8, []const u8, i64, i64 });
+    var copy = try conn.copyIn(keyedFor(layout, copy_block_sql), .{ []const u8, []const u8, i64, i64 });
     defer copy.deinit();
     try copy.writeRow(.{
-        @as([]const u8, block.pdbid),
+        @as([]const u8, block.key),
         @as([]const u8, block.name),
         try toI64(block_ordinal),
         run_id,
@@ -1306,7 +1371,7 @@ fn copyAtomSiteSummary(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
     );
     defer copy.deinit();
     try copy.writeRow(.{
-        @as([]const u8, block.pdbid),
+        @as([]const u8, block.key),
         try toI64(summary.row_count),
         model_count.state,
         model_count.value,
@@ -1406,7 +1471,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(summary.struct_conn.state),
             try optionalCount(summary.struct_conn.row_count),
             try toI64(summary.struct_conn.covalent_row_count),
@@ -1426,7 +1491,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         for (summary.struct_conn.edges) |edge| try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             connTypeName(edge.conn_type),
             @as([]const u8, edge.label_asym_id_a),
             @as([]const u8, edge.label_asym_id_b),
@@ -1458,7 +1523,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(residues.state),
             try optionalCount(residues.row_count),
             try toI64(residues.unobserved_row_count),
@@ -1516,7 +1581,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(entity.state),
             try optionalCount(entity.row_count),
             try toI64(entity.polymer_row_count),
@@ -1556,7 +1621,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(nonpoly.entity_mapping.state),
             try optionalCount(nonpoly.entity_mapping.row_count),
             metadataStateName(nonpoly.scheme.state),
@@ -1574,7 +1639,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(assembly.assembly.state),
             try optionalCount(assembly.assembly.row_count),
             metadataStateName(assembly.assembly_gen.state),
@@ -1602,7 +1667,7 @@ fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void
         });
         defer copy.deinit();
         try copy.writeRow(.{
-            @as([]const u8, block.pdbid),
+            @as([]const u8, block.key),
             metadataStateName(secondary.struct_conf.state),
             try optionalCount(secondary.struct_conf.row_count),
             metadataStateName(secondary.struct_sheet.state),
@@ -1633,7 +1698,7 @@ test "PostgreSQL sink compiles without opening a connection" {
     if (execute) {
         var conn: pg.Conn = undefined;
         const results: *const ingest.Results = undefined;
-        try createSchema(&conn, &Selection.none);
+        try createSchema(&conn, .entry, &Selection.none);
         _ = try importResults(&conn, results, .{ .provenance = .{
             .source = "compile-only.cif",
             .profile_name = profile.default_name,
@@ -1648,7 +1713,7 @@ test "category table DDL quotes every identifier and types each column" {
     var selection = Selection.none;
     try selection.add("pdbx_struct_assembly_gen");
     try selection.add("pdbx_dcc_density");
-    const sql = try categoryTablesSqlAlloc(std.testing.allocator, &selection);
+    const sql = try categoryTablesSqlAlloc(std.testing.allocator, .entry, &selection);
     defer std.testing.allocator.free(sql);
 
     try std.testing.expect(std.mem.indexOf(u8, sql,
@@ -1668,9 +1733,35 @@ test "category table DDL quotes every identifier and types each column" {
     try std.testing.expect(std.mem.indexOf(u8, sql, "\"pdbid\"") == null);
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, sql, "create table "));
 
-    const none = try categoryTablesSqlAlloc(std.testing.allocator, &Selection.none);
+    const none = try categoryTablesSqlAlloc(std.testing.allocator, .entry, &Selection.none);
     defer std.testing.allocator.free(none);
     try std.testing.expectEqualStrings("", none);
+}
+
+test "a chem layout keys category tables by block_id and has no summary tables" {
+    var selection = Selection.none;
+    try selection.add("chem_comp_atom");
+    try selection.add("pdbx_chem_comp_pcm");
+    const sql = try categoryTablesSqlAlloc(std.testing.allocator, .chem, &selection);
+    defer std.testing.allocator.free(sql);
+    try std.testing.expect(std.mem.indexOf(u8, sql,
+        \\create table "chem_comp_atom" (
+        \\    block_id text not null,
+    ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "primary key (block_id, \"comp_id\", \"atom_id\")") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "primary key (block_id, \"pcm_id\")") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "pdbid") == null);
+
+    const chem_sql = schemaSqlFor(.chem);
+    try std.testing.expect(std.mem.indexOf(u8, chem_sql, "block_id text primary key") != null);
+    try std.testing.expect(std.mem.indexOf(u8, chem_sql, "_summary") == null);
+    try std.testing.expect(std.mem.indexOf(u8, chem_sql, "pdbid") == null);
+    try std.testing.expect(std.mem.indexOf(u8, chem_sql, "@key@") == null);
+    const entry_sql = schemaSqlFor(.entry);
+    try std.testing.expect(std.mem.indexOf(u8, entry_sql, "pdbid text primary key,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, entry_sql, "zmine_atom_site_summary") != null);
+    try std.testing.expect(std.mem.indexOf(u8, entry_sql, "block_id") == null);
+    try std.testing.expect(std.mem.indexOf(u8, keyedFor(.chem, copy_block_sql), "copy zmine_block (\n    block_id,") != null);
 }
 
 test "every category's widest copy statement fits the statement buffer" {
@@ -1686,12 +1777,12 @@ test "every category's widest copy statement fits the statement buffer" {
             .row_count = 0,
             .bytes = &.{},
         };
-        longest = @max(longest, (try categoryCopySql(&buffer, &table)).len);
+        longest = @max(longest, (try categoryCopySql(&buffer, .entry, &table)).len);
     }
     try std.testing.expect(longest < max_copy_sql_bytes / 2);
 
     var items = [_]u16{ 0, 1 };
-    const sql = try categoryCopySql(&buffer, &.{
+    const sql = try categoryCopySql(&buffer, .entry, &.{
         .category = @intCast(catalog.findCategoryIndex("entity").?),
         .items = &items,
         .row_count = 0,
@@ -1705,7 +1796,7 @@ test "one statement deletes an entry from every selected category table" {
     var selection = Selection.none;
     try selection.add("entity");
     try selection.add("cell");
-    const sql = try deleteCategoryRowsSqlAlloc(std.testing.allocator, &selection);
+    const sql = try deleteCategoryRowsSqlAlloc(std.testing.allocator, .entry, &selection);
     defer std.testing.allocator.free(sql);
     var expected_buffer: [256]u8 = undefined;
     const expected = try std.fmt.bufPrint(

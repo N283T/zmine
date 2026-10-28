@@ -158,16 +158,16 @@ pub const Collector = struct {
     unknown_items: std.ArrayListUnmanaged([]u8) = .empty,
     next_sequence: usize = 0,
 
-    /// `selection` is borrowed and must outlive the collector. `pdbid`, the
-    /// entry key of every row, is copied.
+    /// `selection` is borrowed and must outlive the collector. `key`, the
+    /// block key every row starts with, is copied.
     pub fn init(
         allocator: std.mem.Allocator,
         selection: *const Selection,
-        pdbid: []const u8,
+        key: []const u8,
     ) !Collector {
         var field: std.ArrayListUnmanaged(u8) = .empty;
         errdefer field.deinit(allocator);
-        try value.appendText(allocator, &field, pdbid);
+        try value.appendText(allocator, &field, key);
         return .{
             .allocator = allocator,
             .selection = selection,

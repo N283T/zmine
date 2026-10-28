@@ -11,11 +11,14 @@ const atom_site = @import("summary/atom_site.zig");
 const metadata = @import("summary/metadata.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
+const Layout = @import("profile.zig").Layout;
 
 pub const Options = struct {
     /// Categories whose rows are collected into `BlockResult.categories`.
     /// Borrowed for the duration of the call.
     categories: ?*const Selection = null,
+    /// How block keys are formed.
+    layout: Layout = .entry,
 };
 
 pub const Field = union(enum) {
@@ -98,9 +101,10 @@ pub const BlockResult = struct {
     allocator: std.mem.Allocator,
     /// The data block name as written.
     name: []u8,
-    /// The entry key: `name` with ASCII letters lower-cased, the folding the
-    /// parser compares block names with.
-    pdbid: []u8,
+    /// The block key. In the entry layout it is `name` with ASCII letters
+    /// lower-cased, the folding the parser compares block names with; in the
+    /// chem layout it is `name` as written.
+    key: []u8,
     atom_summary: ?atom_site.Result,
     metadata_summary: metadata.Result,
     /// Rows of the selected categories; empty without a selection.
@@ -109,7 +113,7 @@ pub const BlockResult = struct {
     pub fn deinit(self: *BlockResult) void {
         self.categories.deinit();
         self.metadata_summary.deinit();
-        self.allocator.free(self.pdbid);
+        self.allocator.free(self.key);
         self.allocator.free(self.name);
         self.* = undefined;
     }
@@ -482,7 +486,7 @@ const LoopContext = struct {
 const BlockBuilder = struct {
     allocator: std.mem.Allocator,
     name: ?[]u8,
-    pdbid: ?[]u8,
+    key: ?[]u8,
     /// Retained until the block ends, when the composition summary joins
     /// every `struct_asym` row to its entity.
     entities: std.ArrayListUnmanaged(EntityRow) = .empty,
@@ -515,16 +519,19 @@ const BlockBuilder = struct {
     fn init(allocator: std.mem.Allocator, name: []const u8, options: Options) !BlockBuilder {
         const owned_name = try allocator.dupe(u8, name);
         errdefer allocator.free(owned_name);
-        const pdbid = try std.ascii.allocLowerString(allocator, name);
-        errdefer allocator.free(pdbid);
+        const key = switch (options.layout) {
+            .entry => try std.ascii.allocLowerString(allocator, name),
+            .chem => try allocator.dupe(u8, name),
+        };
+        errdefer allocator.free(key);
         return .{
             .allocator = allocator,
             .name = owned_name,
-            .pdbid = pdbid,
+            .key = key,
             .atom_accumulator = atom_site.Accumulator.init(allocator),
             .metadata_accumulator = metadata.Accumulator.init(allocator),
             .categories = if (options.categories) |selection|
-                try category_rows.Collector.init(allocator, selection, pdbid)
+                try category_rows.Collector.init(allocator, selection, key)
             else
                 null,
         };
@@ -533,7 +540,7 @@ const BlockBuilder = struct {
     fn deinit(self: *BlockBuilder) void {
         if (self.categories) |*categories| categories.deinit();
         if (self.name) |name| self.allocator.free(name);
-        if (self.pdbid) |pdbid| self.allocator.free(pdbid);
+        if (self.key) |key| self.allocator.free(key);
         for (self.entities.items) |*entity| entity.deinit(self.allocator);
         self.entities.deinit(self.allocator);
         for (self.struct_asym.items) |*asym| asym.deinit(self.allocator);
@@ -767,13 +774,13 @@ const BlockBuilder = struct {
         errdefer categories.deinit();
         const name = self.name.?;
         self.name = null;
-        const pdbid = self.pdbid.?;
-        self.pdbid = null;
+        const key = self.key.?;
+        self.key = null;
 
         return .{
             .allocator = self.allocator,
             .name = name,
-            .pdbid = pdbid,
+            .key = key,
             .atom_summary = if (self.saw_atom_site) self.atom_accumulator.result() else null,
             .metadata_summary = metadata_summary,
             .categories = categories,
@@ -1255,7 +1262,7 @@ test "multiple blocks return independent owned results" {
     try std.testing.expectEqual(@as(u64, 1), two.water_row_count);
 }
 
-test "the entry key lower-cases ASCII letters only and category tuples carry it" {
+test "the block key lower-cases ASCII letters only in the entry layout and category tuples carry it" {
     // `\xc3\x89` is U+00C9; its lower-case form would be `\xc3\xa9`.
     const input = "data_1AbC_Z9\xc3\x89\n_entity.id 1\nloop_\n_struct_asym.id\nA\nB\n";
     var selection = Selection.none;
@@ -1272,14 +1279,14 @@ test "the entry key lower-cases ASCII letters only and category tuples carry it"
 
     const block = &results.blocks[0];
     try std.testing.expectEqualStrings("1AbC_Z9\xc3\x89", block.name);
-    try std.testing.expectEqualStrings("1abc_z9\xc3\x89", block.pdbid);
+    try std.testing.expectEqualStrings("1abc_z9\xc3\x89", block.key);
 
     try std.testing.expectEqual(@as(usize, 2), block.categories.tables.len);
     for (block.categories.tables) |*table| {
         var rows = table.reader();
         var row_count: u64 = 0;
         while (rows.nextRow()) |field_count| : (row_count += 1) {
-            try std.testing.expectEqualStrings(block.pdbid, rows.nextField().?);
+            try std.testing.expectEqualStrings(block.key, rows.nextField().?);
             for (1..field_count) |_| _ = rows.nextField();
         }
         try std.testing.expectEqual(table.row_count, row_count);
@@ -1290,7 +1297,18 @@ test "the entry key lower-cases ASCII letters only and category tuples carry it"
     var plain = try expectResults(try ingestReader(std.testing.allocator, &plain_reader, "plain.cif"));
     defer plain.deinit();
     try std.testing.expectEqualStrings("UPPER", plain.blocks[0].name);
-    try std.testing.expectEqualStrings("upper", plain.blocks[0].pdbid);
+    try std.testing.expectEqualStrings("upper", plain.blocks[0].key);
+
+    // The chem layout keeps the name as written.
+    var chem_reader = std.Io.Reader.fixed("data_PRDCC_000001\n_chem_comp.id PRD_000001\n");
+    var chem = try expectResults(try ingestReaderWithOptions(
+        std.testing.allocator,
+        &chem_reader,
+        "chem.cif",
+        .{ .categories = &selection, .layout = .chem },
+    ));
+    defer chem.deinit();
+    try std.testing.expectEqualStrings("PRDCC_000001", chem.blocks[0].key);
 }
 
 test "parser and typed summary diagnostics have distinct outcome tags" {
