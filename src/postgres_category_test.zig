@@ -519,6 +519,41 @@ test "a relation named like a selected category is never adopted" {
     try std.testing.expectError(error.IncompleteSchema, zmine.postgres.createSchema(&conn, .entry, &without));
 }
 
+test "a chem schema maps PRDs to components and drops cleanly" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-chem-view-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_chem_view", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_chem_view cascade", .{}) catch |err|
+            std.debug.panic("failed to remove chem view test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_chem_view", .{});
+    const selection = try select(&.{ "chem_comp", "pdbx_reference_molecule" });
+    try zmine.postgres.createSchema(&conn, .chem, &selection);
+    _ = try conn.exec(
+        \\insert into chem_comp (block_id, id) values
+        \\    ('PRDCC_000001', 'PRD_000001'), ('0G6', '0G6');
+        \\insert into pdbx_reference_molecule (block_id, prd_id, chem_comp_id) values
+        \\    ('PRD_000001', 'PRD_000001', null), ('PRD_000020', 'PRD_000020', '0G6')
+    , .{});
+    try expectCount(&conn, "select count(*) from zmine_prd_component where prd_id = 'PRD_000001' and comp_id = 'PRD_000001' and via = 'prdcc'", 1);
+    try expectCount(&conn, "select count(*) from zmine_prd_component where prd_id = 'PRD_000020' and comp_id = '0G6' and via = 'ccd'", 1);
+    try expectCount(&conn, "select count(*) from zmine_prd_component", 2);
+
+    try zmine.postgres.dropSchema(&conn);
+    try expectCount(&conn,
+        \\select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        \\where n.nspname = current_schema() and c.relkind in ('r', 'v')
+    , 0);
+
+    // Without both categories there is nothing to map and no view.
+    const without = try select(&.{"chem_comp"});
+    try zmine.postgres.createSchema(&conn, .chem, &without);
+    try expectCount(&conn, "select count(*) from pg_views where viewname = 'zmine_prd_component' and schemaname = current_schema()", 0);
+}
+
 test "a layout from before category selections is reported by its version" {
     const allocator = std.testing.allocator;
     var conn = try openConnection(allocator, "zmine-category-old-layout-test");

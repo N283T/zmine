@@ -322,3 +322,9 @@ CIF
     [[ $(count "select count(*) from unnest(string_to_array((select categories from zmine_schema_metadata), ',')) as t where (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I', t), false, true, '')))[1]::text::bigint > 0") == 33 ]] || fail
     [[ $(count "select string_agg(block_id || ':' || occurrences, ',' order by block_id) from zmine_import_warning where code = 'invalid_date'") == '3PX:1,TH5:3' ]] || fail
 ) || fail
+
+# Every PRD of the chem fixtures resolves to its component definitions.
+(
+    export PGDATABASE=zmine_chem_fixtures
+    [[ $(psql -X -Atqc "select string_agg(prd_id || ':' || comp_id || ':' || via, ',' order by prd_id, via) from zmine_prd_component") == 'PRD_000001:PRD_000001:prdcc,PRD_000020:0G6:ccd,PRD_002386:EIZ:ccd,PRD_002386:PRD_002386:prdcc' ]] || fail
+) || fail
