@@ -23,6 +23,7 @@ const usage =
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace]
+    \\  zmine import-smiles FILE [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
     \\
@@ -39,6 +40,8 @@ const usage =
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all
+    \\  import-smiles    Replace a chem schema's canonical SMILES with the records
+    \\                   of FILE, written by tools/chem/ccd_smiles.py
     \\  profile show     Print one fully resolved profile as compact JSON
     \\  survey           Total the categories, items, and unstorable values of a manifest
     \\
@@ -112,6 +115,7 @@ pub fn main(init: std.process.Init) !u8 {
         .profile_show => |show| runProfileShow(init, show),
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
+        .import_smiles => |request| runImportSmiles(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
     };
 }
@@ -226,6 +230,63 @@ fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layo
 }
 
 const max_selection_bytes = 1024 * 1024;
+const max_smiles_bytes = 1024 * 1024 * 1024;
+
+fn runImportSmiles(init: std.process.Init, request: cli.ImportSmilesRequest) !u8 {
+    const path = request.path;
+    const text = std.Io.Dir.cwd().readFileAlloc(init.io, path, init.gpa, .limited(max_smiles_bytes)) catch |err| {
+        if (err == error.OutOfMemory) {
+            try writeInternalFailure(init.io, err);
+            return Exit.internal;
+        }
+        const message = try std.fmt.allocPrint(init.gpa, "error: smiles: {s}: read failed ({s})\n", .{ path, @errorName(err) });
+        defer init.gpa.free(message);
+        try writeStderr(init.io, message);
+        return Exit.input_error;
+    };
+    defer init.gpa.free(text);
+    var file = switch (try zmine.smiles.parse(init.gpa, text)) {
+        .file => |value| value,
+        .failure => |failure| {
+            const message = try std.fmt.allocPrint(
+                init.gpa,
+                "error: smiles: {s}:{d}: {s}\n",
+                .{ path, failure.line, @tagName(failure.reason) },
+            );
+            defer init.gpa.free(message);
+            try writeStderr(init.io, message);
+            return Exit.data_error;
+        },
+    };
+    defer file.deinit();
+
+    const connection = connectionOptions(init, path) catch |err| {
+        try writeDatabaseFailure(init.io, path, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
+        try writeDatabaseFailure(init.io, path, err, null);
+        return Exit.database_error;
+    };
+    defer conn.deinit();
+    if (request.schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
+        try writeDatabaseFailure(init.io, path, err, &conn);
+        return Exit.database_error;
+    };
+    const receipt = zmine.postgres.importSmiles(&conn, path, &file) catch |err| {
+        try writeDatabaseFailure(init.io, path, err, &conn);
+        return Exit.database_error;
+    };
+    const json = try std.fmt.allocPrint(
+        init.gpa,
+        "{{\"import_id\":{d},\"source\":{f},\"records\":{d}}}\n",
+        .{ receipt.import_id, std.json.fmt(path, .{}), receipt.records },
+    );
+    defer init.gpa.free(json);
+    try writeStdout(init.io, json);
+    return Exit.success;
+}
 
 fn runProfileShow(init: std.process.Init, show: cli.ProfileShow) !u8 {
     const resolved = profile.resolve(show.name) catch {

@@ -36,6 +36,12 @@ pub const ProfileShow = struct {
     categories_path: ?[]const u8 = null,
 };
 
+pub const ImportSmilesRequest = struct {
+    path: []const u8,
+    /// As `Request.schema`.
+    schema: ?[]const u8 = null,
+};
+
 pub const SurveyRequest = struct {
     manifest: []const u8,
     jobs: usize = batch.default_jobs,
@@ -47,6 +53,7 @@ pub const Command = union(enum) {
     profile_show: ProfileShow,
     inspect: Request,
     load: Request,
+    import_smiles: ImportSmilesRequest,
     survey: SurveyRequest,
 };
 
@@ -115,6 +122,30 @@ pub fn parse(args: []const []const u8) ParseResult {
             }
         }
         return .{ .command = .{ .profile_show = show } };
+    }
+    if (std.mem.eql(u8, first, "import-smiles")) {
+        var path: ?[]const u8 = null;
+        var schema: ?[]const u8 = null;
+        var index: usize = 1;
+        while (index < args.len) : (index += 1) {
+            const argument = args[index];
+            if (std.mem.eql(u8, argument, "--schema")) {
+                if (schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+                if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+                index += 1;
+                schema = args[index];
+            } else if (std.mem.startsWith(u8, argument, "-")) {
+                return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
+            } else if (path != null) {
+                return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+            } else {
+                path = argument;
+            }
+        }
+        return .{ .command = .{ .import_smiles = .{
+            .path = path orelse return .{ .failure = .{ .kind = .missing_path } },
+            .schema = schema,
+        } } };
     }
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
@@ -582,6 +613,21 @@ test "argument parser accepts a target schema for load only" {
     try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
     const missing = [_][]const u8{ "load", "entry.cif", "--schema" };
     try std.testing.expectEqual(.missing_option_value, parse(&missing).failure.kind);
+}
+
+test "argument parser accepts one SMILES file and a target schema" {
+    const args = [_][]const u8{ "import-smiles", "smiles.jsonl", "--schema", "chem" };
+    const request = parse(&args).command.import_smiles;
+    try std.testing.expectEqualStrings("smiles.jsonl", request.path);
+    try std.testing.expectEqualStrings("chem", request.schema.?);
+    const plain = [_][]const u8{ "import-smiles", "smiles.jsonl" };
+    try std.testing.expectEqual(null, parse(&plain).command.import_smiles.schema);
+    const missing = [_][]const u8{"import-smiles"};
+    try std.testing.expectEqual(.missing_path, parse(&missing).failure.kind);
+    const extra = [_][]const u8{ "import-smiles", "a", "b" };
+    try std.testing.expectEqual(.extra_argument, parse(&extra).failure.kind);
+    const unknown = [_][]const u8{ "import-smiles", "a", "--jobs", "2" };
+    try std.testing.expectEqual(.unknown_argument, parse(&unknown).failure.kind);
 }
 
 test "argument parser accepts a survey of a manifest only" {

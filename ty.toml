@@ -1,0 +1,8 @@
+# gemmi and RDKit are compiled extension modules without type stubs, so ty
+# cannot see their attributes. Check tools/chem with the chem environment:
+#   ty check --python .pixi/envs/chem/bin/python tools
+[[overrides]]
+include = ["tools/chem/**"]
+
+[overrides.rules]
+unresolved-attribute = "ignore"

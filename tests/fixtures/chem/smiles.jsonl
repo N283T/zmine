@@ -1,0 +1,8 @@
+{"type":"chem_smiles_header","schema_version":1,"tool":"zmine tools/chem/ccd_smiles.py","rdkit_version":"2025.09.6","ccd2rdmol_version":"0.2.2","gemmi_version":"0.7.5","sources":[{"path":"tests/fixtures/chem/components.cif","sha256":"e570e18d0a128c0a87ccdb411b3778c601a68f5cf4748b1dc90ae3dec4cb7b47"},{"path":"tests/fixtures/chem/prdcc.cif","sha256":"8ceedccc077d8fd605a7f0bb9543f2caf2d3d6ed0073c41ca1feb717d826070a"}]}
+{"type":"chem_smiles","block_id":"0G6","comp_id":"0G6","canonical_smiles":"NC(=[NH2+])NCCCC(NC(=O)C1CCCN1C(=O)C(N)Cc1ccccc1)C(O)CCl","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"3PX","comp_id":"3PX","canonical_smiles":"CC(C)OC1CCNC1C(=O)O","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"ALA","comp_id":"ALA","canonical_smiles":"CC(N)C(=O)O","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"EIZ","comp_id":"EIZ","canonical_smiles":"CC(C)(C)OC(=O)Nc1sc(-c2ccccc2)cc1C(=O)NCCO","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"TH5","comp_id":"TH5","canonical_smiles":"CC(=O)OC(C)C(N)C(=O)O","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"PRDCC_000001","comp_id":"PRD_000001","canonical_smiles":"Cc1c2oc3c(C)ccc(C(=O)NC4C(=O)NC(C(C)C)C(=O)N5CCCC5C(=O)N(C)CC(=O)N(C)C(C(C)C)C(=O)OC4C)c3nc-2c(C(=O)NC2C(=O)NC(C(C)C)C(=O)N3CCCC3C(=O)N(C)CC(=O)N(C)C(C(C)C)C(=O)OC2C)c(N)c1=O","sanitized":true,"error":null}
+{"type":"chem_smiles","block_id":"PRDCC_002386","comp_id":"PRD_002386","canonical_smiles":"CCCCC(NC(=O)C(CC(C)C)NC(=O)OCc1ccccc1)C(O)S(=O)(=O)O","sanitized":true,"error":null}

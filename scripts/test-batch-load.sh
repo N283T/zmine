@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|16' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|17' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -346,4 +346,32 @@ CIF
     set -e
     [[ $inspect_status -eq 2 ]] || fail
     grep -q -- '--schema is only valid with load' "$work/schema-inspect.error" || fail
+) || fail
+
+# import-smiles replaces a chem schema's canonical SMILES with the records of
+# tools/chem/ccd_smiles.py (tests/fixtures/chem/smiles.jsonl).
+(
+    export PGDATABASE=zmine_two_schemas
+    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema 'Chem Ref' >"$work/smiles.out"
+    grep -q '"records":7}' "$work/smiles.out" || fail
+    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema 'Chem Ref' >/dev/null
+    count() { psql -X -Atqc "$1"; }
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles") == 7 ]] || fail
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles_import") == 2 ]] || fail
+    [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = 'ALA'") == 'CC(N)C(=O)O' ]] || fail
+    [[ $(count "select header ->> 'ccd2rdmol_version' from \"Chem Ref\".zmine_chem_smiles_import order by import_id desc limit 1") == '0.2.2' ]] || fail
+    [[ $(count "select s.canonical_smiles from \"Chem Ref\".zmine_prd_component p join \"Chem Ref\".zmine_chem_smiles s on s.comp_id = p.comp_id where p.prd_id = 'PRD_000020'") == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'")" ]] || fail
+
+    set +e
+    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema pdb >/dev/null 2>"$work/smiles-entry.error"
+    entry_status=$?
+    printf '{"type":"chem_smiles_header","schema_version":1}\n{"type":"chem_smiles"}\n' >"$work/bad.jsonl"
+    ./zig-out/bin/zmine import-smiles "$work/bad.jsonl" --schema 'Chem Ref' >/dev/null 2>"$work/smiles-bad.error"
+    bad_status=$?
+    set -e
+    [[ $entry_status -eq 5 ]] || fail
+    grep -q 'LayoutMismatch' "$work/smiles-entry.error" || fail
+    [[ $bad_status -eq 4 ]] || fail
+    grep -q 'bad.jsonl:2: invalid_record' "$work/smiles-bad.error" || fail
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles") == 7 ]] || fail
 ) || fail

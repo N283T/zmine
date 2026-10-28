@@ -15,6 +15,7 @@ zmine inspect PATH [--profile NAME]
 zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
 zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace]
+zmine import-smiles FILE [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 ```
@@ -120,6 +121,17 @@ Compression is detected from a case-insensitive `.gz` suffix or gzip magic
 bytes. A successful gzip run validates the member footer and physical end of
 the compressed stream so truncation, concatenated members, and trailing bytes
 are not silently accepted. Multi-member gzip support is deferred.
+
+## SMILES import
+
+`import-smiles FILE` reads the JSON Lines that `tools/chem/ccd_smiles.py`
+writes and, in one transaction, replaces every row of `zmine_chem_smiles`
+in the target schema, which must be a chem layout; see
+[`CHEM_DOMAIN.md`](CHEM_DOMAIN.md#smiles). `--schema` works as for `load`.
+Success prints `{"import_id":N,"source":"FILE","records":N}`. A file that
+cannot be read exits 3; a missing or unknown header, a malformed record, or
+a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
+that is not a chem layout exits 5 with `LayoutMismatch`.
 
 ## Survey
 
