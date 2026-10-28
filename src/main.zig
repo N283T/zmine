@@ -19,10 +19,10 @@ const usage =
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
     \\  zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME]
-    \\      [--on-conflict error|replace]
+    \\      [--on-conflict error|replace|sync]
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
-    \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace]
+    \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
     \\  zmine import-smiles FILE [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
@@ -37,7 +37,8 @@ const usage =
     \\                   chem-v1 for the chemistry reference data)
     \\  --schema NAME    Load into PostgreSQL schema NAME, created if missing
     \\                   (default: the connection's current schema)
-    \\  --on-conflict P  Load duplicate policy: error (default) or replace
+    \\  --on-conflict P  Load duplicate policy: error (default), replace, or sync
+    \\                   (chem only: write changed blocks, delete vanished ones)
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all
     \\  import-smiles    Replace a chem schema's canonical SMILES with the records
@@ -366,13 +367,15 @@ fn runLoadPath(
 
     const message = std.fmt.allocPrint(
         init.gpa,
-        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"warnings\":{d}}}\n",
+        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"blocks_unchanged\":{d},\"blocks_deleted\":{d},\"warnings\":{d}}}\n",
         .{
             receipt.run_id,
             std.json.fmt(path, .{}),
             std.json.fmt(profile_name, .{}),
             std.json.fmt(conflictPolicyName(conflict_policy), .{}),
             receipt.blocks_loaded,
+            receipt.blocks_unchanged,
+            receipt.blocks_deleted,
             receipt.warnings,
         },
     ) catch |err| {
@@ -625,9 +628,8 @@ fn runLoadBatch(
                             init,
                             entry,
                             null,
-                            0,
+                            .{ .run_id = 0, .blocks_loaded = 0, .warnings = 0 },
                             results.blocks.len,
-                            0,
                             profile_name,
                             conflict_name,
                         );
@@ -640,21 +642,20 @@ fn runLoadBatch(
                             init,
                             entry,
                             block_result.name,
-                            "loaded",
+                            if (conflict_policy == .sync) "synced" else "loaded",
                             receipt.run_id,
                             profile_name,
                             conflict_name,
                         );
                     }
-                    summary.blocks_processed += receipt.blocks_loaded;
+                    summary.blocks_processed += results.blocks.len;
                     summary.succeeded += 1;
                     try writeBatchLoadResult(
                         init,
                         entry,
                         receipt.run_id,
-                        receipt.blocks_loaded,
+                        receipt,
                         0,
-                        receipt.warnings,
                         profile_name,
                         conflict_name,
                     );
@@ -837,15 +838,18 @@ const LoadResult = struct {
     blocks_failed: usize,
     /// Warnings stored for the run; zero when nothing was loaded.
     warnings: usize,
+    /// Blocks `--on-conflict sync` found equal and left alone.
+    blocks_unchanged: usize = 0,
+    /// Blocks of the source that `--on-conflict sync` deleted.
+    blocks_deleted: usize = 0,
 };
 
 fn writeBatchLoadResult(
     init: std.process.Init,
     entry: batch.Entry,
     run_id: ?i64,
-    loaded: usize,
+    receipt: zmine.postgres.ImportReceipt,
     failed: usize,
-    warnings: usize,
     profile_name: []const u8,
     on_conflict: []const u8,
 ) !void {
@@ -855,9 +859,11 @@ fn writeBatchLoadResult(
         .run_id = run_id,
         .profile = profile_name,
         .on_conflict = on_conflict,
-        .blocks_loaded = loaded,
+        .blocks_loaded = receipt.blocks_loaded,
+        .blocks_unchanged = receipt.blocks_unchanged,
+        .blocks_deleted = receipt.blocks_deleted,
         .blocks_failed = failed,
-        .warnings = warnings,
+        .warnings = receipt.warnings,
     }, .{});
     defer init.gpa.free(json);
     try writeStdout(init.io, json);
@@ -903,6 +909,7 @@ fn postgresPolicy(policy: cli.ConflictPolicy) zmine.postgres.ConflictPolicy {
     return switch (policy) {
         .@"error" => .@"error",
         .replace => .replace,
+        .sync => .sync,
     };
 }
 
@@ -910,6 +917,7 @@ fn conflictPolicyName(policy: cli.ConflictPolicy) []const u8 {
     return switch (policy) {
         .@"error" => "error",
         .replace => "replace",
+        .sync => "sync",
     };
 }
 

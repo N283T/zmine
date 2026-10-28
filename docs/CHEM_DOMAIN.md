@@ -387,5 +387,13 @@ join chem.zmine_chem_mol m on m.comp_id = any (c.comp_ids)
 where c.source = 'prd' and m.mol @> 'c1ccc2ccccc2c1'::mol;
 ```
 
-Not in the minimal version: incremental updates. The standalone ZBioKit
-tool for the SMILES step is the owner's, outside this repository.
+### Updating
+
+`zmine load FILE --profile chem-v1 --schema chem --on-conflict sync` brings
+the blocks from `FILE` up to date: unchanged blocks are left alone,
+changed and new ones written, vanished ones deleted. On the CCD a sync with
+no change takes 6.5 s, against 48 s for `replace`. Rerun `ccd_smiles.py`
+and `import-smiles` afterwards; the SMILES import replaces all rows.
+
+The standalone ZBioKit tool for the SMILES step is the owner's, outside
+this repository.

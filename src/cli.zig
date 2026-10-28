@@ -16,6 +16,7 @@ pub const Input = union(enum) {
 pub const ConflictPolicy = enum {
     @"error",
     replace,
+    sync,
 };
 
 pub const Request = struct {
@@ -237,6 +238,8 @@ pub fn parse(args: []const []const u8) ParseResult {
                 .@"error"
             else if (std.mem.eql(u8, value, "replace"))
                 .replace
+            else if (std.mem.eql(u8, value, "sync"))
+                .sync
             else
                 return .{ .failure = .{ .kind = .invalid_conflict_policy, .value = value } };
         }
