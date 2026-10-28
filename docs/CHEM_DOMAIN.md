@@ -243,9 +243,10 @@ families, 23,049 models), no failure, and two `invalid_date` warnings
 one input whose rows are all held until its transaction; nothing is done
 about that yet. The first attempt failed on the audit key of those two
 components, which is why `pdbx_chem_comp_audit` has no primary key in a
-chem layout (decision list above). Ingest still computes the entry
-summaries of chem blocks, which the sink drops; that is 8.5 s of CPU across
-the whole load.
+chem layout (decision list above). That load used 8.5 s of user CPU in
+all; ingest also computed the entry summaries of chem blocks, which the sink
+dropped. Since ingest no longer summarizes chem blocks, the same load uses
+7.7 s of user CPU and takes 34 seconds.
 
 With schema version 17 the same load into `--schema chem` took 35.4
 seconds, and importing the SMILES 0.25 seconds; the database is 1.1 GB.

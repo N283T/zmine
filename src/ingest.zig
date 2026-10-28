@@ -833,6 +833,9 @@ pub fn ingestReaderWithOptions(
     defer if (current) |*block| block.deinit();
     var loop = LoopContext.init(allocator);
     defer loop.deinit();
+    // Chem blocks carry no entry summaries, so their values only reach the
+    // category collector.
+    const summarize = options.layout.summarizes();
 
     while (true) {
         const maybe_event = parser.next() catch |err| switch (err) {
@@ -846,11 +849,22 @@ pub fn ingestReaderWithOptions(
                 std.debug.assert(current == null);
                 current = try BlockBuilder.init(allocator, block.bytes, options);
             },
-            .scalar_item => |item| try current.?.acceptScalar(item),
+            .scalar_item => |item| if (summarize) {
+                try current.?.acceptScalar(item);
+            } else if (current.?.categories) |*categories| {
+                try categories.acceptScalar(item);
+            },
             .loop_start => |start| {
-                const projection = try loop.configure(start.headers);
+                const projection = if (summarize)
+                    try loop.configure(start.headers)
+                else
+                    try allocator.alloc(bool, start.headers.len);
                 defer allocator.free(projection);
-                current.?.markMetadataHeaders(start.headers);
+                if (summarize) {
+                    current.?.markMetadataHeaders(start.headers);
+                } else {
+                    @memset(projection, false);
+                }
                 if (current.?.categories) |*categories| {
                     try categories.configureLoop(start.headers, projection);
                 }
@@ -860,10 +874,10 @@ pub fn ingestReaderWithOptions(
                 };
             },
             .loop_value => |value| {
-                try loop.acceptValue(value);
+                if (summarize) try loop.acceptValue(value);
                 if (current.?.categories) |*categories| try categories.acceptLoopValue(value);
             },
-            .loop_row_end => current.?.finishRow(&loop) catch |err| switch (err) {
+            .loop_row_end => if (summarize) current.?.finishRow(&loop) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.InvalidInteger, error.InvalidAltlocId, error.InvalidAsymId, error.InvalidFloat => {
                     const diagnostic = current.?.atom_accumulator.diagnostic().?;
@@ -1309,6 +1323,32 @@ test "the block key lower-cases ASCII letters only in the entry layout and categ
     ));
     defer chem.deinit();
     try std.testing.expectEqualStrings("PRDCC_000001", chem.blocks[0].key);
+}
+
+test "the chem layout collects categories without summarizing" {
+    // An `atom_site` value the summary would reject, and an entity it would
+    // count, are left alone in the chem layout.
+    const input = "data_00A\n_entity.id 1\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 not-a-number\n" ++
+        "loop_\n_chem_comp_atom.comp_id\n_chem_comp_atom.atom_id\n00A C1\n00A C2\n";
+    var selection = Selection.none;
+    try selection.add("chem_comp_atom");
+
+    var entry_reader = std.Io.Reader.fixed(input);
+    const entry = try ingestReaderWithOptions(std.testing.allocator, &entry_reader, "e.cif", .{ .categories = &selection });
+    try std.testing.expect(entry == .summary_diagnostic);
+
+    var chem_reader = std.Io.Reader.fixed(input);
+    var chem = try expectResults(try ingestReaderWithOptions(
+        std.testing.allocator,
+        &chem_reader,
+        "c.cif",
+        .{ .categories = &selection, .layout = .chem },
+    ));
+    defer chem.deinit();
+    const block = &chem.blocks[0];
+    try std.testing.expectEqual(null, block.atom_summary);
+    try std.testing.expectEqual(@as(usize, 1), block.categories.tables.len);
+    try std.testing.expectEqual(@as(u64, 2), block.categories.tables[0].row_count);
 }
 
 test "parser and typed summary diagnostics have distinct outcome tags" {
