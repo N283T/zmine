@@ -33,11 +33,6 @@ pub const Table = struct {
     pub fn reader(self: *const Table) Reader {
         return .{ .bytes = self.bytes };
     }
-
-    fn deinit(self: *Table, allocator: std.mem.Allocator) void {
-        allocator.free(self.items);
-        allocator.free(self.bytes);
-    }
 };
 
 /// Sequential decoder for a table's tuples.
@@ -82,8 +77,14 @@ pub const Issue = struct {
 
 pub const BlockRows = struct {
     allocator: std.mem.Allocator,
-    /// Ordered by category, then by first appearance in the block.
+    /// Ordered by category, then by first appearance in the block. Their
+    /// `items` and `bytes` live in `storage`.
     tables: []Table,
+    /// One allocation for every table's items and tuples. A block with tens
+    /// of small tables would otherwise hold tens of allocations, each
+    /// rounded up to its allocator size class; over the CCD's 49,613 blocks
+    /// that rounding was about 40% of the retained memory.
+    storage: []align(@alignOf(u16)) u8,
     issues: []Issue,
     /// Data names the catalog does not define, once per scalar item or loop
     /// header that used them. Names of a category that is in the catalog but
@@ -91,11 +92,11 @@ pub const BlockRows = struct {
     unknown_items: [][]u8,
 
     pub fn empty(allocator: std.mem.Allocator) BlockRows {
-        return .{ .allocator = allocator, .tables = &.{}, .issues = &.{}, .unknown_items = &.{} };
+        return .{ .allocator = allocator, .tables = &.{}, .storage = &.{}, .issues = &.{}, .unknown_items = &.{} };
     }
 
     pub fn deinit(self: *BlockRows) void {
-        for (self.tables) |*table| table.deinit(self.allocator);
+        self.allocator.free(self.storage);
         self.allocator.free(self.tables);
         for (self.issues) |issue| self.allocator.free(issue.example);
         self.allocator.free(self.issues);
@@ -282,22 +283,38 @@ pub const Collector = struct {
         }.lessThan);
 
         const tables = try self.allocator.alloc(Table, self.loops.items.len);
-        var built: usize = 0;
-        errdefer {
-            for (tables[0..built]) |*table| table.deinit(self.allocator);
-            self.allocator.free(tables);
+        errdefer self.allocator.free(tables);
+        var item_count: usize = 0;
+        var byte_count: usize = 0;
+        for (self.loops.items) |builder| {
+            item_count += builder.items.items.len;
+            byte_count += builder.bytes.items.len;
         }
+        const storage = try self.allocator.alignedAlloc(
+            u8,
+            .of(u16),
+            item_count * @sizeOf(u16) + byte_count,
+        );
+        errdefer self.allocator.free(storage);
+        const all_items: []u16 = @ptrCast(storage[0 .. item_count * @sizeOf(u16)]);
+        const all_bytes = storage[item_count * @sizeOf(u16) ..];
+        var item_offset: usize = 0;
+        var byte_offset: usize = 0;
         for (self.loops.items, tables) |*builder, *table| {
-            const items = try builder.items.toOwnedSlice(self.allocator);
-            errdefer self.allocator.free(items);
+            const items = all_items[item_offset..][0..builder.items.items.len];
+            @memcpy(items, builder.items.items);
+            item_offset += items.len;
+            const bytes = all_bytes[byte_offset..][0..builder.bytes.items.len];
+            @memcpy(bytes, builder.bytes.items);
+            byte_offset += bytes.len;
             table.* = .{
                 .category = builder.category,
                 .items = items,
                 .row_count = builder.row_count,
-                .bytes = try builder.bytes.toOwnedSlice(self.allocator),
+                .bytes = bytes,
             };
-            built += 1;
         }
+        for (self.loops.items) |*builder| builder.deinit(self.allocator);
         self.loops.clearRetainingCapacity();
 
         const issues = try self.issues.toOwnedSlice(self.allocator);
@@ -308,6 +325,7 @@ pub const Collector = struct {
         return .{
             .allocator = self.allocator,
             .tables = tables,
+            .storage = storage,
             .issues = issues,
             .unknown_items = try self.unknown_items.toOwnedSlice(self.allocator),
         };

@@ -261,7 +261,8 @@ decided.
    the view `zmine_compound` lists every CCD component and PRD once with
    its SMILES. Left out on purpose: RDKit cartridge search, incremental
    updates, and the standalone ZBioKit tool.
-   The CCD load holds 1.36 GB at its peak.
+   The CCD is one input held until its transaction commits: 829 MB at its
+   peak for 608 MiB of tuples.
 4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
