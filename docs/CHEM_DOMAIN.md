@@ -1,7 +1,7 @@
 # Chemistry reference data
 
 Status: **direction decided with the owner on 2026-10-28; minimal version
-in progress (steps 1 to 3 done)**.
+implemented**.
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -228,15 +228,8 @@ Each step is one pull request and ends with the tests passing.
    source as fixtures.
 3. **Views.** Done. `zmine_prd_component (prd_id, comp_id, via)` maps PRDs
    to their component definitions as in decision 4; see "Querying" below.
-4. **The SMILES step.** A Python script under `tools/chem/`, in its own
-   Pixi environment with RDKit, gemmi, and `ccd2rdmol`, writes the
-   component records as JSONL. `zmine chem import-smiles FILE` loads them
-   into `zmine_chem_smiles (comp_id, canonical_smiles, sanitized, error,
-   rdkit_version, ccd2rdmol_version)` with an import run as provenance. Its
-   output is compared with `pdb-mine-builder`'s `canonical_smiles` on the
-   whole CCD.
-5. **A full load and a record.** Load the current mirror files, report time,
-   size, and warnings in `MIRROR_SMOKE.md`, and update the handoff.
+4. **The SMILES step.** Done in schema version 17; see "SMILES" below.
+5. **A full load and a record.** Done; see "Full load" below.
 
 ### Full load
 
@@ -252,6 +245,11 @@ components, which is why `pdbx_chem_comp_audit` has no primary key in a
 chem layout (decision list above). Ingest still computes the entry
 summaries of chem blocks, which the sink drops; that is 8.5 s of CPU across
 the whole load.
+
+With schema version 17 the same load into `--schema chem` took 35.4
+seconds, and importing the SMILES 0.25 seconds; the database is 1.1 GB.
+Every `chem_comp` block and every component that `zmine_prd_component`
+names has a SMILES row.
 
 ## Querying
 
@@ -299,6 +297,36 @@ where d.comp_id in (
 
 For `6lu7` the third query returns `PRD_002214`, a polymer PRD, defined by
 its PRDCC component.
+
+## SMILES
+
+`tools/chem/ccd_smiles.py` runs in the Pixi environment `chem` (Python
+3.12, RDKit 2025.09, gemmi 0.7, `ccd2rdmol` 0.2.2; `ccd2rdmol` 0.2.2
+requires RDKit below 2026). For every block of the CCD-format files it is
+given, it builds the molecule from the atoms and bonds with `ccd2rdmol`
+(sanitized, no conformers) and writes RDKit's canonical SMILES, keeping the
+SMILES when sanitization fails, exactly as `pdb-mine-builder` does. It
+writes JSON Lines: a header with the tool and library versions and the
+inputs with their SHA-256, then one record per block. `zmine import-smiles`
+replaces the SMILES of a chem schema with one file's records in one
+transaction:
+
+```sh
+pixi run -e chem chem-smiles components.cif.gz prdcc-all.cif.gz > smiles.jsonl
+zmine import-smiles smiles.jsonl --schema chem
+```
+
+The records go to `zmine_chem_smiles (block_id, comp_id, canonical_smiles,
+sanitized, error, import_id)` and each import's header to
+`zmine_chem_smiles_import`. They join to `chem_comp` on `block_id` and to
+`zmine_prd_component` on `comp_id`.
+
+On the mirror files of 2026-02-28 the tool took 11.5 seconds for 50,415
+components (49,613 CCD and 802 PRDCC). Every component has a SMILES; 266
+did not sanitize, and one sanitized with an error message. All 50,415
+SMILES are identical to those of `pdb-mine-builder`'s
+`generate_canonical_smiles` with the same library versions on the same
+blocks. The import took 0.25 seconds.
 
 Not in the minimal version: a unified compound table across CCD and PRD
 beyond the view, search with the RDKit cartridge, incremental updates, and

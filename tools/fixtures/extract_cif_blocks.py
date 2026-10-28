@@ -33,5 +33,5 @@ def main(source, output, names):
 
 if __name__ == "__main__":
     if len(sys.argv) < 4:
-        sys.exit(__doc__.strip().splitlines()[-3])
+        sys.exit("usage: extract_cif_blocks.py SOURCE OUTPUT NAME...")
     main(sys.argv[1], sys.argv[2], sys.argv[3:])

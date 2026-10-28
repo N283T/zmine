@@ -23,3 +23,20 @@ bench-ingest-suite = "./scripts/bench-ingest.sh"
 test-mirror-smoke = "zig build && ./scripts/run-mirror-smoke.sh"
 test-mirror-batch-smoke = "zig build -Doptimize=ReleaseFast && ./scripts/run-mirror-batch-smoke.sh"
 check = { depends-on = ["format-check", "compile-check", "test", "test-cli"] }
+
+# The SMILES step for the chemistry reference data (docs/CHEM_DOMAIN.md). It
+# is Python because it uses ccd2rdmol and RDKit; the Zig path does not depend
+# on it.
+[feature.chem.dependencies]
+python = "3.12.*"
+rdkit = ">=2025.9,<2026"
+gemmi = ">=0.7"
+
+[feature.chem.pypi-dependencies]
+ccd2rdmol = ">=0.2.2"
+
+[feature.chem.tasks]
+chem-smiles = "python tools/chem/ccd_smiles.py"
+
+[environments]
+chem = ["chem"]

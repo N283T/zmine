@@ -20,10 +20,11 @@ const catalog = @import("catalog.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
 const Layout = profile.Layout;
+const smiles = @import("smiles.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 16;
+pub const schema_version: i64 = 17;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -517,10 +518,32 @@ const lifecycle_tail_sql =
     \\);
 ;
 
+/// Canonical SMILES imported from `tools/chem/ccd_smiles.py`, one row per
+/// component block, and the imports that wrote them. An import replaces
+/// every row; the import table keeps each import's header.
+const chem_schema_sql =
+    \\create table if not exists zmine_chem_smiles_import (
+    \\    import_id bigint generated always as identity primary key,
+    \\    source text not null,
+    \\    header jsonb not null check (jsonb_typeof(header) = 'object'),
+    \\    record_count bigint not null check (record_count >= 0),
+    \\    recorded_at timestamptz not null default transaction_timestamp()
+    \\);
+    \\create table if not exists zmine_chem_smiles (
+    \\    block_id text primary key,
+    \\    comp_id text,
+    \\    canonical_smiles text,
+    \\    sanitized boolean not null,
+    \\    error text,
+    \\    import_id bigint not null references zmine_chem_smiles_import(import_id)
+    \\);
+    \\create index if not exists zmine_chem_smiles_comp_id_idx on zmine_chem_smiles (comp_id);
+;
+
 /// The zmine tables of a layout; the category tables are created apart.
 fn schemaSql(comptime layout: Layout) []const u8 {
     return comptime keyed(layout, lifecycle_head_sql) ++
-        (if (layout.summarizes()) summary_schema_sql else "") ++
+        (if (layout.summarizes()) summary_schema_sql else chem_schema_sql) ++
         keyed(layout, lifecycle_tail_sql);
 }
 
@@ -531,6 +554,8 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
 }
 
 pub const drop_schema_sql =
+    \\drop table if exists zmine_chem_smiles;
+    \\drop table if exists zmine_chem_smiles_import;
     \\drop table if exists zmine_import_warning;
     \\drop table if exists zmine_import_run_block;
     \\drop table if exists zmine_secondary_structure_summary;
@@ -738,6 +763,54 @@ pub fn useSchema(conn: *pg.Conn, name: []const u8) !void {
     }
     defer for (statements) |statement| allocator.free(statement);
     for (statements) |statement| _ = try conn.exec(statement, .{});
+}
+
+pub const SmilesReceipt = struct {
+    import_id: i64,
+    records: usize,
+};
+
+/// Replace every canonical SMILES row of a chem schema with the records of
+/// one file, in one transaction, and record the import with the file's
+/// header.
+pub fn importSmiles(conn: *pg.Conn, source: []const u8, file: *const smiles.File) !SmilesReceipt {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+
+    try pinTargetSchema(conn);
+    try requireSchema(conn, .chem, null);
+    const import_id = blk: {
+        var result = try conn.query(
+            \\insert into zmine_chem_smiles_import (source, header, record_count)
+            \\values ($1, $2::jsonb, $3)
+            \\returning import_id
+        , .{ source, file.header_json, try toI64(file.records.len) });
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingImportRunId;
+        const id = try row.get(i64, 0);
+        if (try result.next() != null) return error.InvalidImportRunId;
+        break :blk id;
+    };
+    _ = try conn.exec("delete from zmine_chem_smiles", .{});
+    var copy = try conn.copyIn(
+        \\copy zmine_chem_smiles (
+        \\    block_id, comp_id, canonical_smiles, sanitized, error, import_id
+        \\) from stdin binary
+    , .{ []const u8, ?[]const u8, ?[]const u8, bool, ?[]const u8, i64 });
+    defer copy.deinit();
+    for (file.records) |record| {
+        try copy.writeRow(.{
+            record.block_id,
+            record.comp_id,
+            record.canonical_smiles,
+            record.sanitized,
+            record.@"error",
+            import_id,
+        });
+    }
+    try expectCopied(file.records.len, try copy.finish());
+    try conn.commit();
+    return .{ .import_id = import_id, .records = file.records.len };
 }
 
 /// Drop the zmine tables and the category tables the schema was created with.
@@ -1106,7 +1179,8 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_nonpoly_summary', 'zmine_assembly_summary',
         \\        'zmine_secondary_structure_summary',
         \\        'zmine_profile', 'zmine_import_run',
-        \\        'zmine_import_run_block', 'zmine_import_warning'
+        \\        'zmine_import_run_block', 'zmine_import_warning',
+        \\        'zmine_chem_smiles_import', 'zmine_chem_smiles'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
@@ -1121,10 +1195,11 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
     if (!belongs_to_target) return error.SchemaNamespaceMismatch;
 }
 
-/// Every zmine table of an entry layout is counted; a chem layout has the
-/// five lifecycle tables only.
+/// Every zmine table of a layout is counted: an entry layout has the five
+/// lifecycle and eight summary tables, a chem layout the lifecycle and two
+/// SMILES tables.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 5;
+    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 7;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1141,7 +1216,9 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
-        \\        to_regclass('zmine_import_warning')
+        \\        to_regclass('zmine_import_warning'),
+        \\        to_regclass('zmine_chem_smiles_import'),
+        \\        to_regclass('zmine_chem_smiles')
         \\    ) > 0,
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
@@ -1156,7 +1233,9 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
-        \\        to_regclass('zmine_import_warning')
+        \\        to_regclass('zmine_import_warning'),
+        \\        to_regclass('zmine_chem_smiles_import'),
+        \\        to_regclass('zmine_chem_smiles')
         \\    ) = $3::bigint
         \\    and (
         \\        select count(*)
@@ -1829,12 +1908,14 @@ test "a chem layout keys category tables by block_id and has no summary tables" 
     const chem_sql = schemaSqlFor(.chem);
     try std.testing.expect(std.mem.indexOf(u8, chem_sql, "block_id text primary key") != null);
     try std.testing.expect(std.mem.indexOf(u8, chem_sql, "_summary") == null);
+    try std.testing.expect(std.mem.indexOf(u8, chem_sql, "zmine_chem_smiles (") != null);
     try std.testing.expect(std.mem.indexOf(u8, chem_sql, "pdbid") == null);
     try std.testing.expect(std.mem.indexOf(u8, chem_sql, "@key@") == null);
     const entry_sql = schemaSqlFor(.entry);
     try std.testing.expect(std.mem.indexOf(u8, entry_sql, "pdbid text primary key,") != null);
     try std.testing.expect(std.mem.indexOf(u8, entry_sql, "zmine_atom_site_summary") != null);
     try std.testing.expect(std.mem.indexOf(u8, entry_sql, "block_id") == null);
+    try std.testing.expect(std.mem.indexOf(u8, entry_sql, "zmine_chem_smiles") == null);
     try std.testing.expect(std.mem.indexOf(u8, keyedFor(.chem, copy_block_sql), "copy zmine_block (\n    block_id,") != null);
 }
 

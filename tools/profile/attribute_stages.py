@@ -120,5 +120,5 @@ def report(threads):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit(__doc__.strip().splitlines()[-1])
+        sys.exit("usage: attribute_stages.py SAMPLE_FILE")
     report(attribute(sys.argv[1]))

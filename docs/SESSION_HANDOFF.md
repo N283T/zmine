@@ -164,7 +164,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 16. It fails closed on earlier versions, unversioned,
+- Schema version 17. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -252,13 +252,16 @@ decided.
    table per input and the primary key indexes are what is left on the
    database side; batching rows of several inputs per table would change
    the per-input transaction and must be discussed first.
-3. Chemistry reference data (CCD, component models, BIRD) is not loaded.
-   `CHEM_DOMAIN.md` records the direction decided with the owner on
-   2026-10-28 and plans a minimal version in five steps. Steps 1 to 3 are
-   done: the chem layout (profile `chem-v1`, schema version 16) loads all
-   five reference files in 35 seconds into 1.1 GB, and the view
-   `zmine_prd_component` maps every PRD to its definitions. Step 4, the
-   SMILES step with `ccd2rdmol`, is next.
+3. The minimal chemistry reference version is done (`CHEM_DOMAIN.md`,
+   decided with the owner on 2026-10-28). `zmine load --profile chem-v1
+   --schema chem` loads the CCD, PRDCC, PRD, family, and component-model
+   files in 35 seconds into 1.1 GB; `zmine_prd_component` maps every PRD to
+   its definitions; `tools/chem/ccd_smiles.py` and `zmine import-smiles`
+   add `ccd2rdmol` canonical SMILES identical to `pdb-mine-builder`'s.
+   Left out on purpose: a unified compound table beyond the view, RDKit
+   cartridge search, incremental updates, and the standalone ZBioKit tool.
+   The CCD load holds 1.36 GB at its peak, and ingest still computes entry
+   summaries for chem blocks.
 4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
