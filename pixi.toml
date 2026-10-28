@@ -38,5 +38,14 @@ ccd2rdmol = ">=0.2.2"
 [feature.chem.tasks]
 chem-smiles = "python tools/chem/ccd_smiles.py"
 
+# PostgreSQL with the RDKit cartridge, for substructure and similarity
+# search over the imported SMILES (docs/CHEM_DOMAIN.md).
+[feature.search.dependencies]
+rdkit-postgresql = ">=2025.9"
+
+[feature.search.tasks]
+test-chem-search = "./scripts/with-test-postgres.sh ./scripts/test-chem-search.sh"
+
 [environments]
 chem = ["chem"]
+search = ["search"]

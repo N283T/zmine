@@ -78,8 +78,9 @@ tables, and `zmine_import_warning` are keyed by it instead of by the block
 name as written, which `zmine_block.block_name` keeps. Version 16 adds the
 layout to `zmine_schema_metadata` and the chem layout described below.
 Version 17 adds `zmine_chem_smiles` and `zmine_chem_smiles_import` to the
-chem layout. Version 18 adds the view `zmine_compound`. Version 17 and
-earlier databases are rejected.
+chem layout. Version 18 adds the view `zmine_compound`. Version 19 adds
+`zmine_chem_mol`, which `import-smiles` rebuilds when the RDKit cartridge
+is installed. Version 18 and earlier databases are rejected.
 
 ## Layouts
 

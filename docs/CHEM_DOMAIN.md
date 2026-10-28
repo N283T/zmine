@@ -175,7 +175,8 @@ Decided with the owner on 2026-10-28.
    versions. zmine imports those records with their provenance. The Zig
    ingestion path does not depend on Python or RDKit.
 8. **The longer-term home of the SMILES step is a standalone ZBioKit tool**
-   (option (c) before), keeping the record format. A PostgreSQL extension
+   (option (c) before), keeping the record format. The owner builds it
+   separately (2026-10-28). A PostgreSQL extension
    that reimplements `ccd2rdmol` was considered and not chosen: it would
    need a C++ port of the stereochemistry and valence handling, a custom
    extension in every database, and a second implementation to keep equal
@@ -352,5 +353,39 @@ SMILES are identical to those of `pdb-mine-builder`'s
 `generate_canonical_smiles` with the same library versions on the same
 blocks. The import took 0.25 seconds.
 
-Not in the minimal version: search with the RDKit cartridge, incremental
-updates, and the standalone ZBioKit tool.
+### Search with the RDKit cartridge
+
+When the database has the RDKit cartridge (`create extension rdkit`, done
+by a superuser), `zmine import-smiles` also rebuilds `zmine_chem_mol
+(block_id, comp_id, mol, morgan_fp)` in the same transaction: one RDKit
+molecule per SMILES the cartridge reads and its Morgan fingerprint, each
+with a GiST index. Without the cartridge the table is not created and the
+import reports `"molecules":null`. The Pixi environment `search` has
+PostgreSQL with the cartridge, and `pixi run -e search test-chem-search`
+tests it.
+
+On the full data the cartridge reads 50,179 of the 50,415 SMILES; the
+import, which builds the molecules and indexes, takes 32 seconds, and the
+table is 57 MB. A naphthalene substructure search finds 1,263 molecules in
+0.64 s, and a Tanimoto search for aspirin returns `AIN` in 2 ms.
+
+```sql
+-- Substructure search.
+select comp_id from chem.zmine_chem_mol where mol @> 'c1ccc2ccccc2c1'::mol;
+
+-- Similarity search; `%` uses the index and rdkit.tanimoto_threshold.
+set rdkit.tanimoto_threshold = 0.7;
+select comp_id, tanimoto_sml(morgan_fp, morganbv_fp('CC(=O)Oc1ccccc1C(=O)O'::mol)) as similarity
+from chem.zmine_chem_mol
+where morgan_fp % morganbv_fp('CC(=O)Oc1ccccc1C(=O)O'::mol)
+order by similarity desc;
+
+-- PRDs with a naphthalene in one of their definitions.
+select distinct c.compound_id, c.name
+from chem.zmine_compound c
+join chem.zmine_chem_mol m on m.comp_id = any (c.comp_ids)
+where c.source = 'prd' and m.mol @> 'c1ccc2ccccc2c1'::mol;
+```
+
+Not in the minimal version: incremental updates. The standalone ZBioKit
+tool for the SMILES step is the owner's, outside this repository.
