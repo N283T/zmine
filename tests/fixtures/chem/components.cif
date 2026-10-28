@@ -1,0 +1,869 @@
+data_0G6
+# 
+_chem_comp.id                                    0G6 
+_chem_comp.name                                  "D-phenylalanyl-N-[(2S,3S)-6-{[amino(iminio)methyl]amino}-1-chloro-2-hydroxyhexan-3-yl]-L-prolinamide" 
+_chem_comp.type                                  peptide-like 
+_chem_comp.pdbx_type                             HETAIN 
+_chem_comp.formula                               "C21 H34 Cl N6 O3" 
+_chem_comp.mon_nstd_parent_comp_id               ? 
+_chem_comp.pdbx_synonyms                         PPACK 
+_chem_comp.pdbx_formal_charge                    1 
+_chem_comp.pdbx_initial_date                     2008-09-14 
+_chem_comp.pdbx_modified_date                    2024-09-27 
+_chem_comp.pdbx_ambiguous_flag                   N 
+_chem_comp.pdbx_release_status                   REL 
+_chem_comp.pdbx_replaced_by                      ? 
+_chem_comp.pdbx_replaces                         ? 
+_chem_comp.formula_weight                        453.986 
+_chem_comp.one_letter_code                       ? 
+_chem_comp.three_letter_code                     0G6 
+_chem_comp.pdbx_model_coordinates_details        "not provided" 
+_chem_comp.pdbx_model_coordinates_missing_flag   N 
+_chem_comp.pdbx_ideal_coordinates_details        Corina 
+_chem_comp.pdbx_ideal_coordinates_missing_flag   N 
+_chem_comp.pdbx_model_coordinates_db_code        1FXY 
+_chem_comp.pdbx_subcomponent_list                "DPN PRO AR7 0QE" 
+_chem_comp.pdbx_processing_site                  RCSB 
+_chem_comp.pdbx_pcm                              Y 
+# 
+loop_
+_chem_comp_atom.comp_id 
+_chem_comp_atom.atom_id 
+_chem_comp_atom.alt_atom_id 
+_chem_comp_atom.type_symbol 
+_chem_comp_atom.charge 
+_chem_comp_atom.pdbx_align 
+_chem_comp_atom.pdbx_aromatic_flag 
+_chem_comp_atom.pdbx_leaving_atom_flag 
+_chem_comp_atom.pdbx_stereo_config 
+_chem_comp_atom.pdbx_backbone_atom_flag 
+_chem_comp_atom.pdbx_n_terminal_atom_flag 
+_chem_comp_atom.pdbx_c_terminal_atom_flag 
+_chem_comp_atom.model_Cartn_x 
+_chem_comp_atom.model_Cartn_y 
+_chem_comp_atom.model_Cartn_z 
+_chem_comp_atom.pdbx_model_Cartn_x_ideal 
+_chem_comp_atom.pdbx_model_Cartn_y_ideal 
+_chem_comp_atom.pdbx_model_Cartn_z_ideal 
+_chem_comp_atom.pdbx_component_atom_id 
+_chem_comp_atom.pdbx_component_comp_id 
+_chem_comp_atom.pdbx_ordinal 
+0G6 N    N    N  0 1 N N N N N N 20.518 11.878 12.614 3.674  -1.120 -1.915 N    DPN 1  
+0G6 CA   CA   C  0 1 N N R N N N 21.054 11.229 13.842 3.547  -0.662 -0.525 CA   DPN 2  
+0G6 C    C    C  0 1 N N N N N N 20.069 10.210 14.390 2.099  -0.706 -0.111 C    DPN 3  
+0G6 O    O    O  0 1 N N N N N N 19.548 9.376  13.649 1.314  -1.398 -0.725 O    DPN 4  
+0G6 CB   CB   C  0 1 N N N N N N 22.373 10.521 13.531 4.366  -1.576 0.390  CB   DPN 5  
+0G6 CG   CG   C  0 1 Y N N N N N 23.535 11.449 13.361 5.830  -1.438 0.056  CG   DPN 6  
+0G6 CD1  CD1  C  0 1 Y N N N N N 23.903 12.316 14.382 6.599  -0.488 0.701  CD1  DPN 7  
+0G6 CD2  CD2  C  0 1 Y N N N N N 24.270 11.452 12.179 6.403  -2.266 -0.890 CD2  DPN 8  
+0G6 CE1  CE1  C  0 1 Y N N N N N 24.987 13.172 14.229 7.941  -0.362 0.396  CE1  DPN 9  
+0G6 CE2  CE2  C  0 1 Y N N N N N 25.356 12.304 12.016 7.746  -2.140 -1.196 CE2  DPN 10 
+0G6 CZ   CZ   C  0 1 Y N N N N N 25.714 13.165 13.043 8.514  -1.186 -0.555 CZ   DPN 11 
+0G6 N1   N1   N  0 1 N N N N N N 19.778 10.281 15.696 1.676  0.023  0.941  N    PRO 12 
+0G6 CA1  CA1  C  0 1 N N S N N N 18.847 9.328  16.304 0.297  0.073  1.449  CA   PRO 13 
+0G6 C1   C1   C  0 1 N N N N N N 17.414 9.453  15.787 -0.630 0.567  0.369  C    PRO 14 
+0G6 O1   O1   O  0 1 N N N N N N 16.916 10.551 15.528 -0.190 0.852  -0.725 O    PRO 15 
+0G6 CB1  CB1  C  0 1 N N N N N N 18.948 9.632  17.798 0.284  1.054  2.641  CB   PRO 16 
+0G6 CG1  CG1  C  0 1 N N N N N N 19.328 11.074 17.849 1.536  1.933  2.381  CG   PRO 17 
+0G6 CD   CD   C  0 1 N N N N N N 20.254 11.279 16.671 2.520  0.897  1.775  CD   PRO 18 
+0G6 N2   N2   N  0 1 N N N N N N 16.752 8.307  15.661 -1.949 0.692  0.618  N    AR7 19 
+0G6 CA2  CA2  C  0 1 N N S N N N 15.380 8.254  15.186 -2.851 1.171  -0.432 CA   AR7 20 
+0G6 C2   C2   C  0 1 N N S N N N 14.428 7.868  16.387 -2.857 2.701  -0.440 C    AR7 21 
+0G6 O2   O2   O  0 1 N N N N N N 13.100 8.197  15.985 -3.736 3.170  -1.464 O    AR7 22 
+0G6 CB2  CB2  C  0 1 N N N N N N 15.288 7.248  14.038 -4.266 0.657  -0.163 CB   AR7 23 
+0G6 CG2  CG2  C  0 1 N N N N N N 16.004 7.709  12.786 -4.286 -0.868 -0.279 CG   AR7 24 
+0G6 CD3  CD3  C  0 1 N N N N N N 16.131 6.600  11.759 -5.701 -1.382 -0.010 CD   AR7 25 
+0G6 NE   NE   N  0 1 N N N N N N 16.808 7.063  10.547 -5.720 -2.843 -0.121 NE   AR7 26 
+0G6 CZ1  CZ1  C  0 1 N N N N N N 17.047 6.303  9.480  -6.885 -3.530 0.080  CZ   AR7 27 
+0G6 NH1  NH1  N  0 1 N N N N N N 16.667 5.031  9.456  -8.004 -2.870 0.376  NH1  AR7 28 
+0G6 NH2  NH2  N  1 1 N N N N N N 17.675 6.818  8.433  -6.902 -4.858 -0.021 NH2  AR7 29 
+0G6 C3   C3   C  0 1 N N N N N N 14.725 8.566  17.783 -1.441 3.216  -0.709 C1   0QE 30 
+0G6 CL   CL   CL 0 0 N Y N N N N 15.741 7.944  18.694 -1.418 5.013  -0.572 CL   0QE 31 
+0G6 H    H    H  0 1 N N N N N N 21.181 12.543 12.271 4.626  -1.039 -2.237 H    DPN 32 
+0G6 H2   H2   H  0 1 N N N N N N 20.352 11.183 11.915 3.337  -2.066 -2.016 H2   DPN 33 
+0G6 HA   HA   H  0 1 N N N N N N 21.236 11.996 14.609 3.917  0.360  -0.443 HA   DPN 34 
+0G6 HB2  HB2  H  0 1 N N N N N N 22.599 9.831  14.358 4.202  -1.291 1.429  HB2  DPN 35 
+0G6 HB3  HB3  H  0 1 N N N N N N 22.248 9.949  12.600 4.056  -2.610 0.243  HB3  DPN 36 
+0G6 HD1  HD1  H  0 1 N N N N N N 23.341 12.325 15.304 6.152  0.156  1.444  HD1  DPN 37 
+0G6 HD2  HD2  H  0 1 N N N N N N 23.993 10.783 11.378 5.803  -3.011 -1.391 HD2  DPN 38 
+0G6 HE1  HE1  H  0 1 N N N N N N 25.265 13.842 15.030 8.542  0.380  0.899  HE1  DPN 39 
+0G6 HE2  HE2  H  0 1 N N N N N N 25.918 12.296 11.094 8.194  -2.787 -1.936 HE2  DPN 40 
+0G6 HZ   HZ   H  0 1 N N N N N N 26.557 13.830 12.922 9.563  -1.088 -0.794 HZ   DPN 41 
+0G6 HA1  HA1  H  0 1 N N N N N N 19.200 8.301  16.126 -0.013 -0.918 1.779  HA   PRO 42 
+0G6 HB21 HB21 H  0 0 N N N N N N 17.982 9.464  18.297 -0.622 1.661  2.631  HB2  PRO 43 
+0G6 HB31 HB31 H  0 0 N N N N N N 19.719 9.008  18.273 0.379  0.516  3.584  HB3  PRO 44 
+0G6 HG2  HG2  H  0 1 N N N N N N 18.437 11.712 17.755 1.314  2.729  1.671  HG2  PRO 45 
+0G6 HG3  HG3  H  0 1 N N N N N N 19.846 11.304 18.792 1.927  2.341  3.313  HG3  PRO 46 
+0G6 HD21 HD21 H  0 0 N N N N N N 21.300 11.088 16.953 3.000  0.320  2.564  HD2  PRO 47 
+0G6 HD3  HD3  H  0 1 N N N N N N 20.162 12.299 16.269 3.268  1.400  1.162  HD3  PRO 48 
+0G6 H1   H1   H  0 1 N N N N N N 17.214 7.453  15.901 -2.301 0.464  1.493  H    AR7 49 
+0G6 HA2  HA2  H  0 1 N N N N N N 15.077 9.244  14.814 -2.509 0.805  -1.400 HA   AR7 50 
+0G6 HB22 HB22 H  0 0 N N N N N N 15.735 6.299  14.368 -4.574 0.949  0.841  HB2  AR7 51 
+0G6 HB32 HB32 H  0 0 N N N N N N 14.227 7.089  13.796 -4.953 1.086  -0.893 HB3  AR7 52 
+0G6 HG21 HG21 H  0 0 N N N N N N 15.439 8.541  12.341 -3.978 -1.160 -1.283 HG2  AR7 53 
+0G6 HG31 HG31 H  0 0 N N N N N N 17.011 8.055  13.061 -3.599 -1.297 0.451  HG3  AR7 54 
+0G6 HD22 HD22 H  0 0 N N N N N N 16.709 5.773  12.197 -6.009 -1.090 0.994  HD2  AR7 55 
+0G6 HD31 HD31 H  0 0 N N N N N N 15.125 6.244  11.492 -6.388 -0.954 -0.740 HD3  AR7 56 
+0G6 HE   HE   H  0 1 N N N N N N 17.112 8.015  10.518 -4.905 -3.323 -0.337 HE   AR7 57 
+0G6 HH11 HH11 H  0 0 N N N N N N 16.855 4.468  8.651  -7.992 -1.903 0.450  HH11 AR7 58 
+0G6 HH12 HH12 H  0 0 N N N N N N 16.193 4.636  10.243 -8.831 -3.357 0.519  HH12 AR7 59 
+0G6 HH21 HH21 H  0 0 N N N N N N 17.860 6.249  7.631  -6.088 -5.338 -0.237 HH21 AR7 60 
+0G6 HH22 HH22 H  0 0 N N N N N N 17.964 7.775  8.444  -7.729 -5.345 0.121  HH22 AR7 61 
+0G6 H11  H11  H  0 1 N N N N N N 15.066 9.590  17.568 -0.754 2.787  0.021  H    0QE 62 
+0G6 H21  H21  H  0 1 N N N N N N 13.774 8.604  18.335 -1.133 2.924  -1.713 HA   0QE 63 
+0G6 H33  H33  H  0 1 N N N N N N 14.508 6.781  16.538 -3.198 3.068  0.528  H33  AR7 64 
+0G6 H34  H34  H  0 1 N N N N N N 12.494 7.979  16.683 -4.653 2.881  -1.357 H34  AR7 65 
+# 
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+_chem_comp_bond.pdbx_stereo_config 
+_chem_comp_bond.pdbx_ordinal 
+0G6 N   CA   SING N N 1  
+0G6 N   H    SING N N 2  
+0G6 N   H2   SING N N 3  
+0G6 CA  C    SING N N 4  
+0G6 CA  CB   SING N N 5  
+0G6 CA  HA   SING N N 6  
+0G6 C   O    DOUB N N 7  
+0G6 C   N1   SING N N 8  
+0G6 CB  CG   SING N N 9  
+0G6 CB  HB2  SING N N 10 
+0G6 CB  HB3  SING N N 11 
+0G6 CG  CD1  DOUB Y N 12 
+0G6 CG  CD2  SING Y N 13 
+0G6 CD1 CE1  SING Y N 14 
+0G6 CD1 HD1  SING N N 15 
+0G6 CD2 CE2  DOUB Y N 16 
+0G6 CD2 HD2  SING N N 17 
+0G6 CE1 CZ   DOUB Y N 18 
+0G6 CE1 HE1  SING N N 19 
+0G6 CE2 CZ   SING Y N 20 
+0G6 CE2 HE2  SING N N 21 
+0G6 CZ  HZ   SING N N 22 
+0G6 N1  CA1  SING N N 23 
+0G6 N1  CD   SING N N 24 
+0G6 CA1 C1   SING N N 25 
+0G6 CA1 CB1  SING N N 26 
+0G6 CA1 HA1  SING N N 27 
+0G6 C1  O1   DOUB N N 28 
+0G6 C1  N2   SING N N 29 
+0G6 CB1 CG1  SING N N 30 
+0G6 CB1 HB21 SING N N 31 
+0G6 CB1 HB31 SING N N 32 
+0G6 CG1 CD   SING N N 33 
+0G6 CG1 HG2  SING N N 34 
+0G6 CG1 HG3  SING N N 35 
+0G6 CD  HD21 SING N N 36 
+0G6 CD  HD3  SING N N 37 
+0G6 N2  CA2  SING N N 38 
+0G6 N2  H1   SING N N 39 
+0G6 CA2 C2   SING N N 40 
+0G6 CA2 CB2  SING N N 41 
+0G6 CA2 HA2  SING N N 42 
+0G6 C2  O2   SING N N 43 
+0G6 C2  C3   SING N N 44 
+0G6 CB2 CG2  SING N N 45 
+0G6 CB2 HB22 SING N N 46 
+0G6 CB2 HB32 SING N N 47 
+0G6 CG2 CD3  SING N N 48 
+0G6 CG2 HG21 SING N N 49 
+0G6 CG2 HG31 SING N N 50 
+0G6 CD3 NE   SING N N 51 
+0G6 CD3 HD22 SING N N 52 
+0G6 CD3 HD31 SING N N 53 
+0G6 NE  CZ1  SING N N 54 
+0G6 NE  HE   SING N N 55 
+0G6 CZ1 NH1  SING N N 56 
+0G6 CZ1 NH2  DOUB N N 57 
+0G6 NH1 HH11 SING N N 58 
+0G6 NH1 HH12 SING N N 59 
+0G6 NH2 HH21 SING N N 60 
+0G6 NH2 HH22 SING N N 61 
+0G6 C3  H11  SING N N 62 
+0G6 C3  H21  SING N N 63 
+0G6 CL  C3   SING N N 64 
+0G6 C2  H33  SING N N 65 
+0G6 O2  H34  SING N N 66 
+# 
+loop_
+_pdbx_chem_comp_descriptor.comp_id 
+_pdbx_chem_comp_descriptor.type 
+_pdbx_chem_comp_descriptor.program 
+_pdbx_chem_comp_descriptor.program_version 
+_pdbx_chem_comp_descriptor.descriptor 
+0G6 SMILES           ACDLabs              12.01 "O=C(NC(CCCNC(=[NH2+])\N)C(O)CCl)C2N(C(=O)C(N)Cc1ccccc1)CCC2"                                                                                                                                         
+0G6 InChI            InChI                1.03  "InChI=1S/C21H33ClN6O3/c22-13-18(29)16(8-4-10-26-21(24)25)27-19(30)17-9-5-11-28(17)20(31)15(23)12-14-6-2-1-3-7-14/h1-3,6-7,15-18,29H,4-5,8-13,23H2,(H,27,30)(H4,24,25,26)/p+1/t15-,16+,17+,18-/m1/s1" 
+0G6 InChIKey         InChI                1.03  DVFLYEYCMMLBTQ-VSZNYVQBSA-O                                                                                                                                                                           
+0G6 SMILES_CANONICAL CACTVS               3.370 "N[C@H](Cc1ccccc1)C(=O)N2CCC[C@H]2C(=O)N[C@@H](CCCNC(N)=[NH2+])[C@H](O)CCl"                                                                                                                           
+0G6 SMILES           CACTVS               3.370 "N[CH](Cc1ccccc1)C(=O)N2CCC[CH]2C(=O)N[CH](CCCNC(N)=[NH2+])[CH](O)CCl"                                                                                                                                
+0G6 SMILES_CANONICAL "OpenEye OEToolkits" 1.7.6 "c1ccc(cc1)C[C@H](C(=O)N2CCC[C@H]2C(=O)N[C@@H](CCCNC(=[NH2+])N)[C@@H](CCl)O)N"                                                                                                                        
+0G6 SMILES           "OpenEye OEToolkits" 1.7.6 "c1ccc(cc1)CC(C(=O)N2CCCC2C(=O)NC(CCCNC(=[NH2+])N)C(CCl)O)N"                                                                                                                                          
+# 
+loop_
+_pdbx_chem_comp_identifier.comp_id 
+_pdbx_chem_comp_identifier.type 
+_pdbx_chem_comp_identifier.program 
+_pdbx_chem_comp_identifier.program_version 
+_pdbx_chem_comp_identifier.identifier 
+0G6 "SYSTEMATIC NAME" ACDLabs              12.01 "D-phenylalanyl-N-[(2S,3S)-6-{[amino(iminio)methyl]amino}-1-chloro-2-hydroxyhexan-3-yl]-L-prolinamide"                                                 
+0G6 "SYSTEMATIC NAME" "OpenEye OEToolkits" 1.7.6 "[azanyl-[[(4S,5S)-4-[[(2S)-1-[(2R)-2-azanyl-3-phenyl-propanoyl]pyrrolidin-2-yl]carbonylamino]-6-chloranyl-5-oxidanyl-hexyl]amino]methylidene]azanium" 
+# 
+loop_
+_pdbx_chem_comp_audit.comp_id 
+_pdbx_chem_comp_audit.action_type 
+_pdbx_chem_comp_audit.date 
+_pdbx_chem_comp_audit.processing_site 
+0G6 "Create component"   2008-09-14 RCSB 
+0G6 "Other modification" 2010-10-10 RCSB 
+0G6 "Modify synonyms"    2011-02-04 RCSB 
+0G6 "Modify descriptor"  2011-06-04 RCSB 
+0G6 "Modify synonyms"    2021-03-01 PDBE 
+0G6 "Modify PCM"         2024-09-27 PDBE 
+# 
+_pdbx_chem_comp_synonyms.ordinal      1 
+_pdbx_chem_comp_synonyms.comp_id      0G6 
+_pdbx_chem_comp_synonyms.name         PPACK 
+_pdbx_chem_comp_synonyms.provenance   ? 
+_pdbx_chem_comp_synonyms.type         ? 
+# 
+loop_
+_pdbx_chem_comp_pcm.pcm_id 
+_pdbx_chem_comp_pcm.comp_id 
+_pdbx_chem_comp_pcm.modified_residue_id 
+_pdbx_chem_comp_pcm.type 
+_pdbx_chem_comp_pcm.category 
+_pdbx_chem_comp_pcm.position 
+_pdbx_chem_comp_pcm.polypeptide_position 
+_pdbx_chem_comp_pcm.comp_id_linking_atom 
+_pdbx_chem_comp_pcm.modified_residue_id_linking_atom 
+_pdbx_chem_comp_pcm.uniprot_specific_ptm_accession 
+_pdbx_chem_comp_pcm.uniprot_generic_ptm_accession 
+1 0G6 HIS None "Covalent chemical modification" "Amino-acid side chain" "Any position" C3 CE1 ? ? 
+2 0G6 HIS None "Covalent chemical modification" "Amino-acid side chain" "Any position" C3 NE2 ? ? 
+3 0G6 SER None "Covalent chemical modification" "Amino-acid side chain" "Any position" C2 OG  ? ? 
+4 0G6 THR None "Covalent chemical modification" "Amino-acid side chain" "Any position" C2 OG1 ? ? 
+# 
+data_3PX
+# 
+_chem_comp.id                                    3PX 
+_chem_comp.name                                  "(3S)-3-(propan-2-yloxy)-L-proline" 
+_chem_comp.type                                  "L-peptide linking" 
+_chem_comp.pdbx_type                             ATOMP 
+_chem_comp.formula                               "C8 H15 N O3" 
+_chem_comp.mon_nstd_parent_comp_id               PRO 
+_chem_comp.pdbx_synonyms                         ? 
+_chem_comp.pdbx_formal_charge                    0 
+_chem_comp.pdbx_initial_date                     2011-04-26 
+_chem_comp.pdbx_modified_date                    2024-09-27 
+_chem_comp.pdbx_ambiguous_flag                   N 
+_chem_comp.pdbx_release_status                   REL 
+_chem_comp.pdbx_replaced_by                      ? 
+_chem_comp.pdbx_replaces                         ? 
+_chem_comp.formula_weight                        173.210 
+_chem_comp.one_letter_code                       ? 
+_chem_comp.three_letter_code                     3PX 
+_chem_comp.pdbx_model_coordinates_details        ? 
+_chem_comp.pdbx_model_coordinates_missing_flag   N 
+_chem_comp.pdbx_ideal_coordinates_details        Corina 
+_chem_comp.pdbx_ideal_coordinates_missing_flag   N 
+_chem_comp.pdbx_model_coordinates_db_code        3RJM 
+_chem_comp.pdbx_subcomponent_list                ? 
+_chem_comp.pdbx_processing_site                  RCSB 
+_chem_comp.pdbx_pcm                              Y 
+# 
+loop_
+_chem_comp_atom.comp_id 
+_chem_comp_atom.atom_id 
+_chem_comp_atom.alt_atom_id 
+_chem_comp_atom.type_symbol 
+_chem_comp_atom.charge 
+_chem_comp_atom.pdbx_align 
+_chem_comp_atom.pdbx_aromatic_flag 
+_chem_comp_atom.pdbx_leaving_atom_flag 
+_chem_comp_atom.pdbx_stereo_config 
+_chem_comp_atom.pdbx_backbone_atom_flag 
+_chem_comp_atom.pdbx_n_terminal_atom_flag 
+_chem_comp_atom.pdbx_c_terminal_atom_flag 
+_chem_comp_atom.model_Cartn_x 
+_chem_comp_atom.model_Cartn_y 
+_chem_comp_atom.model_Cartn_z 
+_chem_comp_atom.pdbx_model_Cartn_x_ideal 
+_chem_comp_atom.pdbx_model_Cartn_y_ideal 
+_chem_comp_atom.pdbx_model_Cartn_z_ideal 
+_chem_comp_atom.pdbx_component_atom_id 
+_chem_comp_atom.pdbx_component_comp_id 
+_chem_comp_atom.pdbx_ordinal 
+3PX C    C    C 0 1 N N N Y N Y -29.448 24.633 25.835 -1.504 1.308  0.126  C    3PX 1  
+3PX N    N    N 0 1 N N N Y Y N -29.988 26.223 23.984 -2.267 -1.030 0.047  N    3PX 2  
+3PX O    O    O 0 1 N N N Y N Y -30.012 25.341 26.668 -2.300 1.533  -0.754 O    3PX 3  
+3PX CA   CA   C 0 1 N N S Y N N -29.084 25.178 24.489 -1.199 -0.114 0.521  CA   3PX 4  
+3PX CB   CB   C 0 1 N N S N N N -27.713 25.800 24.566 0.062  -0.628 -0.219 CB   3PX 5  
+3PX CD   CD   C 0 1 N N N N N N -29.318 27.540 24.072 -1.648 -2.372 -0.021 CD   3PX 6  
+3PX CG   CG   C 0 1 N N N N N N -27.952 27.292 24.697 -0.135 -2.161 -0.214 CG   3PX 7  
+3PX OB1  OB1  O 0 1 N N N N N N -27.098 25.398 23.348 1.248  -0.268 0.493  OB1  3PX 8  
+3PX CB2  CB2  C 0 1 N N N N N N -25.729 25.755 23.163 2.391  -0.071 -0.342 CB2  3PX 9  
+3PX CB3  CB3  C 0 1 N N N N N N -25.280 25.092 21.861 2.457  1.394  -0.778 CB3  3PX 10 
+3PX CB4  CB4  C 0 1 N N N N N N -24.865 25.325 24.335 3.658  -0.431 0.435  CB4  3PX 11 
+3PX OXT  OXT  O 0 1 N Y N Y N Y -29.136 23.275 26.156 -0.886 2.324  0.749  OXT  3PX 12 
+3PX H    HN   H 0 1 N Y N Y Y N -30.823 26.236 24.535 -2.613 -0.746 -0.857 HN   3PX 13 
+3PX HA   HA   H 0 1 N N N Y N N -29.143 24.320 23.803 -1.074 -0.194 1.600  HA   3PX 14 
+3PX HB   HB   H 0 1 N N N N N N -27.065 25.505 25.404 0.093  -0.246 -1.239 HB   3PX 15 
+3PX HD   HD   H 0 1 N N N N N N -29.208 27.983 23.071 -1.832 -2.913 0.907  HD   3PX 16 
+3PX HDA  HDA  H 0 1 N N N N N N -29.906 28.229 24.695 -2.056 -2.927 -0.865 HDA  3PX 17 
+3PX HG   HG   H 0 1 N N N N N N -27.944 27.598 25.753 0.188  -2.587 -1.163 HG   3PX 18 
+3PX HGA  HGA  H 0 1 N N N N N N -27.172 27.861 24.170 0.418  -2.611 0.611  HGA  3PX 19 
+3PX HB2  HB2  H 0 1 N N N N N N -25.620 26.848 23.107 2.311  -0.709 -1.223 HB2  3PX 20 
+3PX HB3  HB3  H 0 1 N N N N N N -24.225 25.336 21.669 3.329  1.544  -1.415 HB3  3PX 21 
+3PX HB3A HB3A H 0 0 N N N N N N -25.394 24.001 21.947 1.554  1.650  -1.331 HB3A 3PX 22 
+3PX HB3B HB3B H 0 0 N N N N N N -25.898 25.461 21.030 2.537  2.032  0.103  HB3B 3PX 23 
+3PX HB4  HB4  H 0 1 N N N N N N -23.822 25.620 24.150 3.611  -1.474 0.745  HB4  3PX 24 
+3PX HB4A HB4A H 0 0 N N N N N N -25.225 25.811 25.254 4.530  -0.280 -0.202 HB4A 3PX 25 
+3PX HB4B HB4B H 0 0 N N N N N N -24.922 24.233 24.451 3.738  0.207  1.315  HB4B 3PX 26 
+3PX HXT  HXT  H 0 1 N Y N Y N Y -29.428 23.083 27.039 -1.112 3.219  0.459  HXT  3PX 27 
+# 
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+_chem_comp_bond.pdbx_stereo_config 
+_chem_comp_bond.pdbx_ordinal 
+3PX C   O    DOUB N N 1  
+3PX C   OXT  SING N N 2  
+3PX N   CD   SING N N 3  
+3PX N   CA   SING N N 4  
+3PX N   H    SING N N 5  
+3PX CA  C    SING N N 6  
+3PX CA  CB   SING N N 7  
+3PX CA  HA   SING N N 8  
+3PX CB  CG   SING N N 9  
+3PX CB  HB   SING N N 10 
+3PX CD  CG   SING N N 11 
+3PX CD  HD   SING N N 12 
+3PX CD  HDA  SING N N 13 
+3PX CG  HG   SING N N 14 
+3PX CG  HGA  SING N N 15 
+3PX OB1 CB   SING N N 16 
+3PX CB2 OB1  SING N N 17 
+3PX CB2 CB4  SING N N 18 
+3PX CB2 HB2  SING N N 19 
+3PX CB3 CB2  SING N N 20 
+3PX CB3 HB3  SING N N 21 
+3PX CB3 HB3A SING N N 22 
+3PX CB3 HB3B SING N N 23 
+3PX CB4 HB4  SING N N 24 
+3PX CB4 HB4A SING N N 25 
+3PX CB4 HB4B SING N N 26 
+3PX OXT HXT  SING N N 27 
+# 
+loop_
+_pdbx_chem_comp_descriptor.comp_id 
+_pdbx_chem_comp_descriptor.type 
+_pdbx_chem_comp_descriptor.program 
+_pdbx_chem_comp_descriptor.program_version 
+_pdbx_chem_comp_descriptor.descriptor 
+3PX SMILES           ACDLabs              12.01 "O=C(O)C1NCCC1OC(C)C"                                                                        
+3PX SMILES_CANONICAL CACTVS               3.370 "CC(C)O[C@H]1CCN[C@@H]1C(O)=O"                                                               
+3PX SMILES           CACTVS               3.370 "CC(C)O[CH]1CCN[CH]1C(O)=O"                                                                  
+3PX SMILES_CANONICAL "OpenEye OEToolkits" 1.7.2 "CC(C)O[C@H]1CCN[C@@H]1C(=O)O"                                                               
+3PX SMILES           "OpenEye OEToolkits" 1.7.2 "CC(C)OC1CCNC1C(=O)O"                                                                        
+3PX InChI            InChI                1.03  "InChI=1S/C8H15NO3/c1-5(2)12-6-3-4-9-7(6)8(10)11/h5-7,9H,3-4H2,1-2H3,(H,10,11)/t6-,7-/m0/s1" 
+3PX InChIKey         InChI                1.03  KODCZDDLAIOJLZ-BQBZGAKWSA-N                                                                  
+# 
+loop_
+_pdbx_chem_comp_identifier.comp_id 
+_pdbx_chem_comp_identifier.type 
+_pdbx_chem_comp_identifier.program 
+_pdbx_chem_comp_identifier.program_version 
+_pdbx_chem_comp_identifier.identifier 
+3PX "SYSTEMATIC NAME" ACDLabs              12.01 "(3S)-3-(propan-2-yloxy)-L-proline"                     
+3PX "SYSTEMATIC NAME" "OpenEye OEToolkits" 1.7.2 "(2S,3S)-3-propan-2-yloxypyrrolidine-2-carboxylic acid" 
+# 
+loop_
+_pdbx_chem_comp_audit.comp_id 
+_pdbx_chem_comp_audit.action_type 
+_pdbx_chem_comp_audit.date 
+_pdbx_chem_comp_audit.processing_site 
+3PX "Create component"   2011-04-26 RCSB 
+3PX "Other modification" 2011-4-27  RCSB 
+3PX "Modify descriptor"  2011-06-04 RCSB 
+3PX "Modify backbone"    2023-11-03 PDBE 
+3PX "Modify PCM"         2024-09-27 PDBE 
+# 
+_pdbx_chem_comp_pcm.pcm_id                             1 
+_pdbx_chem_comp_pcm.comp_id                            3PX 
+_pdbx_chem_comp_pcm.modified_residue_id                PRO 
+_pdbx_chem_comp_pcm.type                               None 
+_pdbx_chem_comp_pcm.category                           "Non-standard residue" 
+_pdbx_chem_comp_pcm.position                           "Amino-acid side chain" 
+_pdbx_chem_comp_pcm.polypeptide_position               "Any position" 
+_pdbx_chem_comp_pcm.comp_id_linking_atom               ? 
+_pdbx_chem_comp_pcm.modified_residue_id_linking_atom   ? 
+_pdbx_chem_comp_pcm.uniprot_specific_ptm_accession     ? 
+_pdbx_chem_comp_pcm.uniprot_generic_ptm_accession      ? 
+# 
+data_ALA
+# 
+_chem_comp.id                                    ALA 
+_chem_comp.name                                  ALANINE 
+_chem_comp.type                                  "L-PEPTIDE LINKING" 
+_chem_comp.pdbx_type                             ATOMP 
+_chem_comp.formula                               "C3 H7 N O2" 
+_chem_comp.mon_nstd_parent_comp_id               ? 
+_chem_comp.pdbx_synonyms                         ? 
+_chem_comp.pdbx_formal_charge                    0 
+_chem_comp.pdbx_initial_date                     1999-07-08 
+_chem_comp.pdbx_modified_date                    2024-09-27 
+_chem_comp.pdbx_ambiguous_flag                   N 
+_chem_comp.pdbx_release_status                   REL 
+_chem_comp.pdbx_replaced_by                      ? 
+_chem_comp.pdbx_replaces                         ? 
+_chem_comp.formula_weight                        89.093 
+_chem_comp.one_letter_code                       A 
+_chem_comp.three_letter_code                     ALA 
+_chem_comp.pdbx_model_coordinates_details        ? 
+_chem_comp.pdbx_model_coordinates_missing_flag   N 
+_chem_comp.pdbx_ideal_coordinates_details        ? 
+_chem_comp.pdbx_ideal_coordinates_missing_flag   N 
+_chem_comp.pdbx_model_coordinates_db_code        ? 
+_chem_comp.pdbx_subcomponent_list                ? 
+_chem_comp.pdbx_processing_site                  RCSB 
+_chem_comp.pdbx_pcm                              Y 
+# 
+loop_
+_chem_comp_atom.comp_id 
+_chem_comp_atom.atom_id 
+_chem_comp_atom.alt_atom_id 
+_chem_comp_atom.type_symbol 
+_chem_comp_atom.charge 
+_chem_comp_atom.pdbx_align 
+_chem_comp_atom.pdbx_aromatic_flag 
+_chem_comp_atom.pdbx_leaving_atom_flag 
+_chem_comp_atom.pdbx_stereo_config 
+_chem_comp_atom.pdbx_backbone_atom_flag 
+_chem_comp_atom.pdbx_n_terminal_atom_flag 
+_chem_comp_atom.pdbx_c_terminal_atom_flag 
+_chem_comp_atom.model_Cartn_x 
+_chem_comp_atom.model_Cartn_y 
+_chem_comp_atom.model_Cartn_z 
+_chem_comp_atom.pdbx_model_Cartn_x_ideal 
+_chem_comp_atom.pdbx_model_Cartn_y_ideal 
+_chem_comp_atom.pdbx_model_Cartn_z_ideal 
+_chem_comp_atom.pdbx_component_atom_id 
+_chem_comp_atom.pdbx_component_comp_id 
+_chem_comp_atom.pdbx_ordinal 
+ALA N   N   N 0 1 N N N Y Y N 2.281  26.213 12.804 -0.966 0.493  1.500  N   ALA 1  
+ALA CA  CA  C 0 1 N N S Y N N 1.169  26.942 13.411 0.257  0.418  0.692  CA  ALA 2  
+ALA C   C   C 0 1 N N N Y N Y 1.539  28.344 13.874 -0.094 0.017  -0.716 C   ALA 3  
+ALA O   O   O 0 1 N N N Y N Y 2.709  28.647 14.114 -1.056 -0.682 -0.923 O   ALA 4  
+ALA CB  CB  C 0 1 N N N N N N 0.601  26.143 14.574 1.204  -0.620 1.296  CB  ALA 5  
+ALA OXT OXT O 0 1 N Y N Y N Y 0.523  29.194 13.997 0.661  0.439  -1.742 OXT ALA 6  
+ALA H   H   H 0 1 N N N Y Y N 2.033  25.273 12.493 -1.383 -0.425 1.482  H   ALA 7  
+ALA H2  HN2 H 0 1 N Y N Y Y N 3.080  26.184 13.436 -0.676 0.661  2.452  H2  ALA 8  
+ALA HA  HA  H 0 1 N N N Y N N 0.399  27.067 12.613 0.746  1.392  0.682  HA  ALA 9  
+ALA HB1 1HB H 0 1 N N N N N N -0.247 26.699 15.037 1.459  -0.330 2.316  HB1 ALA 10 
+ALA HB2 2HB H 0 1 N N N N N N 0.308  25.110 14.270 0.715  -1.594 1.307  HB2 ALA 11 
+ALA HB3 3HB H 0 1 N N N N N N 1.384  25.876 15.321 2.113  -0.676 0.697  HB3 ALA 12 
+ALA HXT HXT H 0 1 N Y N Y N Y 0.753  30.069 14.286 0.435  0.182  -2.647 HXT ALA 13 
+# 
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+_chem_comp_bond.pdbx_stereo_config 
+_chem_comp_bond.pdbx_ordinal 
+ALA N   CA  SING N N 1  
+ALA N   H   SING N N 2  
+ALA N   H2  SING N N 3  
+ALA CA  C   SING N N 4  
+ALA CA  CB  SING N N 5  
+ALA CA  HA  SING N N 6  
+ALA C   O   DOUB N N 7  
+ALA C   OXT SING N N 8  
+ALA CB  HB1 SING N N 9  
+ALA CB  HB2 SING N N 10 
+ALA CB  HB3 SING N N 11 
+ALA OXT HXT SING N N 12 
+# 
+loop_
+_pdbx_chem_comp_descriptor.comp_id 
+_pdbx_chem_comp_descriptor.type 
+_pdbx_chem_comp_descriptor.program 
+_pdbx_chem_comp_descriptor.program_version 
+_pdbx_chem_comp_descriptor.descriptor 
+ALA SMILES           ACDLabs              10.04 "O=C(O)C(N)C"                                                 
+ALA SMILES_CANONICAL CACTVS               3.341 "C[C@H](N)C(O)=O"                                             
+ALA SMILES           CACTVS               3.341 "C[CH](N)C(O)=O"                                              
+ALA SMILES_CANONICAL "OpenEye OEToolkits" 1.5.0 "C[C@@H](C(=O)O)N"                                            
+ALA SMILES           "OpenEye OEToolkits" 1.5.0 "CC(C(=O)O)N"                                                 
+ALA InChI            InChI                1.03  "InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m0/s1" 
+ALA InChIKey         InChI                1.03  QNAYBMKLOCPYGJ-REOHCLBHSA-N                                   
+# 
+loop_
+_pdbx_chem_comp_identifier.comp_id 
+_pdbx_chem_comp_identifier.type 
+_pdbx_chem_comp_identifier.program 
+_pdbx_chem_comp_identifier.program_version 
+_pdbx_chem_comp_identifier.identifier 
+ALA "SYSTEMATIC NAME" ACDLabs              10.04 L-alanine                    
+ALA "SYSTEMATIC NAME" "OpenEye OEToolkits" 1.5.0 "(2S)-2-aminopropanoic acid" 
+# 
+loop_
+_pdbx_chem_comp_audit.comp_id 
+_pdbx_chem_comp_audit.action_type 
+_pdbx_chem_comp_audit.date 
+_pdbx_chem_comp_audit.processing_site 
+ALA "Create component"  1999-07-08 RCSB 
+ALA "Modify descriptor" 2011-06-04 RCSB 
+ALA "Modify backbone"   2023-11-03 PDBE 
+ALA "Modify PCM"        2024-09-27 PDBE 
+# 
+_pdbx_chem_comp_pcm.pcm_id                             1 
+_pdbx_chem_comp_pcm.comp_id                            ALA 
+_pdbx_chem_comp_pcm.modified_residue_id                LYS 
+_pdbx_chem_comp_pcm.type                               Alanylation 
+_pdbx_chem_comp_pcm.category                           "Amino acid" 
+_pdbx_chem_comp_pcm.position                           "Amino-acid side chain" 
+_pdbx_chem_comp_pcm.polypeptide_position               "Any position" 
+_pdbx_chem_comp_pcm.comp_id_linking_atom               C 
+_pdbx_chem_comp_pcm.modified_residue_id_linking_atom   NZ 
+_pdbx_chem_comp_pcm.uniprot_specific_ptm_accession     ? 
+_pdbx_chem_comp_pcm.uniprot_generic_ptm_accession      ? 
+# 
+data_EIZ
+# 
+_chem_comp.id                                    EIZ 
+_chem_comp.name                                  "tert-butyl N-[3-(2-hydroxyethylcarbamoyl)-5-phenyl-thiophen-2-yl]carbamate" 
+_chem_comp.type                                  non-polymer 
+_chem_comp.pdbx_type                             HETAIN 
+_chem_comp.formula                               "C18 H22 N2 O4 S" 
+_chem_comp.mon_nstd_parent_comp_id               ? 
+_chem_comp.pdbx_synonyms                         "(2S)-2-[[(2S)-4-methyl-2-(phenylmethoxycarbonylamino)pentanoyl]amino]-1-oxidanyl-hexane-1-sulfonic acid" 
+_chem_comp.pdbx_formal_charge                    0 
+_chem_comp.pdbx_initial_date                     2022-01-10 
+_chem_comp.pdbx_modified_date                    2022-08-26 
+_chem_comp.pdbx_ambiguous_flag                   N 
+_chem_comp.pdbx_release_status                   REL 
+_chem_comp.pdbx_replaced_by                      ? 
+_chem_comp.pdbx_replaces                         ? 
+_chem_comp.formula_weight                        362.443 
+_chem_comp.one_letter_code                       ? 
+_chem_comp.three_letter_code                     EIZ 
+_chem_comp.pdbx_model_coordinates_details        ? 
+_chem_comp.pdbx_model_coordinates_missing_flag   N 
+_chem_comp.pdbx_ideal_coordinates_details        Corina 
+_chem_comp.pdbx_ideal_coordinates_missing_flag   N 
+_chem_comp.pdbx_model_coordinates_db_code        7ZID 
+_chem_comp.pdbx_subcomponent_list                ? 
+_chem_comp.pdbx_processing_site                  PDBE 
+# 
+loop_
+_chem_comp_atom.comp_id 
+_chem_comp_atom.atom_id 
+_chem_comp_atom.alt_atom_id 
+_chem_comp_atom.type_symbol 
+_chem_comp_atom.charge 
+_chem_comp_atom.pdbx_align 
+_chem_comp_atom.pdbx_aromatic_flag 
+_chem_comp_atom.pdbx_leaving_atom_flag 
+_chem_comp_atom.pdbx_stereo_config 
+_chem_comp_atom.model_Cartn_x 
+_chem_comp_atom.model_Cartn_y 
+_chem_comp_atom.model_Cartn_z 
+_chem_comp_atom.pdbx_model_Cartn_x_ideal 
+_chem_comp_atom.pdbx_model_Cartn_y_ideal 
+_chem_comp_atom.pdbx_model_Cartn_z_ideal 
+_chem_comp_atom.pdbx_component_atom_id 
+_chem_comp_atom.pdbx_component_comp_id 
+_chem_comp_atom.pdbx_ordinal 
+EIZ S1  S1  S 0 1 Y N N 48.864 39.859 9.439  0.247  -1.453 0.004  S1  EIZ 1  
+EIZ C2  C1  C 0 1 Y N N 47.787 40.195 10.752 0.510  0.231  -0.053 C2  EIZ 2  
+EIZ C3  C2  C 0 1 Y N N 47.605 38.997 11.433 -0.688 0.901  -0.103 C3  EIZ 3  
+EIZ C4  C3  C 0 1 Y N N 48.927 38.448 11.550 -1.804 0.060  -0.095 C4  EIZ 4  
+EIZ C5  C4  C 0 1 Y N N 49.582 38.571 10.355 -1.496 -1.244 -0.041 C5  EIZ 5  
+EIZ C6  C5  C 0 1 Y N N 50.715 37.778 9.845  -2.481 -2.346 -0.021 C6  EIZ 6  
+EIZ N7  N1  N 0 1 N N N 47.223 41.455 10.990 1.755  0.838  -0.049 N7  EIZ 7  
+EIZ C8  C6  C 0 1 Y N N 51.268 38.017 8.581  -3.848 -2.065 -0.066 C8  EIZ 8  
+EIZ C9  C7  C 0 1 Y N N 52.332 37.261 8.116  -4.762 -3.098 -0.047 C9  EIZ 9  
+EIZ C10 C8  C 0 1 Y N N 52.868 36.261 8.900  -4.327 -4.410 0.016  C10 EIZ 10 
+EIZ C11 C9  C 0 1 Y N N 52.344 36.018 10.155 -2.974 -4.695 0.062  C11 EIZ 11 
+EIZ C12 C10 C 0 1 Y N N 51.274 36.763 10.625 -2.049 -3.672 0.038  C12 EIZ 12 
+EIZ C13 C11 C 0 1 N N N 46.749 41.958 12.190 2.871  0.084  0.003  C13 EIZ 13 
+EIZ O14 O1  O 0 1 N N N 47.302 43.169 12.460 4.082  0.674  0.008  O14 EIZ 14 
+EIZ O15 O2  O 0 1 N N N 45.922 41.379 12.861 2.785  -1.127 0.046  O15 EIZ 15 
+EIZ C16 C12 C 0 1 N N N 48.214 43.440 13.624 5.240  -0.199 0.064  C16 EIZ 16 
+EIZ C17 C13 C 0 1 N N N 47.392 43.032 14.832 5.186  -1.036 1.344  C17 EIZ 17 
+EIZ C18 C14 C 0 1 N N N 49.597 42.779 13.667 5.239  -1.127 -1.152 C18 EIZ 18 
+EIZ C19 C15 C 0 1 N N N 48.411 44.944 13.585 6.516  0.645  0.061  C19 EIZ 19 
+EIZ C20 C16 C 0 1 N N N 46.291 38.433 11.757 -0.788 2.364  -0.159 C20 EIZ 20 
+EIZ N21 N2  N 0 1 N N N 46.186 37.090 11.815 -1.997 2.956  -0.206 N21 EIZ 21 
+EIZ O22 O3  O 0 1 N N N 45.328 39.187 11.963 0.223  3.043  -0.163 O22 EIZ 22 
+EIZ C23 C17 C 0 1 N N N 46.789 36.169 10.848 -2.096 4.416  -0.262 C23 EIZ 23 
+EIZ C24 C18 C 0 1 N N N 46.523 34.707 11.142 -3.570 4.826  -0.309 C24 EIZ 24 
+EIZ O25 O4  O 0 1 N N N 46.886 33.831 10.075 -4.207 4.451  0.914  O25 EIZ 25 
+EIZ H27 H6  H 0 1 N N N 47.155 42.064 10.199 1.824  1.805  -0.082 H27 EIZ 26 
+EIZ H28 H7  H 0 1 N N N 50.860 38.801 7.960  -4.189 -1.041 -0.116 H28 EIZ 27 
+EIZ H29 H8  H 0 1 N N N 52.743 37.455 7.136  -5.820 -2.882 -0.082 H29 EIZ 28 
+EIZ H30 H9  H 0 1 N N N 53.695 35.670 8.534  -5.047 -5.215 0.032  H30 EIZ 29 
+EIZ H31 H10 H 0 1 N N N 52.771 35.243 10.774 -2.641 -5.721 0.112  H31 EIZ 30 
+EIZ H32 H11 H 0 1 N N N 50.868 36.557 11.604 -0.993 -3.896 0.069  H32 EIZ 31 
+EIZ H33 H12 H 0 1 N N N 47.979 43.195 15.748 4.277  -1.637 1.347  H33 EIZ 32 
+EIZ H34 H13 H 0 1 N N N 46.475 43.638 14.873 6.055  -1.692 1.387  H34 EIZ 33 
+EIZ H35 H14 H 0 1 N N N 47.125 41.968 14.752 5.186  -0.375 2.211  H35 EIZ 34 
+EIZ H36 H15 H 0 1 N N N 50.123 43.087 14.583 5.278  -0.531 -2.064 H36 EIZ 35 
+EIZ H37 H16 H 0 1 N N N 49.481 41.685 13.662 6.109  -1.783 -1.109 H37 EIZ 36 
+EIZ H38 H17 H 0 1 N N N 50.179 43.090 12.787 4.330  -1.729 -1.149 H38 EIZ 37 
+EIZ H40 H18 H 0 1 N N N 49.073 45.249 14.409 6.517  1.306  0.928  H40 EIZ 38 
+EIZ H41 H19 H 0 1 N N N 48.865 45.229 12.625 7.386  -0.011 0.104  H41 EIZ 39 
+EIZ H39 H20 H 0 1 N N N 47.437 45.444 13.693 6.555  1.241  -0.851 H39 EIZ 40 
+EIZ H42 H21 H 0 1 N N N 45.661 36.696 12.569 -2.803 2.415  -0.204 H42 EIZ 41 
+EIZ H44 H22 H 0 1 N N N 47.877 36.330 10.849 -1.627 4.847  0.622  H44 EIZ 42 
+EIZ H43 H23 H 0 1 N N N 46.385 36.401 9.851  -1.590 4.781  -1.156 H43 EIZ 43 
+EIZ H46 H24 H 0 1 N N N 45.449 34.583 11.342 -3.643 5.906  -0.440 H46 EIZ 44 
+EIZ H45 H25 H 0 1 N N N 47.098 34.422 12.036 -4.060 4.325  -1.143 H45 EIZ 45 
+EIZ H47 H26 H 0 1 N N N 46.695 32.934 10.322 -5.146 4.681  0.955  H47 EIZ 46 
+EIZ H26 H1  H 0 1 N N N 49.341 38.006 12.444 -2.820 0.425  -0.131 H26 EIZ 47 
+# 
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+_chem_comp_bond.pdbx_stereo_config 
+_chem_comp_bond.pdbx_ordinal 
+EIZ C9  C8  DOUB Y N 1  
+EIZ C9  C10 SING Y N 2  
+EIZ C8  C6  SING Y N 3  
+EIZ C10 C11 DOUB Y N 4  
+EIZ S1  C5  SING Y N 5  
+EIZ S1  C2  SING Y N 6  
+EIZ C6  C5  SING N N 7  
+EIZ C6  C12 DOUB Y N 8  
+EIZ O25 C24 SING N N 9  
+EIZ C11 C12 SING Y N 10 
+EIZ C5  C4  DOUB Y N 11 
+EIZ C2  N7  SING N N 12 
+EIZ C2  C3  DOUB Y N 13 
+EIZ C23 C24 SING N N 14 
+EIZ C23 N21 SING N N 15 
+EIZ N7  C13 SING N N 16 
+EIZ C3  C4  SING Y N 17 
+EIZ C3  C20 SING N N 18 
+EIZ C20 N21 SING N N 19 
+EIZ C20 O22 DOUB N N 20 
+EIZ C13 O14 SING N N 21 
+EIZ C13 O15 DOUB N N 22 
+EIZ O14 C16 SING N N 23 
+EIZ C19 C16 SING N N 24 
+EIZ C16 C18 SING N N 25 
+EIZ C16 C17 SING N N 26 
+EIZ N7  H27 SING N N 27 
+EIZ C8  H28 SING N N 28 
+EIZ C9  H29 SING N N 29 
+EIZ C10 H30 SING N N 30 
+EIZ C11 H31 SING N N 31 
+EIZ C12 H32 SING N N 32 
+EIZ C17 H33 SING N N 33 
+EIZ C17 H34 SING N N 34 
+EIZ C17 H35 SING N N 35 
+EIZ C18 H36 SING N N 36 
+EIZ C18 H37 SING N N 37 
+EIZ C18 H38 SING N N 38 
+EIZ C19 H40 SING N N 39 
+EIZ C19 H41 SING N N 40 
+EIZ C19 H39 SING N N 41 
+EIZ N21 H42 SING N N 42 
+EIZ C23 H44 SING N N 43 
+EIZ C23 H43 SING N N 44 
+EIZ C24 H46 SING N N 45 
+EIZ C24 H45 SING N N 46 
+EIZ O25 H47 SING N N 47 
+EIZ C4  H26 SING N N 48 
+# 
+loop_
+_pdbx_chem_comp_descriptor.comp_id 
+_pdbx_chem_comp_descriptor.type 
+_pdbx_chem_comp_descriptor.program 
+_pdbx_chem_comp_descriptor.program_version 
+_pdbx_chem_comp_descriptor.descriptor 
+EIZ InChI            InChI                1.06  "InChI=1S/C18H22N2O4S/c1-18(2,3)24-17(23)20-16-13(15(22)19-9-10-21)11-14(25-16)12-7-5-4-6-8-12/h4-8,11,21H,9-10H2,1-3H3,(H,19,22)(H,20,23)" 
+EIZ InChIKey         InChI                1.06  IBSJNIANIOEIGQ-UHFFFAOYSA-N                                                                                                                 
+EIZ SMILES_CANONICAL CACTVS               3.385 "CC(C)(C)OC(=O)Nc1sc(cc1C(=O)NCCO)c2ccccc2"                                                                                                 
+EIZ SMILES           CACTVS               3.385 "CC(C)(C)OC(=O)Nc1sc(cc1C(=O)NCCO)c2ccccc2"                                                                                                 
+EIZ SMILES_CANONICAL "OpenEye OEToolkits" 2.0.7 "CC(C)(C)OC(=O)Nc1c(cc(s1)c2ccccc2)C(=O)NCCO"                                                                                               
+EIZ SMILES           "OpenEye OEToolkits" 2.0.7 "CC(C)(C)OC(=O)Nc1c(cc(s1)c2ccccc2)C(=O)NCCO"                                                                                               
+# 
+_pdbx_chem_comp_identifier.comp_id           EIZ 
+_pdbx_chem_comp_identifier.type              "SYSTEMATIC NAME" 
+_pdbx_chem_comp_identifier.program           "OpenEye OEToolkits" 
+_pdbx_chem_comp_identifier.program_version   2.0.7 
+_pdbx_chem_comp_identifier.identifier        "~{tert}-butyl ~{N}-[3-(2-hydroxyethylcarbamoyl)-5-phenyl-thiophen-2-yl]carbamate" 
+# 
+loop_
+_pdbx_chem_comp_audit.comp_id 
+_pdbx_chem_comp_audit.action_type 
+_pdbx_chem_comp_audit.date 
+_pdbx_chem_comp_audit.processing_site 
+EIZ "Create component"  2022-08-18 PDBE 
+EIZ "Modify descriptor" 2022-08-22 RCSB 
+EIZ "Initial release"   2022-08-31 RCSB 
+# 
+data_TH5
+# 
+_chem_comp.id                                    TH5 
+_chem_comp.name                                  O-acetyl-L-threonine 
+_chem_comp.type                                  "L-PEPTIDE LINKING" 
+_chem_comp.pdbx_type                             ATOMP 
+_chem_comp.formula                               "C6 H11 N O4" 
+_chem_comp.mon_nstd_parent_comp_id               THR 
+_chem_comp.pdbx_synonyms                         ? 
+_chem_comp.pdbx_formal_charge                    0 
+_chem_comp.pdbx_initial_date                     2008-08-01 
+_chem_comp.pdbx_modified_date                    2024-09-27 
+_chem_comp.pdbx_ambiguous_flag                   ? 
+_chem_comp.pdbx_release_status                   REL 
+_chem_comp.pdbx_replaced_by                      ? 
+_chem_comp.pdbx_replaces                         ? 
+_chem_comp.formula_weight                        161.156 
+_chem_comp.one_letter_code                       T 
+_chem_comp.three_letter_code                     TH5 
+_chem_comp.pdbx_model_coordinates_details        ? 
+_chem_comp.pdbx_model_coordinates_missing_flag   N 
+_chem_comp.pdbx_ideal_coordinates_details        Corina 
+_chem_comp.pdbx_ideal_coordinates_missing_flag   N 
+_chem_comp.pdbx_model_coordinates_db_code        2VZK 
+_chem_comp.pdbx_subcomponent_list                ? 
+_chem_comp.pdbx_processing_site                  EBI 
+_chem_comp.pdbx_pcm                              Y 
+# 
+loop_
+_chem_comp_atom.comp_id 
+_chem_comp_atom.atom_id 
+_chem_comp_atom.alt_atom_id 
+_chem_comp_atom.type_symbol 
+_chem_comp_atom.charge 
+_chem_comp_atom.pdbx_align 
+_chem_comp_atom.pdbx_aromatic_flag 
+_chem_comp_atom.pdbx_leaving_atom_flag 
+_chem_comp_atom.pdbx_stereo_config 
+_chem_comp_atom.pdbx_backbone_atom_flag 
+_chem_comp_atom.pdbx_n_terminal_atom_flag 
+_chem_comp_atom.pdbx_c_terminal_atom_flag 
+_chem_comp_atom.model_Cartn_x 
+_chem_comp_atom.model_Cartn_y 
+_chem_comp_atom.model_Cartn_z 
+_chem_comp_atom.pdbx_model_Cartn_x_ideal 
+_chem_comp_atom.pdbx_model_Cartn_y_ideal 
+_chem_comp_atom.pdbx_model_Cartn_z_ideal 
+_chem_comp_atom.pdbx_component_atom_id 
+_chem_comp_atom.pdbx_component_comp_id 
+_chem_comp_atom.pdbx_ordinal 
+TH5 CAA  CAA  C 0 1 N N N N N N 17.927 41.249 -68.133 2.886  1.214  -1.000 CAA  TH5 1  
+TH5 CAH  CAH  C 0 1 N N N N N N 17.044 41.364 -66.930 2.034  0.410  -0.052 CAH  TH5 2  
+TH5 OAD  OAD  O 0 1 N N N N N N 17.501 41.930 -65.937 2.401  0.228  1.085  OAD  TH5 3  
+TH5 OG1  OG1  O 0 1 N N N N N N 15.710 40.881 -66.963 0.867  -0.105 -0.470 OG1  TH5 4  
+TH5 CB   CB   C 0 1 N N R N N N 14.905 41.051 -65.815 0.099  -0.868 0.497  CB   TH5 5  
+TH5 CG2  CG2  C 0 1 N N N N N N 15.077 39.832 -64.840 0.507  -2.341 0.425  CG2  TH5 6  
+TH5 CA   CA   C 0 1 N N S Y N N 13.529 41.085 -66.433 -1.393 -0.737 0.182  CA   TH5 7  
+TH5 C    C    C 0 1 N N N Y N Y 12.548 41.159 -65.258 -1.769 0.721  0.132  C    TH5 8  
+TH5 OXT  O    O 0 1 N Y N Y N Y 12.423 42.252 -64.608 -1.985 1.398  1.271  O    TH5 9  
+TH5 N    N    N 0 1 N N N Y Y N 13.444 42.249 -67.325 -1.675 -1.360 -1.118 N    TH5 10 
+TH5 O    OXT  O 0 1 N N N Y N Y 12.037 40.042 -64.981 -1.877 1.281  -0.933 OXT  TH5 11 
+TH5 HAA1 HAA1 H 0 0 N N N N N N 17.308 41.221 -69.042 3.787  1.546  -0.485 HAA1 TH5 12 
+TH5 HAA2 HAA2 H 0 0 N N N N N N 18.602 42.116 -68.176 3.162  0.595  -1.854 HAA2 TH5 13 
+TH5 HAA3 HAA3 H 0 0 N N N N N N 18.520 40.325 -68.065 2.324  2.082  -1.346 HAA3 TH5 14 
+TH5 HB   HB   H 0 1 N N N N N N 15.140 41.936 -65.206 0.293  -0.486 1.499  HB   TH5 15 
+TH5 HG21 HG21 H 0 0 N N N N N N 15.117 38.899 -65.422 0.313  -2.723 -0.577 HG21 TH5 16 
+TH5 HG22 HG22 H 0 0 N N N N N N 16.010 39.948 -64.269 1.570  -2.434 0.650  HG22 TH5 17 
+TH5 HG23 HG23 H 0 0 N N N N N N 14.224 39.795 -64.146 -0.069 -2.914 1.151  HG23 TH5 18 
+TH5 HA   HA   H 0 1 N N N Y N N 13.298 40.202 -67.047 -1.973 -1.236 0.958  HA   TH5 19 
+TH5 H    HN1  H 0 1 N N N Y Y N 13.425 43.087 -66.779 -1.148 -0.915 -1.855 HN1  TH5 20 
+TH5 H2   HN2  H 0 1 N N N Y Y N 14.240 42.264 -67.930 -1.492 -2.352 -1.091 HN2  TH5 21 
+TH5 HXT  H    H 0 1 N Y N Y N Y 11.868 42.109 -63.851 -2.224 2.332  1.188  H    TH5 22 
+# 
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+_chem_comp_bond.pdbx_stereo_config 
+_chem_comp_bond.pdbx_ordinal 
+TH5 CAA CAH  SING N N 1  
+TH5 CAH OAD  DOUB N N 2  
+TH5 CAH OG1  SING N N 3  
+TH5 OG1 CB   SING N N 4  
+TH5 CB  CG2  SING N N 5  
+TH5 CB  CA   SING N N 6  
+TH5 CA  C    SING N N 7  
+TH5 CA  N    SING N N 8  
+TH5 C   OXT  SING N N 9  
+TH5 C   O    DOUB N N 10 
+TH5 CAA HAA1 SING N N 11 
+TH5 CAA HAA2 SING N N 12 
+TH5 CAA HAA3 SING N N 13 
+TH5 CB  HB   SING N N 14 
+TH5 CG2 HG21 SING N N 15 
+TH5 CG2 HG22 SING N N 16 
+TH5 CG2 HG23 SING N N 17 
+TH5 CA  HA   SING N N 18 
+TH5 N   H    SING N N 19 
+TH5 N   H2   SING N N 20 
+TH5 OXT HXT  SING N N 21 
+# 
+loop_
+_pdbx_chem_comp_descriptor.comp_id 
+_pdbx_chem_comp_descriptor.type 
+_pdbx_chem_comp_descriptor.program 
+_pdbx_chem_comp_descriptor.program_version 
+_pdbx_chem_comp_descriptor.descriptor 
+TH5 SMILES           ACDLabs              10.04 "O=C(OC(C(N)C(=O)O)C)C"                                                            
+TH5 SMILES_CANONICAL CACTVS               3.341 "C[C@@H](OC(C)=O)[C@H](N)C(O)=O"                                                   
+TH5 SMILES           CACTVS               3.341 "C[CH](OC(C)=O)[CH](N)C(O)=O"                                                      
+TH5 SMILES_CANONICAL "OpenEye OEToolkits" 1.5.0 "C[C@H]([C@@H](C(=O)O)N)OC(=O)C"                                                   
+TH5 SMILES           "OpenEye OEToolkits" 1.5.0 "CC(C(C(=O)O)N)OC(=O)C"                                                            
+TH5 InChI            InChI                1.03  "InChI=1S/C6H11NO4/c1-3(11-4(2)8)5(7)6(9)10/h3,5H,7H2,1-2H3,(H,9,10)/t3-,5+/m1/s1" 
+TH5 InChIKey         InChI                1.03  GOVSRIMJZNIFHS-WUJLRWPWSA-N                                                        
+# 
+loop_
+_pdbx_chem_comp_identifier.comp_id 
+_pdbx_chem_comp_identifier.type 
+_pdbx_chem_comp_identifier.program 
+_pdbx_chem_comp_identifier.program_version 
+_pdbx_chem_comp_identifier.identifier 
+TH5 "SYSTEMATIC NAME" ACDLabs              10.04 O-acetyl-L-threonine                        
+TH5 "SYSTEMATIC NAME" "OpenEye OEToolkits" 1.5.0 "(2S,3R)-3-acetyloxy-2-amino-butanoic acid" 
+# 
+loop_
+_pdbx_chem_comp_audit.comp_id 
+_pdbx_chem_comp_audit.action_type 
+_pdbx_chem_comp_audit.date 
+_pdbx_chem_comp_audit.processing_site 
+TH5 "Modify linking type"    11-03-24   EBI  
+TH5 "Modify internal type"   11-03-24   EBI  
+TH5 "Modify parent residue"  11-03-24   EBI  
+TH5 "Modify descriptor"      2011-06-04 RCSB 
+TH5 "Modify one letter code" 2019-05-06 EBI  
+TH5 "Modify backbone"        2023-11-03 PDBE 
+TH5 "Modify PCM"             2024-09-27 PDBE 
+# 
+_pdbx_chem_comp_pcm.pcm_id                             1 
+_pdbx_chem_comp_pcm.comp_id                            TH5 
+_pdbx_chem_comp_pcm.modified_residue_id                THR 
+_pdbx_chem_comp_pcm.type                               Acetylation 
+_pdbx_chem_comp_pcm.category                           "Named protein modification" 
+_pdbx_chem_comp_pcm.position                           "Amino-acid side chain" 
+_pdbx_chem_comp_pcm.polypeptide_position               "Any position" 
+_pdbx_chem_comp_pcm.comp_id_linking_atom               ? 
+_pdbx_chem_comp_pcm.modified_residue_id_linking_atom   ? 
+_pdbx_chem_comp_pcm.uniprot_specific_ptm_accession     PTM-0233 
+_pdbx_chem_comp_pcm.uniprot_generic_ptm_accession      ? 
+# 
