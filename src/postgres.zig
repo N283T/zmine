@@ -717,6 +717,29 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
     try conn.commit();
 }
 
+/// Make `name` the target schema of every later statement on `conn`,
+/// creating it if it does not exist. The name is quoted by the server, so it
+/// may be any identifier.
+pub fn useSchema(conn: *pg.Conn, name: []const u8) !void {
+    const allocator = std.heap.page_allocator;
+    var statements: [2][]u8 = undefined;
+    {
+        var result = try conn.query(
+            \\select
+            \\    pg_catalog.format('create schema if not exists %I', $1::text),
+            \\    pg_catalog.format('set search_path to %I', $1::text)
+        , .{name});
+        defer result.deinit();
+        const row = (try result.next()) orelse return error.MissingTargetSchema;
+        statements[0] = try allocator.dupe(u8, try row.get([]const u8, 0));
+        errdefer allocator.free(statements[0]);
+        statements[1] = try allocator.dupe(u8, try row.get([]const u8, 1));
+        if (try result.next() != null) return error.InvalidTargetSchema;
+    }
+    defer for (statements) |statement| allocator.free(statement);
+    for (statements) |statement| _ = try conn.exec(statement, .{});
+}
+
 /// Drop the zmine tables and the category tables the schema was created with.
 pub fn dropSchema(conn: *pg.Conn) !void {
     const allocator = std.heap.page_allocator;

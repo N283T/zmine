@@ -12,8 +12,9 @@ An existing zmine-shaped database without metadata and a database with an
 unknown version both fail closed. A current-version metadata row with
 missing tables is treated as an incomplete/corrupt layout rather than silently
 repaired; the executable never guesses a migration.
-At transaction start, the sink pins unqualified SQL to the caller's current
-target schema and verifies that no resolved `zmine_*` relation comes from a
+The target schema is the one `load --schema NAME` names, created if
+missing, or else the connection's current schema. At transaction start, the
+sink pins unqualified SQL to that target schema and verifies that no resolved `zmine_*` relation comes from a
 different search-path or temporary namespace. A temporary, `pg_catalog`, or
 `information_schema` current target is rejected before DDL.
 

@@ -18,11 +18,11 @@ const usage =
     \\usage:
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
-    \\  zmine load PATH [--profile NAME] [--categories FILE]
+    \\  zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME]
     \\      [--on-conflict error|replace]
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
-    \\      [--categories FILE] [--on-conflict error|replace]
+    \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
     \\
@@ -32,7 +32,10 @@ const usage =
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
     \\  --progress       Emit a deterministic progress JSON row after each manifest input
-    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v5)
+    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v5;
+    \\                   chem-v1 for the chemistry reference data)
+    \\  --schema NAME    Load into PostgreSQL schema NAME, created if missing
+    \\                   (default: the connection's current schema)
     \\  --on-conflict P  Load duplicate policy: error (default) or replace
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all
@@ -152,7 +155,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
         .exit_code => |code| return code,
     };
     return switch (request.input) {
-        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection),
+        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection, request.schema),
         .manifest => |manifest| runLoadBatch(
             init,
             manifest,
@@ -161,6 +164,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
             request.profile_name,
             request.on_conflict,
             &selection,
+            request.schema,
         ),
     };
 }
@@ -256,6 +260,7 @@ fn runLoadPath(
     profile_name: []const u8,
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
+    schema: ?[]const u8,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var results = switch (try tryResults(init, path, .{ .categories = selection, .layout = layout })) {
@@ -276,6 +281,10 @@ fn runLoadPath(
     };
     defer conn.deinit();
 
+    if (schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
+        try writeDatabaseFailure(init.io, path, err, &conn);
+        return Exit.database_error;
+    };
     zmine.postgres.createSchema(&conn, layout, selection) catch |err| {
         try writeDatabaseFailure(init.io, path, err, &conn);
         return Exit.database_error;
@@ -407,6 +416,7 @@ fn runLoadBatch(
     profile_name: []const u8,
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
+    schema: ?[]const u8,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var cancellation = cancel.Guard.install();
@@ -456,6 +466,13 @@ fn runLoadBatch(
         try writeBatchSummary(init, summary);
         return exit_code;
     }
+    if (schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
+        try writeDatabaseFailure(init.io, manifest_path, err, &conn);
+        summary.database_failed = manifest.entries.len;
+        summary.completed = summary.total;
+        try writeBatchSummary(init, summary);
+        return Exit.database_error;
+    };
     zmine.postgres.createSchema(&conn, layout, selection) catch |err| {
         try writeDatabaseFailure(init.io, manifest_path, err, &conn);
         summary.database_failed = manifest.entries.len;
@@ -962,6 +979,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         ),
         .on_conflict_requires_load => "error: --on-conflict is only valid with load\n",
         .categories_require_load => "error: --categories is only valid with load and profile show\n",
+        .schema_requires_load => "error: --schema is only valid with load\n",
         .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
     };
     try writeStderr(io, message);

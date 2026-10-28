@@ -12,9 +12,9 @@ directory.
 
 ```text
 zmine inspect PATH [--profile NAME]
-zmine load PATH [--profile NAME] [--categories FILE] [--on-conflict error|replace]
+zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
-zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--on-conflict error|replace]
+zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 ```
@@ -36,7 +36,13 @@ reported secondary-structure inventory, and non-polymer component facts from
 data block from one single-file input with binary COPY in one transaction. It
 reads
 the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`
-environment variables. Successful output is one compact JSON object containing
+environment variables. `--schema NAME` loads into the PostgreSQL schema
+`NAME`, which is created if it does not exist; the name is quoted, so it may
+be any identifier. Without it the target is the connection's current schema,
+the first existing schema of the role's `search_path`. Entries and the
+chemistry reference data go into different schemas of one database, for
+example `--schema pdb` and `--profile chem-v1 --schema chem`.
+Successful output is one compact JSON object containing
 the committed import run ID, source path, profile, conflict policy, number of
 loaded blocks, and `warnings`, the number of warnings stored for the run. A
 value that does not fit its column type, or a data name outside the mmCIF
