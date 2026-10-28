@@ -254,9 +254,11 @@ decided.
    the per-input transaction and must be discussed first.
 3. Chemistry reference data (CCD, component models, BIRD) is not loaded.
    `CHEM_DOMAIN.md` records the direction decided with the owner on
-   2026-10-28 and plans a minimal version in five steps. Steps 1 and 2 are
+   2026-10-28 and plans a minimal version in five steps. Steps 1 to 3 are
    done: the chem layout (profile `chem-v1`, schema version 16) loads all
-   five reference files in 35 seconds into 1.1 GB.
+   five reference files in 35 seconds into 1.1 GB, and the view
+   `zmine_prd_component` maps every PRD to its definitions. Step 4, the
+   SMILES step with `ccd2rdmol`, is next.
 4. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:

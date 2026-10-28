@@ -708,6 +708,11 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         const ddl = try categoryTablesSqlAlloc(allocator, layout, selection);
         defer allocator.free(ddl);
         if (ddl.len != 0) _ = try conn.exec(ddl, .{});
+        if (layout == .chem and selection.contains(catalog.findCategoryIndex("pdbx_reference_molecule").?) and
+            selection.contains(catalog.findCategoryIndex("chem_comp").?))
+        {
+            _ = try conn.exec(prd_component_view_sql, .{});
+        }
     }
     try conn.commit();
 }
@@ -730,6 +735,8 @@ pub fn dropSchema(conn: *pg.Conn) !void {
         break :blk sql;
     };
     defer allocator.free(drop_categories);
+    // The view depends on category tables, so it goes first.
+    _ = try conn.exec("drop view if exists zmine_prd_component", .{});
     if (drop_categories.len != 0) _ = try conn.exec(drop_categories, .{});
     _ = try conn.exec(drop_schema_sql, .{});
     try conn.commit();
@@ -744,6 +751,21 @@ fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
         .boolean => "boolean",
     };
 }
+
+/// Maps every PRD to the component ids that define it: the PRDCC component,
+/// whose `chem_comp.id` is the PRD id, for polymer and branched PRDs, and
+/// the CCD component a single-molecule PRD names. A PRD with both has a row
+/// for each. Created in a chem layout that loads both categories.
+const prd_component_view_sql =
+    \\create view zmine_prd_component as
+    \\select m.prd_id, c.id as comp_id, 'prdcc'::text as via
+    \\from pdbx_reference_molecule m
+    \\join chem_comp c on c.id = m.prd_id
+    \\union all
+    \\select m.prd_id, m.chem_comp_id, 'ccd'::text
+    \\from pdbx_reference_molecule m
+    \\where m.chem_comp_id is not null
+;
 
 /// Categories of a chem layout whose dictionary key the reference data
 /// breaks. In the CCD of 2026-02-28 the components `3PX` and `TH5` have audit

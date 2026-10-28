@@ -93,7 +93,9 @@ The chem layout holds the chemistry reference data (`CHEM_DOMAIN.md`).
 Everything below that names `pdbid` applies to it with `block_id`, except
 that it has no summary tables and that `pdbx_chem_comp_audit` has an index
 on `block_id` instead of a primary key, because two CCD components break its
-key with dates the `date` type rejects. Entry and chem schemas are separate
+key with dates the `date` type rejects. A chem schema whose selection has
+`chem_comp` and `pdbx_reference_molecule` also has the view
+`zmine_prd_component`, which `dropSchema` drops first. Entry and chem schemas are separate
 PostgreSQL schemas; nothing links them but the ids queries join on.
 
 ## Tables

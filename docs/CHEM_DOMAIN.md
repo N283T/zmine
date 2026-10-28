@@ -1,7 +1,7 @@
 # Chemistry reference data
 
 Status: **direction decided with the owner on 2026-10-28; minimal version
-in progress (steps 1 and 2 done)**.
+in progress (steps 1 to 3 done)**.
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -226,9 +226,8 @@ Each step is one pull request and ends with the tests passing.
    about it. `zmine_block` records the input each block came from, which
    tells CCD and PRDCC components apart. Tests use a few blocks of each
    source as fixtures.
-3. **Views.** `zmine_prd_component (prd_id, comp_id, via)` maps PRDs to
-   their component definitions as in decision 4, and `CHEM_DOMAIN.md`
-   gives example queries that join an entry schema to `chem`.
+3. **Views.** Done. `zmine_prd_component (prd_id, comp_id, via)` maps PRDs
+   to their component definitions as in decision 4; see "Querying" below.
 4. **The SMILES step.** A Python script under `tools/chem/`, in its own
    Pixi environment with RDKit, gemmi, and `ccd2rdmol`, writes the
    component records as JSONL. `zmine chem import-smiles FILE` loads them
@@ -254,6 +253,62 @@ chem layout (decision list above). Ingest still computes the entry
 summaries of chem blocks, which the sink drops; that is 8.5 s of CPU across
 the whole load.
 
+## Querying
+
+A chem schema is created in a chem layout when its selection has both
+`chem_comp` and `pdbx_reference_molecule`, with the view
+`zmine_prd_component (prd_id, comp_id, via)`: `via` is `prdcc` for the
+PRDCC component, whose `chem_comp.id` is the PRD id, and `ccd` for the CCD
+component a PRD names. On the full load it has 802 `prdcc` and 375 `ccd`
+rows, and every one of the 1,175 PRDs has at least one.
+
+zmine writes to the current schema of its connection, which is the first
+schema of the role's `search_path`; it does not read `PGOPTIONS`. To keep
+entries in `public` and the reference data in `chem` in one database, load
+the reference data as a role whose `search_path` is `chem`:
+
+```sql
+create schema chem;
+alter role chem_loader set search_path = chem;
+```
+
+```sh
+PGUSER=chem_loader zmine load --manifest chem.txt --profile chem-v1
+zmine load --manifest entries.txt
+```
+
+These queries ran on 2026-10-28 against the full chem load and 23 entries
+in `public`:
+
+```sql
+-- The CCD definitions of an entry's components.
+select e.id, c.name, c.formula, c.pdbx_release_status
+from public.chem_comp e
+join chem.chem_comp c on c.id = e.id
+where e.pdbid = '4hhb';
+
+-- The entries that contain a component; this needs no chem schema.
+select pdbid from public.chem_comp where id = 'HEM';
+
+-- The PRDs an entry names, and the components that define them.
+select m.pdbid, m.prd_id, r.name, r.represent_as, pc.comp_id, pc.via
+from public.pdbx_molecule m
+join chem.pdbx_reference_molecule r on r.prd_id = m.prd_id
+join chem.zmine_prd_component pc on pc.prd_id = m.prd_id;
+
+-- The SMILES and InChI of a PRD's definition, from the files.
+select d.comp_id, d.type, d.program, d.descriptor
+from chem.pdbx_chem_comp_descriptor d
+where d.comp_id in (
+    select comp_id from chem.zmine_prd_component where prd_id = 'PRD_000001'
+);
+```
+
+For `6lu7` the third query returns `PRD_002214`, a polymer PRD, defined by
+its PRDCC component.
+
 Not in the minimal version: a unified compound table across CCD and PRD
 beyond the view, search with the RDKit cartridge, incremental updates, and
-the standalone ZBioKit tool.
+the standalone ZBioKit tool. Choosing the target schema other than by the
+role's `search_path` (an option, or `PGOPTIONS`) is a CLI decision still to
+be made with the owner.
