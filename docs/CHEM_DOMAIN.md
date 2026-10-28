@@ -144,7 +144,8 @@ Decided with the owner on 2026-10-28.
 1. **Scope.** All of it is wanted: looking up the CCD definition of an
    entry's components, finding entries by component, and searching
    compounds across the CCD and BIRD. Mine kept the CCD and PRD apart;
-   zmine unifies them where it can.
+   zmine unifies them where it can, down to one compound list
+   (`zmine_compound`, see "SMILES").
 2. **One `chem` layout.** The reference data is loaded into its own
    PostgreSQL schema, `chem` by convention, apart from the entry schema.
    Every category of the sources is loaded; the set is under 1 GiB, so no
@@ -316,7 +317,27 @@ pixi run -e chem chem-smiles components.cif.gz prdcc-all.cif.gz > smiles.jsonl
 zmine import-smiles smiles.jsonl --schema chem
 ```
 
-The records go to `zmine_chem_smiles (block_id, comp_id, canonical_smiles,
+### One compound list
+
+`zmine_compound (compound_id, source, name, formula, canonical_smiles,
+comp_ids)` lists every CCD component (`source = 'ccd'`) and every PRD
+(`source = 'prd'`) once, as `chem.compounds` does in `pdb-mine-builder`,
+but over every compound rather than only those with a SMILES. `comp_ids`
+are the component definitions, the PRDCC one first, and a PRD's SMILES is
+that of its first definition that has one, so a single-molecule PRD gets
+the SMILES of its CCD component. A CCD component that defines a PRD keeps
+its own row. It is a view, so it follows every `load` and `import-smiles`
+with no refresh; the owner chose that on 2026-10-28 over a materialized
+view. On the full data it has 49,613 `ccd` and 1,175 `prd` rows, all with a
+SMILES, and counting it takes about 10 ms.
+
+```sql
+select compound_id, source, name, canonical_smiles
+from chem.zmine_compound
+where name ilike '%heme%';
+```
+
+The SMILES records go to `zmine_chem_smiles (block_id, comp_id, canonical_smiles,
 sanitized, error, import_id)` and each import's header to
 `zmine_chem_smiles_import`. They join to `chem_comp` on `block_id` and to
 `zmine_prd_component` on `comp_id`.
@@ -328,6 +349,5 @@ SMILES are identical to those of `pdb-mine-builder`'s
 `generate_canonical_smiles` with the same library versions on the same
 blocks. The import took 0.25 seconds.
 
-Not in the minimal version: a unified compound table across CCD and PRD
-beyond the view, search with the RDKit cartridge, incremental updates, and
-the standalone ZBioKit tool.
+Not in the minimal version: search with the RDKit cartridge, incremental
+updates, and the standalone ZBioKit tool.

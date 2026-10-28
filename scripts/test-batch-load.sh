@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v5".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|17' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|18' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v5|49' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.
@@ -374,4 +374,16 @@ CIF
     [[ $bad_status -eq 4 ]] || fail
     grep -q 'bad.jsonl:2: invalid_record' "$work/smiles-bad.error" || fail
     [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles") == 7 ]] || fail
+) || fail
+
+# zmine_compound lists every CCD component and every PRD once, with the
+# SMILES of its definition.
+(
+    export PGDATABASE=zmine_two_schemas
+    count() { psql -X -Atqc "$1"; }
+    [[ $(count "select string_agg(source || ':' || compound_id, ',' order by source, compound_id) from \"Chem Ref\".zmine_compound") == 'ccd:0G6,ccd:3PX,ccd:ALA,ccd:EIZ,ccd:TH5,prd:PRD_000001,prd:PRD_000020,prd:PRD_002386' ]] || fail
+    [[ $(count "select array_to_string(comp_ids, ',') from \"Chem Ref\".zmine_compound where compound_id = 'PRD_002386'") == 'PRD_002386,EIZ' ]] || fail
+    [[ "$(count "select canonical_smiles from \"Chem Ref\".zmine_compound where compound_id = 'PRD_002386'")" == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'")" ]] || fail
+    [[ "$(count "select canonical_smiles from \"Chem Ref\".zmine_compound where compound_id = 'PRD_000020'")" == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'")" ]] || fail
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_compound where canonical_smiles is null") == 0 ]] || fail
 ) || fail

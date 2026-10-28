@@ -24,7 +24,7 @@ const smiles = @import("smiles.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 17;
+pub const schema_version: i64 = 18;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -737,6 +737,7 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
             selection.contains(catalog.findCategoryIndex("chem_comp").?))
         {
             _ = try conn.exec(prd_component_view_sql, .{});
+            _ = try conn.exec(compound_view_sql, .{});
         }
     }
     try conn.commit();
@@ -832,6 +833,7 @@ pub fn dropSchema(conn: *pg.Conn) !void {
     };
     defer allocator.free(drop_categories);
     // The view depends on category tables, so it goes first.
+    _ = try conn.exec("drop view if exists zmine_compound", .{});
     _ = try conn.exec("drop view if exists zmine_prd_component", .{});
     if (drop_categories.len != 0) _ = try conn.exec(drop_categories, .{});
     _ = try conn.exec(drop_schema_sql, .{});
@@ -861,6 +863,36 @@ const prd_component_view_sql =
     \\select m.prd_id, m.chem_comp_id, 'ccd'::text
     \\from pdbx_reference_molecule m
     \\where m.chem_comp_id is not null
+;
+
+/// One row per compound across the CCD and BIRD: every CCD component, and
+/// every PRD whatever defines it. `comp_ids` are the component definitions,
+/// the PRDCC one first; a PRD's SMILES is that of its first definition that
+/// has one. A CCD component that defines a single-molecule PRD has a row of
+/// its own as well. Created with `zmine_prd_component`.
+const compound_view_sql =
+    \\create view zmine_compound as
+    \\select c.id as compound_id, 'ccd'::text as source, c.name, c.formula,
+    \\    s.canonical_smiles, array[c.id] as comp_ids
+    \\from chem_comp c
+    \\left join zmine_chem_smiles s on s.block_id = c.block_id
+    \\where not exists (select 1 from pdbx_reference_molecule r where r.prd_id = c.id)
+    \\union all
+    \\select r.prd_id, 'prd'::text, r.name, r.formula,
+    \\    (
+    \\        select s.canonical_smiles
+    \\        from zmine_prd_component p
+    \\        join zmine_chem_smiles s on s.comp_id = p.comp_id
+    \\        where p.prd_id = r.prd_id
+    \\        order by p.via = 'prdcc' desc
+    \\        limit 1
+    \\    ),
+    \\    array(
+    \\        select p.comp_id from zmine_prd_component p
+    \\        where p.prd_id = r.prd_id
+    \\        order by p.via = 'prdcc' desc, p.comp_id
+    \\    )
+    \\from pdbx_reference_molecule r
 ;
 
 /// Categories of a chem layout whose dictionary key the reference data

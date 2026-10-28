@@ -78,7 +78,8 @@ tables, and `zmine_import_warning` are keyed by it instead of by the block
 name as written, which `zmine_block.block_name` keeps. Version 16 adds the
 layout to `zmine_schema_metadata` and the chem layout described below.
 Version 17 adds `zmine_chem_smiles` and `zmine_chem_smiles_import` to the
-chem layout. Version 16 and earlier databases are rejected.
+chem layout. Version 18 adds the view `zmine_compound`. Version 17 and
+earlier databases are rejected.
 
 ## Layouts
 
@@ -97,7 +98,7 @@ that it has no summary tables and that `pdbx_chem_comp_audit` has an index
 on `block_id` instead of a primary key, because two CCD components break its
 key with dates the `date` type rejects. A chem schema whose selection has
 `chem_comp` and `pdbx_reference_molecule` also has the view
-`zmine_prd_component`, which `dropSchema` drops first. Instead of the summary
+`zmine_prd_component` and `zmine_compound`, which `dropSchema` drops first. Instead of the summary
 tables a chem layout has `zmine_chem_smiles`, one canonical SMILES per
 component block, and `zmine_chem_smiles_import`, the header of each
 `zmine import-smiles` run; an import replaces every SMILES row
