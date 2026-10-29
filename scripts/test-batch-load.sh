@@ -423,3 +423,48 @@ CIF
     [[ $sync_entry_status -eq 5 ]] || fail
     grep -q 'SyncRequiresChemLayout' "$work/sync-entry.error" || fail
 ) || fail
+
+# import-sifts replaces a schema's SIFTS tables with the flat files of a
+# directory, gzip or plain, in one transaction.
+(
+    createdb zmine_sifts
+    export PGDATABASE=zmine_sifts
+    count() { psql -X -Atqc "$1"; }
+    ./zig-out/bin/zmine import-sifts "$root/tests/fixtures/sifts" --schema sifts >"$work/sifts.out"
+    grep -q '{"table":"pdb_pubmed","source":"[^"]*/pdb_pubmed.tsv","rows":3}' "$work/sifts.out" || fail
+    grep -q '"missing":\[\]}$' "$work/sifts.out" || fail
+    [[ $(count "select count(*) from sifts.zmine_sifts_source") == 16 ]] || fail
+    [[ $(count "select sum(row_count) from sifts.zmine_sifts_source") == 1635 ]] || fail
+    [[ $(count "select comment from sifts.zmine_sifts_source where table_name = 'pdb_chain_uniprot'") == '2026/03/01 - 11:37 | PDB: 09.26 | UniProt: 2026.01' ]] || fail
+    # `None` and blank insertion codes are NULL; residue numbers keep
+    # their insertion codes as text.
+    [[ $(count "select count(*) from sifts.pdb_chain_uniprot where pdbid = '13sh' and pdb_end is null") == 4 ]] || fail
+    [[ $(count "select count(*) from sifts.pdb_pfam_mapping where auth_pdbres_start_ins_code is not null") == 0 ]] || fail
+    [[ $(count "select pg_typeof(tax_id)::text from sifts.pdb_chain_taxonomy limit 1") == bigint ]] || fail
+    [[ $(count "select sp_primary from sifts.pdb_chain_uniprot where pdbid = '4hhb' and chain = 'A'") == P69905 ]] || fail
+    [[ $(count "select bool_and(cardinality(pdbids_arr) = array_length(string_to_array(pdbids, ';'), 1)) from sifts.uniprot_pdb") == t ]] || fail
+
+    # A later import keeps only the tables of its files.
+    mkdir "$work/sifts-subset"
+    cp "$root/tests/fixtures/sifts/pdb_chain_uniprot.tsv.gz" "$work/sifts-subset/"
+    ./zig-out/bin/zmine import-sifts "$work/sifts-subset" --schema sifts >"$work/sifts-subset.out"
+    grep -q '"missing":\["pdb_chain_cath_uniprot",' "$work/sifts-subset.out" || fail
+    [[ $(count "select count(*) from sifts.zmine_sifts_source") == 1 ]] || fail
+    [[ $(count "select to_regclass('sifts.pdb_chain_go') is null") == t ]] || fail
+
+    # A malformed file fails with its line and leaves the previous import.
+    mkdir "$work/sifts-bad"
+    printf '# test\nPDB\tORDINAL\tPUBMED_ID\n100d\t0\t1\n100d\tx\t2\n' >"$work/sifts-bad/pdb_pubmed.tsv"
+    set +e
+    ./zig-out/bin/zmine import-sifts "$work/sifts-bad" --schema sifts >/dev/null 2>"$work/sifts-bad.error"
+    bad_status=$?
+    ./zig-out/bin/zmine import-sifts "$work/sifts-empty-does-not-exist" --schema sifts >/dev/null 2>"$work/sifts-none.error"
+    none_status=$?
+    set -e
+    [[ $bad_status -eq 4 ]] || fail
+    grep -q 'pdb_pubmed.tsv:4: invalid_integer ORDINAL' "$work/sifts-bad.error" || fail
+    [[ $none_status -eq 3 ]] || fail
+    grep -q 'no SIFTS flat file found' "$work/sifts-none.error" || fail
+    [[ $(count "select count(*) from sifts.pdb_chain_uniprot") == 28 ]] || fail
+    [[ $(count "select to_regclass('sifts.pdb_pubmed') is null") == t ]] || fail
+) || fail

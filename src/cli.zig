@@ -37,7 +37,8 @@ pub const ProfileShow = struct {
     categories_path: ?[]const u8 = null,
 };
 
-pub const ImportSmilesRequest = struct {
+/// `import-smiles FILE` and `import-sifts DIR`.
+pub const ImportRequest = struct {
     path: []const u8,
     /// As `Request.schema`.
     schema: ?[]const u8 = null,
@@ -54,7 +55,8 @@ pub const Command = union(enum) {
     profile_show: ProfileShow,
     inspect: Request,
     load: Request,
-    import_smiles: ImportSmilesRequest,
+    import_smiles: ImportRequest,
+    import_sifts: ImportRequest,
     survey: SurveyRequest,
 };
 
@@ -124,7 +126,13 @@ pub fn parse(args: []const []const u8) ParseResult {
         }
         return .{ .command = .{ .profile_show = show } };
     }
-    if (std.mem.eql(u8, first, "import-smiles")) {
+    const import_command: ?enum { smiles, sifts } = if (std.mem.eql(u8, first, "import-smiles"))
+        .smiles
+    else if (std.mem.eql(u8, first, "import-sifts"))
+        .sifts
+    else
+        null;
+    if (import_command) |kind| {
         var path: ?[]const u8 = null;
         var schema: ?[]const u8 = null;
         var index: usize = 1;
@@ -143,10 +151,14 @@ pub fn parse(args: []const []const u8) ParseResult {
                 path = argument;
             }
         }
-        return .{ .command = .{ .import_smiles = .{
+        const request: ImportRequest = .{
             .path = path orelse return .{ .failure = .{ .kind = .missing_path } },
             .schema = schema,
-        } } };
+        };
+        return .{ .command = switch (kind) {
+            .smiles => .{ .import_smiles = request },
+            .sifts => .{ .import_sifts = request },
+        } };
     }
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
@@ -618,7 +630,7 @@ test "argument parser accepts a target schema for load only" {
     try std.testing.expectEqual(.missing_option_value, parse(&missing).failure.kind);
 }
 
-test "argument parser accepts one SMILES file and a target schema" {
+test "argument parser accepts one SMILES file or SIFTS directory and a target schema" {
     const args = [_][]const u8{ "import-smiles", "smiles.jsonl", "--schema", "chem" };
     const request = parse(&args).command.import_smiles;
     try std.testing.expectEqualStrings("smiles.jsonl", request.path);
@@ -631,6 +643,13 @@ test "argument parser accepts one SMILES file and a target schema" {
     try std.testing.expectEqual(.extra_argument, parse(&extra).failure.kind);
     const unknown = [_][]const u8{ "import-smiles", "a", "--jobs", "2" };
     try std.testing.expectEqual(.unknown_argument, parse(&unknown).failure.kind);
+
+    const sifts_args = [_][]const u8{ "import-sifts", "flatfiles/tsv", "--schema", "sifts" };
+    const sifts_request = parse(&sifts_args).command.import_sifts;
+    try std.testing.expectEqualStrings("flatfiles/tsv", sifts_request.path);
+    try std.testing.expectEqualStrings("sifts", sifts_request.schema.?);
+    const sifts_missing = [_][]const u8{"import-sifts"};
+    try std.testing.expectEqual(.missing_path, parse(&sifts_missing).failure.kind);
 }
 
 test "argument parser accepts a survey of a manifest only" {

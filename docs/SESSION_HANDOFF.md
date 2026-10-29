@@ -207,6 +207,8 @@ decided.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, keep any
   in-flight input transaction atomic, emit a cancellation summary, and
   return 130/143 respectively.
+- `import-smiles FILE` and `import-sifts DIR` each replace their tables in
+  one transaction (`CHEM_DOMAIN.md`, `SIFTS.md`).
 
 ### Observations
 
@@ -266,7 +268,14 @@ decided.
    ZBioKit SMILES tool is the owner's, outside this repository.
    The CCD is one input held until its transaction commits: 829 MB at its
    peak for 608 MiB of tuples.
-4. The GUI (goal 4) waits until the database layer is settled.
+4. SIFTS is done (`SIFTS.md`, decided with the owner on 2026-10-29). The
+   `pdbx_sifts_*` categories come from enriched entry files (NextGen or
+   PDBe updated mmCIF) through the ordinary `load`, because their isoform
+   rows and `identity` cannot be rebuilt from SIFTS' files. `zmine
+   import-sifts DIR --schema sifts` loads all sixteen SIFTS flat files as
+   Mine-style tables in 39 seconds. Residue-level SIFTS (the per-entry XML)
+   is not loaded.
+5. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
 

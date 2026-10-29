@@ -24,6 +24,7 @@ const usage =
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
     \\  zmine import-smiles FILE [--schema NAME]
+    \\  zmine import-sifts DIR [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
     \\
@@ -43,6 +44,8 @@ const usage =
     \\                   +NAME or -NAME per line, +* and -* for all
     \\  import-smiles    Replace a chem schema's canonical SMILES with the records
     \\                   of FILE, written by tools/chem/ccd_smiles.py
+    \\  import-sifts     Replace the SIFTS tables with the flat files in DIR, a
+    \\                   copy of PDBe's sifts/flatfiles/tsv
     \\  profile show     Print one fully resolved profile as compact JSON
     \\  survey           Total the categories, items, and unstorable values of a manifest
     \\
@@ -117,6 +120,7 @@ pub fn main(init: std.process.Init) !u8 {
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
         .import_smiles => |request| runImportSmiles(init, request),
+        .import_sifts => |request| runImportSifts(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
     };
 }
@@ -233,7 +237,7 @@ fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layo
 const max_selection_bytes = 1024 * 1024;
 const max_smiles_bytes = 1024 * 1024 * 1024;
 
-fn runImportSmiles(init: std.process.Init, request: cli.ImportSmilesRequest) !u8 {
+fn runImportSmiles(init: std.process.Init, request: cli.ImportRequest) !u8 {
     const path = request.path;
     const text = std.Io.Dir.cwd().readFileAlloc(init.io, path, init.gpa, .limited(max_smiles_bytes)) catch |err| {
         if (err == error.OutOfMemory) {
@@ -287,6 +291,157 @@ fn runImportSmiles(init: std.process.Init, request: cli.ImportSmilesRequest) !u8
     defer init.gpa.free(json);
     try writeStdout(init.io, json);
     return Exit.success;
+}
+
+/// A SIFTS flat file found in the import directory.
+const SiftsFile = struct {
+    table: *const zmine.sifts.Table,
+    path: []u8,
+    gzip: bool,
+};
+
+fn runImportSifts(init: std.process.Init, request: cli.ImportRequest) !u8 {
+    const directory = request.path;
+    var files: std.ArrayListUnmanaged(SiftsFile) = .empty;
+    defer {
+        for (files.items) |file| init.gpa.free(file.path);
+        files.deinit(init.gpa);
+    }
+    var missing: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer missing.deinit(init.gpa);
+    for (&zmine.sifts.tables) |*table| {
+        const found = for ([_]bool{ true, false }) |gzip| {
+            const path = try std.fmt.allocPrint(init.gpa, "{s}/{s}{s}", .{ directory, table.name, if (gzip) ".tsv.gz" else ".tsv" });
+            std.Io.Dir.cwd().access(init.io, path, .{}) catch |err| {
+                init.gpa.free(path);
+                if (err == error.FileNotFound) continue;
+                const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}/{s}: access failed ({s})\n", .{ directory, table.name, @errorName(err) });
+                defer init.gpa.free(message);
+                try writeStderr(init.io, message);
+                return Exit.input_error;
+            };
+            try files.append(init.gpa, .{ .table = table, .path = path, .gzip = gzip });
+            break true;
+        } else false;
+        if (!found) try missing.append(init.gpa, table.name);
+    }
+    if (files.items.len == 0) {
+        const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}: no SIFTS flat file found\n", .{directory});
+        defer init.gpa.free(message);
+        try writeStderr(init.io, message);
+        return Exit.input_error;
+    }
+
+    const connection = connectionOptions(init, directory) catch |err| {
+        try writeDatabaseFailure(init.io, directory, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
+        try writeDatabaseFailure(init.io, directory, err, null);
+        return Exit.database_error;
+    };
+    defer conn.deinit();
+    if (request.schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
+        try writeDatabaseFailure(init.io, directory, err, &conn);
+        return Exit.database_error;
+    };
+    zmine.postgres.beginSiftsImport(&conn) catch |err| {
+        try writeDatabaseFailure(init.io, directory, err, &conn);
+        return Exit.database_error;
+    };
+
+    var rows = try init.gpa.alloc(u64, files.items.len);
+    defer init.gpa.free(rows);
+    for (files.items, 0..) |file, index| {
+        const outcome = importSiftsFile(init, &conn, file) catch |err| {
+            try writeDatabaseFailure(init.io, file.path, err, &conn);
+            conn.rollback() catch {};
+            return Exit.database_error;
+        };
+        switch (outcome) {
+            .rows => |count| rows[index] = count,
+            .exit_code => |code| {
+                conn.rollback() catch {};
+                return code;
+            },
+        }
+    }
+    zmine.postgres.commitSiftsImport(&conn) catch |err| {
+        try writeDatabaseFailure(init.io, directory, err, &conn);
+        return Exit.database_error;
+    };
+
+    var json: std.Io.Writer.Allocating = .init(init.gpa);
+    defer json.deinit();
+    const writer = &json.writer;
+    try writer.print("{{\"source\":{f},\"tables\":[", .{std.json.fmt(directory, .{})});
+    for (files.items, rows, 0..) |file, count, index| {
+        if (index != 0) try writer.writeByte(',');
+        try writer.print("{{\"table\":\"{s}\",\"source\":{f},\"rows\":{d}}}", .{ file.table.name, std.json.fmt(file.path, .{}), count });
+    }
+    try writer.writeAll("],\"missing\":[");
+    for (missing.items, 0..) |name, index| {
+        if (index != 0) try writer.writeByte(',');
+        try writer.print("\"{s}\"", .{name});
+    }
+    try writer.writeAll("]}\n");
+    try writeStdout(init.io, json.written());
+    return Exit.success;
+}
+
+const SiftsOutcome = union(enum) {
+    rows: u64,
+    /// An input or data failure, already written to stderr.
+    exit_code: u8,
+};
+
+/// Load one flat file. Database failures are returned as errors.
+fn importSiftsFile(init: std.process.Init, conn: *pg.Conn, file: SiftsFile) !SiftsOutcome {
+    const handle = std.Io.Dir.cwd().openFile(init.io, file.path, .{}) catch |err| {
+        return reportSifts(init, file.path, "open failed", err);
+    };
+    defer handle.close(init.io);
+    var buffer: [64 * 1024]u8 = undefined;
+    var file_reader = handle.reader(init.io, &buffer);
+    var gzip: zmine.compression.GzipReader = undefined;
+    const reader = if (file.gzip) blk: {
+        gzip.init(&file_reader.interface);
+        break :blk gzip.reader();
+    } else &file_reader.interface;
+
+    var stream = zmine.sifts.Stream.init(reader, file.table);
+    const rows = zmine.postgres.importSiftsTable(conn, file.path, &stream) catch |err| switch (err) {
+        error.InvalidSifts => {
+            const failure = stream.failure.?;
+            const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}:{d}: {s}{s}{s}\n", .{
+                file.path,
+                failure.line,
+                @tagName(failure.reason),
+                if (failure.column != null) " " else "",
+                failure.column orelse "",
+            });
+            defer init.gpa.free(message);
+            try writeStderr(init.io, message);
+            return .{ .exit_code = Exit.data_error };
+        },
+        error.ReadFailed => {
+            const reason: anyerror = if (file.gzip) gzip.failure() orelse err else file_reader.err orelse err;
+            return reportSifts(init, file.path, "read failed", reason);
+        },
+        else => return err,
+    };
+    if (file.gzip) gzip.finish() catch |err| {
+        return reportSifts(init, file.path, "decompression failed", gzip.failure() orelse err);
+    };
+    return .{ .rows = rows };
+}
+
+fn reportSifts(init: std.process.Init, path: []const u8, what: []const u8, reason: anyerror) !SiftsOutcome {
+    const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}: {s} ({s})\n", .{ path, what, @errorName(reason) });
+    defer init.gpa.free(message);
+    try writeStderr(init.io, message);
+    return .{ .exit_code = Exit.input_error };
 }
 
 fn runProfileShow(init: std.process.Init, show: cli.ProfileShow) !u8 {
