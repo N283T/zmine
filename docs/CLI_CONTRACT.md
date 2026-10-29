@@ -16,6 +16,7 @@ zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--on-confl
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
 zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
 zmine import-smiles FILE [--schema NAME]
+zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 ```
@@ -145,6 +146,21 @@ does not. A file that
 cannot be read exits 3; a missing or unknown header, a malformed record, or
 a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
 that is not a chem layout exits 5 with `LayoutMismatch`.
+
+## SIFTS import
+
+`import-sifts DIR` reads the SIFTS flat files in `DIR`, a copy of PDBe's
+`sifts/flatfiles/tsv`, and in one transaction replaces the SIFTS tables of
+the target schema with them; see [`SIFTS.md`](SIFTS.md). Each known file is
+read as `NAME.tsv.gz` or `NAME.tsv`; other files are ignored. `--schema`
+works as for `load`. Success prints
+`{"source":"DIR","tables":[{"table":T,"source":"PATH","rows":N},...],"missing":[T,...]}`,
+where `missing` lists the known tables without a file, which the import
+leaves absent. A directory without any known file, or a file that cannot be
+read or decompressed, exits 3; a wrong comment or header line, a row with
+the wrong number of fields, or a value that does not fit its column exits 4
+with `error: sifts: PATH:LINE: REASON[ COLUMN]`; database failures exit 5.
+A failed import leaves the previous one in place.
 
 ## Survey
 

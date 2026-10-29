@@ -21,6 +21,7 @@ const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
 const Layout = profile.Layout;
 const smiles = @import("smiles.zig");
+const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
@@ -831,6 +832,78 @@ pub fn importSmiles(conn: *pg.Conn, source: []const u8, file: *const smiles.File
     try conn.commit();
     return .{ .import_id = import_id, .records = file.records.len, .molecules = molecules };
 }
+
+/// Start replacing the SIFTS tables of the target schema: drop every table
+/// a SIFTS flat file can fill, and the record of the files they came from,
+/// so that only the files of this import remain. The transaction stays open
+/// for `importSiftsTable` and is ended by `commitSiftsImport`.
+pub fn beginSiftsImport(conn: *pg.Conn) !void {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+    try pinTargetSchema(conn);
+    for (sifts.tables) |table| {
+        var buffer: [128]u8 = undefined;
+        const sql = std.fmt.bufPrint(&buffer, "drop table if exists {s}", .{table.name}) catch unreachable;
+        _ = try conn.exec(sql, .{});
+    }
+    _ = try conn.exec("drop table if exists zmine_sifts_source", .{});
+    _ = try conn.exec(
+        \\create table zmine_sifts_source (
+        \\    table_name text primary key,
+        \\    source text not null,
+        \\    comment text not null,
+        \\    row_count bigint not null,
+        \\    imported_at timestamptz not null default pg_catalog.now()
+        \\)
+    , .{});
+}
+
+/// Create one SIFTS table and fill it from `stream`, a file positioned at
+/// its start. Returns the row count. A malformed file is reported as
+/// `error.InvalidSifts` with the details left in `stream.failure`.
+pub fn importSiftsTable(conn: *pg.Conn, source: []const u8, stream: *sifts.Stream) !u64 {
+    const allocator = std.heap.page_allocator;
+    const comment = try stream.readHeader(allocator);
+    defer allocator.free(comment);
+    const table = stream.table;
+
+    const create_sql = try sifts.createSqlAlloc(allocator, table);
+    defer allocator.free(create_sql);
+    _ = try conn.exec(create_sql, .{});
+
+    const copy_sql = try sifts.copySqlAlloc(allocator, table);
+    defer allocator.free(copy_sql);
+    var copy = try conn.copyIn(copy_sql, .{});
+    defer copy.deinit();
+    var tuples: std.ArrayListUnmanaged(u8) = .empty;
+    defer tuples.deinit(allocator);
+    while (true) {
+        tuples.clearRetainingCapacity();
+        if (try stream.readRows(allocator, &tuples, sifts_batch_bytes) == 0) break;
+        try copy.writeTuples(tuples.items);
+    }
+    const copied = try copy.finish();
+    if (copied != try toI64(stream.rows)) return error.UnexpectedCopyRowCount;
+
+    const index_sql = try sifts.indexSqlAlloc(allocator, table);
+    defer allocator.free(index_sql);
+    var statements = std.mem.splitScalar(u8, index_sql, '\n');
+    while (statements.next()) |statement| {
+        if (statement.len != 0) _ = try conn.exec(statement, .{});
+    }
+    _ = try conn.exec(
+        \\insert into zmine_sifts_source (table_name, source, comment, row_count)
+        \\values ($1, $2, $3, $4)
+    , .{ table.name, source, comment, copied });
+    return stream.rows;
+}
+
+pub fn commitSiftsImport(conn: *pg.Conn) !void {
+    try conn.commit();
+}
+
+/// Encoded rows sent to the database at a time.
+const sifts_batch_bytes = 1024 * 1024;
 
 /// Rebuild `zmine_chem_mol` from the SMILES when the RDKit cartridge is
 /// installed in the database: one RDKit molecule and Morgan fingerprint per

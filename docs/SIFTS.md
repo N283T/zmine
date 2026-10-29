@@ -1,0 +1,135 @@
+# SIFTS
+
+SIFTS (Structure Integration with Function, Taxonomy and Sequences) maps
+PDB chains and residues to UniProt and to other resources: Pfam, InterPro,
+CATH, SCOP, SCOP2, GO, EC, Ensembl, NCBI taxonomy, and PubMed. PDBe and
+UniProt maintain it and release it weekly. zmine loads it in two ways, chosen
+on 2026-10-29 with the owner.
+
+## The two ways
+
+1. **As mmCIF categories, from enriched entry files.** The wwPDB NextGen
+   archive (`pdb_XXXXXXXX_xyz-enrich.cif.gz`) and PDBe's updated mmCIF
+   (`XXXX_updated.cif.gz`) carry three SIFTS categories:
+   `pdbx_sifts_unp_segments`, `pdbx_sifts_xref_db_segments`, and
+   `pdbx_sifts_xref_db`. They are ordinary mmCIF, so `zmine load` with those
+   categories selected stores them like any other; nothing SIFTS-specific is
+   involved. Users who want the categories load those files instead of the
+   plain archive.
+2. **As chain-level tables, from SIFTS' own flat files.** `zmine import-sifts`
+   loads the TSV files of PDBe's SIFTS distribution into their own tables.
+   This serves users who mirror the plain mmCIF archive and SIFTS, which is
+   the case this document covers from here on.
+
+## Why the categories are not built from the flat files
+
+The three categories cannot be rebuilt from what SIFTS distributes. This was
+established by comparing a prototype converter with NextGen files and by
+reading PDBe-SIFTS (Bellaiche et al., bioRxiv 2026.04.30.721839;
+`github.com/PDBeurope/SIFTS`), the open-source version of the pipeline:
+
+- `pdbx_sifts_unp_segments.identity` is the identity of an alignment of the
+  entity's sequence with the UniProt sequence (identical positions over the
+  aligned PDB length, rounded to two places). It needs the UniProt sequence.
+- The rows of UniProt isoforms, and `best_mapping` when an isoform is the
+  best mapping, come from aligning every isoform sequence. About a fifth of
+  NextGen entries have such rows. SIFTS' files carry only the canonical
+  mapping.
+- The per-residue XML and the CATH flat file give CATH domains without the
+  link between domain name and range, so a chain whose domains share a
+  superfamily cannot be named reliably.
+- The open-source pipeline writes no Pfam, CATH, or SCOP2 columns; those come
+  from PDBe's internal pipeline.
+
+What the files do carry, the canonical residue mapping and domain ranges,
+matched NextGen in most of a 100-entry sample, but a partial copy of the
+categories under their names would mislead. The flat files are loaded as
+what they are instead.
+
+## Input
+
+The directory `sifts/flatfiles/tsv` under `ftp.ebi.ac.uk/pub/databases/msd/`.
+Each file is gzip-compressed TSV: a comment line dating the release
+(`# 2026/03/01 - 11:37 | PDB: 09.26 | UniProt: 2026.01`), a header line, and
+one row per line. `import-sifts DIR` reads every known file in `DIR` as
+`NAME.tsv.gz` or `NAME.tsv` and ignores anything else. The `csv` and `text`
+directories hold the same data in other formats and are not read.
+
+On 2026-10-29 the sixteen files held 47,967,862 rows in 220 MB compressed.
+All of them are known:
+
+| Table | Rows | In Mine |
+| --- | ---: | --- |
+| `pdb_chain_cath_uniprot` | 69,661 | yes |
+| `pdb_chain_ensembl` | 3,793,178 | |
+| `pdb_chain_enzyme` | 514,745 | yes |
+| `pdb_chain_go` | 16,451,807 | yes |
+| `pdb_chain_hmmer` | 1,384,522 | |
+| `pdb_chain_interpro` | 4,152,709 | yes |
+| `pdb_chain_pfam` | 988,965 | yes |
+| `pdb_chain_scop2_uniprot` | 36,915 | |
+| `pdb_chain_scop2b_sf_uniprot` | 576,423 | |
+| `pdb_chain_scop_uniprot` | 104,902 | yes |
+| `pdb_chain_taxonomy` | 16,107,311 | yes |
+| `pdb_chain_uniprot` | 966,143 | yes |
+| `pdb_pfam_mapping` | 1,069,309 | |
+| `pdb_pubmed` | 222,250 | yes |
+| `uniprot_pdb` | 72,535 | yes |
+| `uniprot_segments_observed` | 1,456,487 | |
+
+## Tables
+
+Each file becomes one table of the same name, as in PDBj's Mine `sifts`
+schema (`data.pdbj.org/pdbjplus/mine2/rdb_docs/sifts.json`, 2021), which
+covered the ten files marked above. Column names are the header names in
+lower case, except that `PDB` is `pdbid`, as in Mine, and the semicolon list
+of `uniprot_pdb.PDB` is `pdbids`, with Mine's `pdbids_arr` as a generated
+`text[]` column that splits it.
+
+- `CHAIN` is the author chain identifier (`auth_asym_id`), not
+  `label_asym_id`.
+- Counts, residue numbers on one sequence, taxonomy, PubMed, SCOP `sunid`,
+  and SCOP2 domain identifiers are `bigint`; Mine kept several as text.
+  `COVERAGE` is `double precision`.
+- `PDB_BEG`, `PDB_END`, and the `uniprot_segments_observed` equivalents are
+  author residue numbers with any insertion code appended (`1H`, `149A`), so
+  they are `text`.
+- An empty field, `None`, or a field of only spaces (the blank insertion
+  codes of `pdb_pfam_mapping`) is NULL.
+- `pdb_chain_hmmer.sp_primary` holds Pfam accessions despite its header
+  name; the header name is kept.
+- Every table with `pdbid` has an index on it; `uniprot_pdb` has one on
+  `sp_primary`, as in Mine. There are no primary keys.
+
+`zmine_sifts_source` records, per table, the file it came from, the file's
+comment line, its row count, and the import time.
+
+## Import
+
+`zmine import-sifts DIR [--schema NAME]`, in one transaction:
+
+1. drops every table a known file can fill, and `zmine_sifts_source`;
+2. for each known file found: creates its table, copies its rows in binary
+   COPY as they are read, creates its indexes, and records the file;
+3. commits.
+
+So the schema holds exactly the files of the last import; a table whose file
+was absent is gone. A header that is not the expected columns in order, a
+row with the wrong number of fields, or a value that does not fit its column
+fails the whole import with the file and line, and the previous import
+remains. The tables live in whatever schema `--schema` names; a schema of
+their own (`--schema sifts`) keeps them apart from entry and chem schemas,
+and queries join across schemas by name.
+
+A full import of the 2026-10-29 files took 39 seconds at 5 MB peak memory
+and produced 3.9 GB of tables and indexes (ReleaseFast, local PostgreSQL 18,
+one sample).
+
+## Not covered
+
+- Residue-level mappings. The per-entry XML (`sifts/xml`) maps every residue
+  to UniProt and to the domain resources; loading it would add a table of
+  roughly a hundred million rows. Revisit if chain-level ranges prove
+  insufficient.
+- Joining SIFTS to entry tables by `label_asym_id`. The flat files use author
+  chain identifiers; `struct_asym` and `pdbx_poly_seq_scheme` relate the two.

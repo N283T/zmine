@@ -1,10 +1,13 @@
 # M0 fixtures
 
-The fixture corpus is self-contained and divided into four parts:
+The fixture corpus is self-contained and divided into five parts:
 
 - `pdb/`: immutable compressed real PDB entries and source-byte checksums;
 - `chem/`: data blocks cut from the chemistry reference files (CCD, PRDCC,
   PRD, family, component model), described in `chem/README.md`;
+- `sifts/`: the rows of 4hhb, 1bi7, 13sh, and 6fo6 (and of the UniProt
+  accessions they map to, for `uniprot_pdb`) cut from each SIFTS flat file
+  of 2026-03-01, gzip-compressed except `pdb_pubmed.tsv`;
 - `synthetic/`: handwritten valid and invalid CIF inputs with API-independent
   semantic/diagnostic expectations; and
 - `golden/`: deterministic selected-record and `atom_site` summary outputs for
