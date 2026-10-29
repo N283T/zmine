@@ -1,10 +1,12 @@
 # M0 fixtures
 
-The fixture corpus is self-contained and divided into five parts:
+The fixture corpus is self-contained and divided into six parts:
 
 - `pdb/`: immutable compressed real PDB entries and source-byte checksums;
 - `chem/`: data blocks cut from the chemistry reference files (CCD, PRDCC,
   PRD, family, component model), described in `chem/README.md`;
+- `mmjson-plus/`: PDBj's NextGen plus files (SIFTS categories in mmJSON)
+  of the five `pdb/` entries, copied unchanged;
 - `sifts/`: the rows of 4hhb, 1bi7, 13sh, and 6fo6 (and of the UniProt
   accessions they map to, for `uniprot_pdb`) cut from each SIFTS flat file
   of 2026-03-01, gzip-compressed except `pdb_pubmed.tsv`;

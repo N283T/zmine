@@ -4,9 +4,22 @@ const std = @import("std");
 const zmine = @import("zmine");
 
 pub const Failure = struct {
-    stage: enum { open, read, decompress, memory },
+    /// `plus` is any failure of the entry's plus file: reading it, a
+    /// malformed document, or a category the entry already has.
+    stage: enum { open, read, decompress, memory, plus },
     reason: anyerror,
 };
+
+pub const Options = struct {
+    ingest: zmine.ingest.Options = .{},
+    /// Directory of mmJSON plus files, `KEY-plus.json.gz`, whose selected
+    /// categories are added to the block of the same key. A block without
+    /// such a file is left as it is.
+    plus_directory: ?[]const u8 = null,
+};
+
+/// Largest plus file read, decompressed.
+const max_plus_bytes = 256 * 1024 * 1024;
 
 pub const Result = union(enum) {
     outcome: zmine.ingest.Outcome,
@@ -17,6 +30,78 @@ pub const Result = union(enum) {
 /// stream begins with the gzip magic bytes. A successful gzip parse consumes
 /// the logical end of stream so framing/truncation failures are not ignored.
 pub fn ingestPath(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+    options: Options,
+) Result {
+    var result = ingestEntry(allocator, io, path, options.ingest);
+    const directory = options.plus_directory orelse return result;
+    const selection = options.ingest.categories orelse return result;
+    switch (result) {
+        .outcome => |*outcome| switch (outcome.*) {
+            .results => |*results| {
+                for (results.blocks) |*block| {
+                    addPlus(allocator, io, directory, selection, block) catch |err| {
+                        results.deinit();
+                        return .{ .failure = .{
+                            .stage = if (err == error.OutOfMemory) .memory else .plus,
+                            .reason = err,
+                        } };
+                    };
+                }
+            },
+            else => {},
+        },
+        .failure => {},
+    }
+    return result;
+}
+
+/// Merge the plus file of one block, if it has one.
+fn addPlus(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    directory: []const u8,
+    selection: *const zmine.category.Selection,
+    block: *zmine.ingest.BlockResult,
+) !void {
+    const path = try std.fmt.allocPrint(allocator, "{s}/{s}-plus.json.gz", .{ directory, block.key });
+    defer allocator.free(path);
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer file.close(io);
+    var buffer: [64 * 1024]u8 = undefined;
+    var file_reader = file.reader(io, &buffer);
+    var gzip: zmine.compression.GzipReader = undefined;
+    gzip.init(&file_reader.interface);
+    const text = gzip.reader().allocRemaining(allocator, .limited(max_plus_bytes)) catch |err| switch (err) {
+        error.ReadFailed => return gzip.failure() orelse err,
+        else => return err,
+    };
+    defer allocator.free(text);
+    gzip.finish() catch |err| return gzip.failure() orelse err;
+
+    var rows = switch (try zmine.mmjson.collect(allocator, text, block.key, selection)) {
+        .rows => |rows| rows,
+        .failure => |failure| return switch (failure) {
+            .invalid_json => error.PlusInvalidJson,
+            .not_one_block => error.PlusNotOneBlock,
+            .block_mismatch => error.PlusBlockMismatch,
+            .invalid_category => error.PlusInvalidCategory,
+            .invalid_value => error.PlusInvalidValue,
+        },
+    };
+    errdefer rows.deinit();
+    block.categories.merge(&rows) catch |err| return switch (err) {
+        error.CategoryOverlap => error.PlusCategoryOverlap,
+        else => err,
+    };
+}
+
+fn ingestEntry(
     allocator: std.mem.Allocator,
     io: std.Io,
     path: []const u8,

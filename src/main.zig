@@ -19,10 +19,11 @@ const usage =
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
     \\  zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME]
-    \\      [--on-conflict error|replace|sync]
+    \\      [--plus DIR] [--on-conflict error|replace|sync]
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
-    \\      [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
+    \\      [--categories FILE] [--schema NAME] [--plus DIR]
+    \\      [--on-conflict error|replace|sync]
     \\  zmine import-smiles FILE [--schema NAME]
     \\  zmine import-sifts DIR [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
@@ -42,6 +43,8 @@ const usage =
     \\                   (chem only: write changed blocks, delete vanished ones)
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all
+    \\  --plus DIR       Add the selected categories of DIR/ID-plus.json.gz, a
+    \\                   PDBj mmJSON plus file, to each entry
     \\  import-smiles    Replace a chem schema's canonical SMILES with the records
     \\                   of FILE, written by tools/chem/ccd_smiles.py
     \\  import-sifts     Replace the SIFTS tables with the flat files in DIR, a
@@ -164,7 +167,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
         .exit_code => |code| return code,
     };
     return switch (request.input) {
-        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection, request.schema),
+        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection, request.schema, request.plus_directory),
         .manifest => |manifest| runLoadBatch(
             init,
             manifest,
@@ -174,6 +177,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
             request.on_conflict,
             &selection,
             request.schema,
+            request.plus_directory,
         ),
     };
 }
@@ -478,9 +482,13 @@ fn runLoadPath(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
     schema: ?[]const u8,
+    plus_directory: ?[]const u8,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
-    var results = switch (try tryResults(init, path, .{ .categories = selection, .layout = layout })) {
+    var results = switch (try tryResults(init, path, .{
+        .ingest = .{ .categories = selection, .layout = layout },
+        .plus_directory = plus_directory,
+    })) {
         .results => |value| value,
         .exit_code => |code| return code,
     };
@@ -636,6 +644,7 @@ fn runLoadBatch(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
     schema: ?[]const u8,
+    plus_directory: ?[]const u8,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var cancellation = cancel.Guard.install();
@@ -701,8 +710,8 @@ fn runLoadBatch(
     };
 
     const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{
-        .categories = selection,
-        .layout = layout,
+        .ingest = .{ .categories = selection, .layout = layout },
+        .plus_directory = plus_directory,
     }) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
@@ -857,7 +866,7 @@ fn runSurvey(init: std.process.Init, manifest_path: []const u8, jobs: usize) !u8
         init.io,
         manifest.entries,
         jobs,
-        .{ .categories = &selection },
+        .{ .ingest = .{ .categories = &selection } },
     ) catch |err| {
         try writeInternalFailure(init.io, err);
         return Exit.internal;
@@ -1081,7 +1090,7 @@ const ResultsOrExit = union(enum) {
     exit_code: u8,
 };
 
-fn tryResults(init: std.process.Init, path: []const u8, options: zmine.ingest.Options) !ResultsOrExit {
+fn tryResults(init: std.process.Init, path: []const u8, options: input.Options) !ResultsOrExit {
     const input_result = input.ingestPath(init.gpa, init.io, path, options);
     switch (input_result) {
         .failure => |failure| {
@@ -1090,11 +1099,12 @@ fn tryResults(init: std.process.Init, path: []const u8, options: zmine.ingest.Op
                     try writeInternalFailure(init.io, failure.reason);
                     return .{ .exit_code = Exit.internal };
                 },
-                .open, .read, .decompress => {
+                .open, .read, .decompress, .plus => {
                     const stage = switch (failure.stage) {
                         .open => "open",
                         .read => "read",
                         .decompress => "decompress",
+                        .plus => "plus",
                         .memory => unreachable,
                     };
                     const message = try std.fmt.allocPrint(
@@ -1204,6 +1214,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .on_conflict_requires_load => "error: --on-conflict is only valid with load\n",
         .categories_require_load => "error: --categories is only valid with load and profile show\n",
         .schema_requires_load => "error: --schema is only valid with load\n",
+        .plus_requires_load => "error: --plus is only valid with load\n",
         .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
     };
     try writeStderr(io, message);
@@ -1235,6 +1246,7 @@ fn writeBatchInputFailure(
         .open => "open",
         .read => "read",
         .decompress => "decompress",
+        .plus => "plus",
         .memory => "internal",
     };
     const message = try std.fmt.allocPrint(

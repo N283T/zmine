@@ -270,8 +270,10 @@ decided.
    peak for 608 MiB of tuples.
 4. SIFTS is done (`SIFTS.md`, decided with the owner on 2026-10-29). The
    `pdbx_sifts_*` categories come from enriched entry files (NextGen or
-   PDBe updated mmCIF) through the ordinary `load`, because their isoform
-   rows and `identity` cannot be rebuilt from SIFTS' files. `zmine
+   PDBe updated mmCIF) through the ordinary `load`, or from PDBj's NextGen
+   mmJSON plus files added to the plain archive with `load --plus DIR`,
+   because their isoform rows and `identity` cannot be rebuilt from SIFTS'
+   files. `zmine
    import-sifts DIR --schema sifts` loads all sixteen SIFTS flat files as
    Mine-style tables in 39 seconds. Residue-level SIFTS (the per-entry XML)
    is not loaded.

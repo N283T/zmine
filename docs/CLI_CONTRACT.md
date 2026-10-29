@@ -12,9 +12,9 @@ directory.
 
 ```text
 zmine inspect PATH [--profile NAME]
-zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
+zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--on-conflict error|replace|sync]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
-zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--on-conflict error|replace|sync]
+zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--on-conflict error|replace|sync]
 zmine import-smiles FILE [--schema NAME]
 zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
@@ -146,6 +146,16 @@ does not. A file that
 cannot be read exits 3; a missing or unknown header, a malformed record, or
 a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
 that is not a chem layout exits 5 with `LayoutMismatch`.
+
+## Plus files
+
+`load --plus DIR` adds, to each block, the selected categories of
+`DIR/KEY-plus.json.gz`, a PDBj mmJSON plus file for the block key `KEY`;
+see [`SIFTS.md`](SIFTS.md#plus-files). A block without such a file is loaded
+as it is. A plus file that cannot be read, is malformed, names another
+block, or repeats a category the entry has fails its input like an
+unreadable input (exit 3; `input_failed` in a manifest) with
+`plus failed (REASON)`. `--plus` with `inspect` is a usage error.
 
 ## SIFTS import
 
