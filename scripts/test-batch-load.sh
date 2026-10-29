@@ -486,6 +486,23 @@ CIF
     [[ $(count "select unp_acc from pdbx_sifts_unp_segments where pdbid = '4hhb' and asym_id = 'A'") == P69905 ]] || fail
     [[ $(count "select count(*) from zmine_import_warning") == 0 ]] || fail
 
+    # The flat files' author chains reach label chains through
+    # pdbx_poly_seq_scheme, as in docs/SIFTS.md, and agree with the plus
+    # file's canonical segments.
+    printf '+pdbx_poly_seq_scheme\n' >"$work/scheme-categories.txt"
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/4hhb.cif.gz" --categories "$work/scheme-categories.txt" \
+        --schema scheme >/dev/null
+    ./zig-out/bin/zmine import-sifts "$root/tests/fixtures/sifts" --schema sifts >/dev/null
+    joined="select u.pdbid, c.asym_id, u.sp_primary, u.res_beg, u.res_end, u.sp_beg, u.sp_end
+        from sifts.pdb_chain_uniprot u
+        join (select distinct pdbid, asym_id, pdb_strand_id from scheme.pdbx_poly_seq_scheme) c
+          on c.pdbid = u.pdbid and c.pdb_strand_id = u.chain"
+    segments="select pdbid, asym_id, unp_acc, seq_id_start, seq_id_end, unp_start, unp_end
+        from pdbx_sifts_unp_segments where pdbid = '4hhb' and unp_acc not like '%-%'"
+    [[ $(count "select count(*) from ($joined) j") == 4 ]] || fail
+    [[ $(count "select count(*) from (($joined) except ($segments)) d") == 0 ]] || fail
+    [[ $(count "select count(*) from (($segments) except ($joined)) d") == 0 ]] || fail
+
     # An entry without a plus file loads as it is.
     mkdir "$work/plus-partial"
     cp "$root/tests/fixtures/mmjson-plus/4hhb-plus.json.gz" "$work/plus-partial/"
