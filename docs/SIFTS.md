@@ -6,7 +6,7 @@ CATH, SCOP, SCOP2, GO, EC, Ensembl, NCBI taxonomy, and PubMed. PDBe and
 UniProt maintain it and release it weekly. zmine loads it in two ways, chosen
 on 2026-10-29 with the owner.
 
-## The two ways
+## The ways in
 
 1. **As mmCIF categories, from enriched entry files.** The wwPDB NextGen
    archive (`pdb_XXXXXXXX_xyz-enrich.cif.gz`) and PDBe's updated mmCIF
@@ -15,11 +15,52 @@ on 2026-10-29 with the owner.
    `pdbx_sifts_xref_db`. They are ordinary mmCIF, so `zmine load` with those
    categories selected stores them like any other; nothing SIFTS-specific is
    involved. Users who want the categories load those files instead of the
-   plain archive.
-2. **As chain-level tables, from SIFTS' own flat files.** `zmine import-sifts`
+   plain archive. Both were checked on 4hhb, 1bi7, and 13sh.
+2. **As mmCIF categories, from PDBj's plus files beside the plain archive.**
+   PDBj's `pdbjplus/data/pdb_nextgen/mmjson-plus/XXXX-plus.json.gz` holds
+   just those three categories of each entry, in mmJSON (1.4 GB for 250,059
+   entries). `zmine load --plus DIR` adds them to the entries of the plain
+   archive; see [Plus files](#plus-files).
+3. **As chain-level tables, from SIFTS' own flat files.** `zmine import-sifts`
    loads the TSV files of PDBe's SIFTS distribution into their own tables.
-   This serves users who mirror the plain mmCIF archive and SIFTS, which is
-   the case this document covers from here on.
+   This serves users who mirror the plain mmCIF archive and SIFTS; see
+   [Input](#input) onwards.
+
+## Plus files
+
+`zmine load ... --plus DIR` reads, for each block parsed from an input,
+`DIR/KEY-plus.json.gz`, where `KEY` is the block key (the lower-case entry
+identifier). The file's categories that the selection includes are collected
+exactly like the entry's own: the same catalog types, NULL for `null`, and
+the same warnings. They are then added to the entry's rows and loaded in the
+entry's transaction, so `replace` and `sync` treat them as part of the entry.
+
+- An entry without a plus file loads as it is.
+- A plus category the entry already has is refused
+  (`PlusCategoryOverlap`); plus files only add categories. PDBj's
+  NextGen plus files never overlap the archive.
+- The document must be one `data_` block named like the entry
+  (`PlusBlockMismatch` otherwise). PDBj's other plus files,
+  `pdbjplus/data/pdb/mmjson-plus`, are named `data_XXXX-plus` and hold
+  PDBj's own categories, which are not in the PDBx/mmCIF dictionary; they
+  are not supported.
+- Any plus failure fails that input as an input failure (exit 3, or
+  `input_failed` in a manifest), reported as `plus failed (REASON)`.
+- The default category set does not include the SIFTS categories, so a
+  selection file adds them:
+
+  ```text
+  +pdbx_sifts_unp_segments
+  +pdbx_sifts_xref_db_segments
+  +pdbx_sifts_xref_db
+  ```
+
+On 200 entries (every 1,250th of the NextGen inventory), the plain archive
+with `--plus` and the NextGen files gave identical rows in all three tables
+and in `struct_ref`. `pdbx_sifts_xref_db` has one row per residue and domain
+annotation, 1.7 million rows for 1,000 entries, so selecting it costs about
+as much load time again as the default set; the two segment tables cost
+little. These are single observations on one machine.
 
 ## Why the categories are not built from the flat files
 

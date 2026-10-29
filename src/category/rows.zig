@@ -85,6 +85,8 @@ pub const BlockRows = struct {
     /// rounded up to its allocator size class; over the CCD's 49,613 blocks
     /// that rounding was about 40% of the retained memory.
     storage: []align(@alignOf(u16)) u8,
+    /// The storage of rows merged in from a supplementary source.
+    supplement_storage: []align(@alignOf(u16)) u8 = &.{},
     issues: []Issue,
     /// Data names the catalog does not define, once per scalar item or loop
     /// header that used them. Names of a category that is in the catalog but
@@ -97,12 +99,51 @@ pub const BlockRows = struct {
 
     pub fn deinit(self: *BlockRows) void {
         self.allocator.free(self.storage);
+        self.allocator.free(self.supplement_storage);
         self.allocator.free(self.tables);
         for (self.issues) |issue| self.allocator.free(issue.example);
         self.allocator.free(self.issues);
         for (self.unknown_items) |name| self.allocator.free(name);
         self.allocator.free(self.unknown_items);
         self.* = undefined;
+    }
+
+    /// Take over the tables, issues, and unknown names of `supplement`,
+    /// rows of the same block from another source. A category present in
+    /// both is refused with `error.CategoryOverlap`, and nothing changes.
+    /// On success `supplement` is consumed and must not be used again.
+    pub fn merge(self: *BlockRows, supplement: *BlockRows) !void {
+        std.debug.assert(self.supplement_storage.len == 0 and supplement.supplement_storage.len == 0);
+        for (supplement.tables) |added| {
+            for (self.tables) |existing| {
+                if (existing.category == added.category) return error.CategoryOverlap;
+            }
+        }
+        const allocator = self.allocator;
+        const tables = try allocator.alloc(Table, self.tables.len + supplement.tables.len);
+        errdefer allocator.free(tables);
+        const issues = try std.mem.concat(allocator, Issue, &.{ self.issues, supplement.issues });
+        errdefer allocator.free(issues);
+        const unknown_items = try std.mem.concat(allocator, []u8, &.{ self.unknown_items, supplement.unknown_items });
+        @memcpy(tables[0..self.tables.len], self.tables);
+        @memcpy(tables[self.tables.len..], supplement.tables);
+        std.mem.sort(Table, tables, {}, struct {
+            fn lessThan(_: void, left: Table, right: Table) bool {
+                return left.category < right.category;
+            }
+        }.lessThan);
+
+        allocator.free(self.tables);
+        allocator.free(self.issues);
+        allocator.free(self.unknown_items);
+        self.tables = tables;
+        self.issues = issues;
+        self.unknown_items = unknown_items;
+        self.supplement_storage = supplement.storage;
+        supplement.allocator.free(supplement.tables);
+        supplement.allocator.free(supplement.issues);
+        supplement.allocator.free(supplement.unknown_items);
+        supplement.* = undefined;
     }
 
     /// Bytes of every table's tuples.

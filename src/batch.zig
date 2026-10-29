@@ -152,7 +152,7 @@ pub const Pipeline = struct {
     io: std.Io,
     entries: []const Entry,
     /// Passed to every parse. What it borrows must outlive the pipeline.
-    options: zmine.ingest.Options,
+    options: input.Options,
     /// Ring of result slots; entry `i` uses slot `i % slots.len`.
     slots: []Slot,
     threads: []std.Thread,
@@ -186,7 +186,7 @@ pub const Pipeline = struct {
         io: std.Io,
         entries: []const Entry,
         jobs: usize,
-        options: zmine.ingest.Options,
+        options: input.Options,
     ) !*Pipeline {
         return initWithWorkers(allocator, io, entries, jobs, jobs, options, retained_byte_budget);
     }
@@ -197,7 +197,7 @@ pub const Pipeline = struct {
         entries: []const Entry,
         jobs: usize,
         workers: usize,
-        options: zmine.ingest.Options,
+        options: input.Options,
         byte_budget: usize,
     ) !*Pipeline {
         std.debug.assert(jobs != 0);
@@ -579,7 +579,7 @@ test "pipeline stops claiming entries while retained rows exceed the byte budget
         entries,
         workers,
         workers,
-        .{ .categories = &selection },
+        .{ .ingest = .{ .categories = &selection } },
         1,
     );
     defer pipeline.deinit();

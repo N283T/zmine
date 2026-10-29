@@ -30,6 +30,9 @@ pub const Request = struct {
     /// PostgreSQL schema to load into, created if missing; null for the
     /// connection's current schema.
     schema: ?[]const u8 = null,
+    /// Directory of mmJSON plus files whose selected categories are added
+    /// to each entry.
+    plus_directory: ?[]const u8 = null,
 };
 
 pub const ProfileShow = struct {
@@ -77,6 +80,7 @@ pub const ArgumentFailure = struct {
         on_conflict_requires_load,
         categories_require_load,
         schema_requires_load,
+        plus_requires_load,
         survey_requires_manifest,
     },
     value: ?[]const u8 = null,
@@ -186,6 +190,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     var on_conflict: ?ConflictPolicy = null;
     var categories_path: ?[]const u8 = null;
     var schema: ?[]const u8 = null;
+    var plus_directory: ?[]const u8 = null;
     var index: usize = 1;
     while (index < args.len) {
         const option = args[index];
@@ -215,6 +220,7 @@ pub fn parse(args: []const []const u8) ParseResult {
             !std.mem.eql(u8, option, "--profile") and
             !std.mem.eql(u8, option, "--categories") and
             !std.mem.eql(u8, option, "--schema") and
+            !std.mem.eql(u8, option, "--plus") and
             !std.mem.eql(u8, option, "--on-conflict"))
         {
             return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
@@ -244,6 +250,9 @@ pub fn parse(args: []const []const u8) ParseResult {
         } else if (std.mem.eql(u8, option, "--schema")) {
             if (schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             schema = value;
+        } else if (std.mem.eql(u8, option, "--plus")) {
+            if (plus_directory != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            plus_directory = value;
         } else {
             if (on_conflict != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             on_conflict = if (std.mem.eql(u8, value, "error"))
@@ -280,6 +289,9 @@ pub fn parse(args: []const []const u8) ParseResult {
     if (command == .inspect and schema != null) {
         return .{ .failure = .{ .kind = .schema_requires_load } };
     }
+    if (command == .inspect and plus_directory != null) {
+        return .{ .failure = .{ .kind = .plus_requires_load } };
+    }
     if (manifest == null and path == null) return .{ .failure = .{ .kind = .missing_path } };
     const request: Request = .{
         .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
@@ -289,6 +301,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         .on_conflict = on_conflict orelse .@"error",
         .categories_path = categories_path,
         .schema = schema,
+        .plus_directory = plus_directory,
     };
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
@@ -624,6 +637,11 @@ test "argument parser accepts a target schema for load only" {
 
     const inspect_args = [_][]const u8{ "inspect", "entry.cif", "--schema", "chem" };
     try std.testing.expectEqual(.schema_requires_load, parse(&inspect_args).failure.kind);
+
+    const plus_args = [_][]const u8{ "load", "--manifest", "entries.txt", "--plus", "mmjson-plus" };
+    try std.testing.expectEqualStrings("mmjson-plus", parse(&plus_args).command.load.plus_directory.?);
+    const inspect_plus = [_][]const u8{ "inspect", "entry.cif", "--plus", "mmjson-plus" };
+    try std.testing.expectEqual(.plus_requires_load, parse(&inspect_plus).failure.kind);
     const twice = [_][]const u8{ "load", "entry.cif", "--schema", "a", "--schema", "b" };
     try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
     const missing = [_][]const u8{ "load", "entry.cif", "--schema" };

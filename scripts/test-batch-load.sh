@@ -468,3 +468,39 @@ CIF
     [[ $(count "select count(*) from sifts.pdb_chain_uniprot") == 28 ]] || fail
     [[ $(count "select to_regclass('sifts.pdb_pubmed') is null") == t ]] || fail
 ) || fail
+
+# --plus adds the selected categories of each entry's mmJSON plus file, and
+# refuses one the entry already has.
+(
+    createdb zmine_plus
+    export PGDATABASE=zmine_plus
+    count() { psql -X -Atqc "$1"; }
+    printf '+pdbx_sifts_unp_segments\n+pdbx_sifts_xref_db_segments\n+pdbx_sifts_xref_db\n' >"$work/plus-categories.txt"
+    ls "$root"/tests/fixtures/pdb/*.cif.gz >"$work/plus-manifest.txt"
+    ./zig-out/bin/zmine load --manifest "$work/plus-manifest.txt" --categories "$work/plus-categories.txt" \
+        --plus "$root/tests/fixtures/mmjson-plus" >"$work/plus.out"
+    grep -q '"succeeded":5,' "$work/plus.out" || fail
+    [[ $(count "select count(*) from pdbx_sifts_unp_segments") == 8 ]] || fail
+    [[ $(count "select count(*) from pdbx_sifts_xref_db_segments") == 20 ]] || fail
+    [[ $(count "select count(*) from pdbx_sifts_xref_db") == 2111 ]] || fail
+    [[ $(count "select unp_acc from pdbx_sifts_unp_segments where pdbid = '4hhb' and asym_id = 'A'") == P69905 ]] || fail
+    [[ $(count "select count(*) from zmine_import_warning") == 0 ]] || fail
+
+    # An entry without a plus file loads as it is.
+    mkdir "$work/plus-partial"
+    cp "$root/tests/fixtures/mmjson-plus/4hhb-plus.json.gz" "$work/plus-partial/"
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" --categories "$work/plus-categories.txt" \
+        --plus "$work/plus-partial" --on-conflict replace >/dev/null
+    [[ $(count "select count(*) from pdbx_sifts_xref_db where pdbid = '1crn'") == 0 ]] || fail
+
+    # A plus category the entry already has is refused.
+    mkdir "$work/plus-overlap"
+    printf '{"data_1CRN":{"struct":{"entry_id":["1CRN"],"title":["again"]}}}' | gzip >"$work/plus-overlap/1crn-plus.json.gz"
+    set +e
+    ./zig-out/bin/zmine load "$root/tests/fixtures/pdb/1crn.cif.gz" --categories "$work/plus-categories.txt" \
+        --plus "$work/plus-overlap" --on-conflict replace >/dev/null 2>"$work/plus-overlap.error"
+    overlap_status=$?
+    set -e
+    [[ $overlap_status -eq 3 ]] || fail
+    grep -q 'plus failed (PlusCategoryOverlap)' "$work/plus-overlap.error" || fail
+) || fail

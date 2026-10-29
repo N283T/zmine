@@ -10,6 +10,7 @@ pub const category = @import("category.zig");
 pub const cif = @import("cif.zig");
 pub const compression = @import("compression.zig");
 pub const ingest = @import("ingest.zig");
+pub const mmjson = @import("mmjson.zig");
 pub const postgres = @import("postgres.zig");
 pub const profile = @import("profile.zig");
 pub const sifts = @import("sifts.zig");
@@ -21,6 +22,7 @@ test "library scaffold builds" {
     _ = cif;
     _ = compression;
     _ = ingest;
+    _ = mmjson;
     _ = postgres;
     _ = catalog;
     _ = category;
