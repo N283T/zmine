@@ -248,6 +248,12 @@ decided.
      now that the categories are tables; and
    - the `atom_site` summary, which only zmine can produce because
      `atom_site` is not stored, and which is the core of goal 3.
+   - One candidate raised on 2026-10-29: a per-chain map of label to author
+     chain identifiers from `atom_site`. No default-set category maps every
+     polymer chain (`entity_poly.pdbx_strand_id` and `struct_asym` leave
+     entities with several chains unpaired), so joining the SIFTS flat files
+     to entry tables now needs the 27 GiB `pdbx_poly_seq_scheme`
+     (`SIFTS.md`).
 2. Optimize ingest only after the summaries are settled. The profile says
    tokenizing and parsing dominate a worker; the summary share is to be
    measured again after the review. The full-mirror load time is acceptable
