@@ -145,6 +145,35 @@ of `uniprot_pdb.PDB` is `pdbids`, with Mine's `pdbids_arr` as a generated
 `zmine_sifts_source` records, per table, the file it came from, the file's
 comment line, its row count, and the import time.
 
+## Joining to entry tables
+
+The flat files name chains by `auth_asym_id` (`CHAIN`), while entry tables
+and the plus categories use `label_asym_id`. In 4v6x, SIFTS chain `AA` is
+label chain `P`. `pdbx_poly_seq_scheme` relates the two: `pdb_strand_id` is
+the author chain of each label chain. It is not in the default category set,
+so load it with `+pdbx_poly_seq_scheme`. With the entry tables in `public`
+and SIFTS in `sifts`:
+
+```sql
+select u.pdbid, c.asym_id, u.chain, u.sp_primary,
+       u.res_beg, u.res_end, u.sp_beg, u.sp_end
+from sifts.pdb_chain_uniprot u
+join (select distinct pdbid, asym_id, pdb_strand_id
+      from public.pdbx_poly_seq_scheme) c
+  on c.pdbid = u.pdbid and c.pdb_strand_id = u.chain;
+```
+
+`RES_BEG` and `RES_END` count along the entity sequence, so they are
+`label_seq_id` values; `PDB_BEG` and `PDB_END` are author numbers. The other
+chain tables join the same way.
+
+On 501 entries (every 500th of the NextGen plus inventory, and 4v6x), each of
+the 1,770 SIFTS chains matched exactly one label chain, and the joined
+UniProt ranges equalled the canonical rows of `pdbx_sifts_unp_segments` from
+the plus files: 1,828 rows each way, none different. SIFTS covers polymer
+chains only, and a polymer label chain has one author chain, which is why the
+join does not multiply rows.
+
 ## Import
 
 `zmine import-sifts DIR [--schema NAME]`, in one transaction:
@@ -172,5 +201,6 @@ one sample).
   to UniProt and to the domain resources; loading it would add a table of
   roughly a hundred million rows. Revisit if chain-level ranges prove
   insufficient.
-- Joining SIFTS to entry tables by `label_asym_id`. The flat files use author
-  chain identifiers; `struct_asym` and `pdbx_poly_seq_scheme` relate the two.
+- A view joining SIFTS to entry tables. It would tie the SIFTS schema to an
+  entry schema and to `pdbx_poly_seq_scheme` being loaded; the query in
+  [Joining to entry tables](#joining-to-entry-tables) does it on demand.
