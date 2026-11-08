@@ -11,7 +11,8 @@ const large_cif = @import("large_cif");
 // Budget derivation (requested bytes, not allocator implementation overhead):
 // - tokenizer's longest fixed-width token buffer: less than 64 bytes;
 // - eleven copied loop headers and projection/column arrays: less than 8 KiB;
-// - four fixed-cardinality model/altloc/asym hash maps: less than 4 KiB;
+// - the fixed-cardinality model, alternate-location, chain, residue, and
+//   element maps of the structure summary: less than 8 KiB;
 // - one block/result and bounded transient row fields: less than 4 KiB.
 // 64 KiB deliberately leaves substantial constant headroom while remaining
 // independent of the row count. The GeneratedReader's 4 KiB byte buffer is
@@ -134,33 +135,29 @@ fn selectedSummary(row_count: u64) !Snapshot {
     };
 
     try std.testing.expectEqual(1, results.blocks.len);
-    const summary = results.blocks[0].atom_summary orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(row_count, summary.row_count);
-    switch (summary.model_count) {
-        .present => |count| try std.testing.expectEqual(2, count),
-        .unknown => return error.TestUnexpectedResult,
+    const summary = results.blocks[0].summary orelse return error.TestUnexpectedResult;
+    const entry = summary.entry orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(row_count, entry.row_count);
+    try std.testing.expectEqual(@as(?u64, 2), entry.model_count);
+    try std.testing.expectEqual(2, entry.altloc_id_count);
+    try std.testing.expectEqual(large_cif.expectedAltlocRows(row_count), entry.altloc_row_count);
+    // Model 1 is every even row; its B rows are alternates of the A rows,
+    // because every row is in the same residue.
+    var representative: u64 = 0;
+    var index: u64 = 0;
+    while (index < row_count) : (index += 2) {
+        if (index % 100 != 50) representative += 1;
     }
-    try std.testing.expect(summary.has_altloc);
-    try std.testing.expectEqual(2, summary.altloc_id_count);
-    try std.testing.expectEqual(large_cif.expectedAltlocRows(row_count), summary.altloc_row_count);
-    try std.testing.expectEqual(row_count, summary.occupancy.value_count);
-    try std.testing.expectEqual(@as(f64, 1), summary.occupancy.minimum.?);
-    try std.testing.expectEqual(row_count, summary.b_iso_or_equiv.value_count);
-    try std.testing.expectEqual(@as(f64, 20), summary.b_iso_or_equiv.mean.?);
-    try std.testing.expectEqual(row_count, summary.cartn_bounds.point_count);
-    try std.testing.expectEqual(0, summary.cartn_bounds.missing_row_count);
-    try std.testing.expectEqual(@as(f64, 1), summary.cartn_bounds.minimum.?.x);
-    try std.testing.expectEqual(@as(f64, 3), summary.cartn_bounds.maximum.?.z);
-    try std.testing.expectEqual(row_count, summary.group_pdb.unknown_row_count);
-    try std.testing.expectEqual(row_count, summary.element.heavy_atom_row_count);
-    switch (summary.label_asym_id_count) {
-        .present => |count| try std.testing.expectEqual(1, count),
-        .unknown => return error.TestUnexpectedResult,
-    }
-    switch (summary.auth_asym_id_count) {
-        .present => |count| try std.testing.expectEqual(1, count),
-        .unknown => return error.TestUnexpectedResult,
-    }
+    try std.testing.expectEqual(1, summary.chains.len);
+    const chain = summary.chains[0];
+    try std.testing.expectEqualStrings("A", chain.label_asym_id);
+    try std.testing.expectEqualStrings("X", chain.auth_asym_id.?);
+    try std.testing.expectEqual(representative, chain.atom_count);
+    try std.testing.expectEqual(representative, chain.heavy_atom_count);
+    try std.testing.expectEqual(1, chain.residue_count);
+    try std.testing.expectEqual(@as(?f64, 20), chain.b_iso_mean);
+    try std.testing.expectEqual(1, summary.elements.len);
+    try std.testing.expectEqual(representative, summary.elements[0].atom_count);
     try std.testing.expectEqual(try large_cif.byteCount(row_count), generated.bytes_emitted);
 
     results.deinit();

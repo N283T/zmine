@@ -12,7 +12,7 @@ The fixture corpus is self-contained and divided into six parts:
   of 2026-03-01, gzip-compressed except `pdb_pubmed.tsv`;
 - `synthetic/`: handwritten valid and invalid CIF inputs with API-independent
   semantic/diagnostic expectations; and
-- `golden/`: deterministic selected-record and `atom_site` summary outputs for
+- `golden/`: deterministic selected-record and structure-summary outputs for
   the real entries.
 
 Normal zmine tests must not read `/Users/nagaet/pdb`, import Gemmi, or execute the

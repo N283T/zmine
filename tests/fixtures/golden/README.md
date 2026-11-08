@@ -6,14 +6,14 @@ Each `real/<entry>.json` is the deterministic M0 result for the corresponding
 - the compressed source SHA-256 and data-block name;
 - selected `entry`, `struct`, `entity`, and `struct_asym` records;
 - explicit `absent`, `present`, `not_applicable`, and `unknown` value states;
-- the contracted `atom_site` summary; and
+- the structure summaries of `docs/STRUCTURE_SUMMARY_CONTRACT.md`
+  (`structure_summary`); and
 - per-model/per-altloc counts used as independent cross-checks.
 
-The summary also records numeric envelopes, the Cartesian bounding box and
-missingness, insertion-code presence, PDB group buckets, coarse element
-buckets, and distinct label/auth asym counts. All five committed entries have
-complete finite coordinates; their exact derived values are pinned in the JSON
-and exercised independently by Zig and PostgreSQL integration tests.
+The oracle computes the structure summaries from the raw CIF tables with its
+own implementation of the contract, not by running zmine. The Zig tests
+compare `ingest` results with them, and the PostgreSQL tests compare the
+summary tables.
 
 The expected summary facts are:
 

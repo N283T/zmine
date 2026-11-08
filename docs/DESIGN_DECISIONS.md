@@ -133,6 +133,14 @@ Schema version 12 removed the four source-record tables and their state
 columns. Source rows are stored in the tables of the selected categories,
 where an absent item, `.`, and `?` are all SQL NULL.
 
+Schema version 21 replaced the summary tables after the summary review with
+the owner (2026-11-08, [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md)).
+Ingest computes only what the database cannot: summaries of `atom_site` and
+of the categories excluded from the default set, and the expansion of
+assembly operator expressions. They are stored per chain, entity, assembly,
+and element. The category inventories that a `count(*)` over a category
+table gives are views.
+
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. Since schema version 15
 that identity is stored as `pdbid`, the name in lower case, which is the
@@ -155,11 +163,11 @@ Define the minimum useful records before implementing broad schemas. Decide:
 Initial semantic decision: profiles resolve to a versioned, auditable feature
 record and select records, summaries, retention, indexes, and enrichments
 without redefining scientific behavior. The current implicit selection is
-documented as `core-summary-v5` in
+documented as `core-summary-v6` in
 [`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md). A serialization/config-file
 format remains deliberately undecided.
 
-The executable resolver exposes only `core-summary-v5`; unknown names
+The executable resolver exposes `core-summary-v6` and `chem-v1`; unknown names
 fail before file or database access. PostgreSQL schema-version, replacement,
 and provenance behavior is recorded in
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md).

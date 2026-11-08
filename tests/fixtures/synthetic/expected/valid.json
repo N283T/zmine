@@ -156,60 +156,15 @@
         "repeated model numbers",
         "alternate locations",
         "quoted alternate-location identifier",
-        "unselected column scanning"
+        "unselected column scanning",
+        "no chains without label_asym_id"
       ],
       "atom_site_summary": {
         "row_count": 6,
-        "model_count": {
-          "state": "present",
-          "value": 2
-        },
-        "has_altloc": true,
+        "model_count": 2,
         "altloc_id_count": 3,
         "altloc_row_count": 4,
-        "occupancy": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "out_of_range_row_count": 0
-        },
-        "b_iso_or_equiv": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "mean": null,
-          "negative_row_count": 0
-        },
-        "cartn_bounds": {
-          "state": "unknown",
-          "point_count": 0,
-          "missing_row_count": 6,
-          "minimum": null,
-          "maximum": null
-        },
-        "pdb_ins_code_state": "unknown",
-        "has_pdb_ins_code": false,
-        "pdb_ins_code_row_count": 0,
-        "pdb_ins_code_unreported_row_count": 6,
-        "group_pdb": {
-          "atom_row_count": 0,
-          "hetatm_row_count": 0,
-          "unknown_row_count": 6
-        },
-        "element": {
-          "hydrogen_row_count": 0,
-          "deuterium_row_count": 0,
-          "heavy_atom_row_count": 0,
-          "unknown_type_symbol_row_count": 6
-        },
-        "label_asym_id_count": {
-          "state": "unknown"
-        },
-        "auth_asym_id_count": {
-          "state": "unknown"
-        }
+        "anisotrop_row_count": null
       },
       "oracle_cross_checks": {
         "model_row_counts": {
@@ -231,55 +186,10 @@
       ],
       "atom_site_summary": {
         "row_count": 2,
-        "model_count": {
-          "state": "unknown"
-        },
-        "has_altloc": false,
+        "model_count": null,
         "altloc_id_count": 0,
         "altloc_row_count": 0,
-        "occupancy": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "out_of_range_row_count": 0
-        },
-        "b_iso_or_equiv": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "mean": null,
-          "negative_row_count": 0
-        },
-        "cartn_bounds": {
-          "state": "unknown",
-          "point_count": 0,
-          "missing_row_count": 2,
-          "minimum": null,
-          "maximum": null
-        },
-        "pdb_ins_code_state": "unknown",
-        "has_pdb_ins_code": false,
-        "pdb_ins_code_row_count": 0,
-        "pdb_ins_code_unreported_row_count": 2,
-        "group_pdb": {
-          "atom_row_count": 0,
-          "hetatm_row_count": 0,
-          "unknown_row_count": 2
-        },
-        "element": {
-          "hydrogen_row_count": 0,
-          "deuterium_row_count": 0,
-          "heavy_atom_row_count": 0,
-          "unknown_type_symbol_row_count": 2
-        },
-        "label_asym_id_count": {
-          "state": "unknown"
-        },
-        "auth_asym_id_count": {
-          "state": "unknown"
-        }
+        "anisotrop_row_count": null
       }
     },
     {
@@ -289,55 +199,10 @@
       ],
       "atom_site_summary": {
         "row_count": 2,
-        "model_count": {
-          "state": "unknown"
-        },
-        "has_altloc": true,
+        "model_count": null,
         "altloc_id_count": 1,
         "altloc_row_count": 1,
-        "occupancy": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "out_of_range_row_count": 0
-        },
-        "b_iso_or_equiv": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "mean": null,
-          "negative_row_count": 0
-        },
-        "cartn_bounds": {
-          "state": "unknown",
-          "point_count": 0,
-          "missing_row_count": 2,
-          "minimum": null,
-          "maximum": null
-        },
-        "pdb_ins_code_state": "unknown",
-        "has_pdb_ins_code": false,
-        "pdb_ins_code_row_count": 0,
-        "pdb_ins_code_unreported_row_count": 2,
-        "group_pdb": {
-          "atom_row_count": 0,
-          "hetatm_row_count": 0,
-          "unknown_row_count": 2
-        },
-        "element": {
-          "hydrogen_row_count": 0,
-          "deuterium_row_count": 0,
-          "heavy_atom_row_count": 0,
-          "unknown_type_symbol_row_count": 2
-        },
-        "label_asym_id_count": {
-          "state": "unknown"
-        },
-        "auth_asym_id_count": {
-          "state": "unknown"
-        }
+        "anisotrop_row_count": null
       },
       "oracle_cross_checks": {
         "altloc_row_counts": {
@@ -346,195 +211,66 @@
       }
     },
     {
-      "file": "valid/atom_numeric_summary.cif",
-      "covers": [
-        "occupancy envelope and out-of-range rows",
-        "B_iso_or_equiv envelope, mean, negative rows, and standard uncertainty",
-        "complete-point Cartesian bounds across models and altlocs"
-      ],
-      "atom_site_summary": {
-        "row_count": 6,
-        "model_count": {
-          "state": "present",
-          "value": 2
-        },
-        "has_altloc": true,
-        "altloc_id_count": 2,
-        "altloc_row_count": 2,
-        "occupancy": {
-          "state": "present",
-          "value_count": 4,
-          "minimum": -0.1,
-          "maximum": 1.2,
-          "out_of_range_row_count": 2
-        },
-        "b_iso_or_equiv": {
-          "state": "present",
-          "value_count": 4,
-          "minimum": -1.0,
-          "maximum": 80.0,
-          "mean": 27.25,
-          "negative_row_count": 1
-        },
-        "cartn_bounds": {
-          "state": "present",
-          "point_count": 4,
-          "missing_row_count": 2,
-          "minimum": {
-            "x": -4.0,
-            "y": -2.0,
-            "z": 3.0
-          },
-          "maximum": {
-            "x": 10.0,
-            "y": 5.0,
-            "z": 20.0
-          }
-        },
-        "pdb_ins_code_state": "unknown",
-        "has_pdb_ins_code": false,
-        "pdb_ins_code_row_count": 0,
-        "pdb_ins_code_unreported_row_count": 6,
-        "group_pdb": {
-          "atom_row_count": 0,
-          "hetatm_row_count": 0,
-          "unknown_row_count": 6
-        },
-        "element": {
-          "hydrogen_row_count": 0,
-          "deuterium_row_count": 0,
-          "heavy_atom_row_count": 0,
-          "unknown_type_symbol_row_count": 6
-        },
-        "label_asym_id_count": {
-          "state": "unknown"
-        },
-        "auth_asym_id_count": {
-          "state": "unknown"
-        }
-      }
-    },
-    {
-      "file": "valid/atom_numeric_summary_nulls.cif",
-      "covers": [
-        "numeric columns present with only not-applicable/unknown values"
-      ],
-      "atom_site_summary": {
-        "row_count": 2,
-        "model_count": {
-          "state": "unknown"
-        },
-        "has_altloc": false,
-        "altloc_id_count": 0,
-        "altloc_row_count": 0,
-        "occupancy": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "out_of_range_row_count": 0
-        },
-        "b_iso_or_equiv": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "mean": null,
-          "negative_row_count": 0
-        },
-        "cartn_bounds": {
-          "state": "unknown",
-          "point_count": 0,
-          "missing_row_count": 2,
-          "minimum": null,
-          "maximum": null
-        },
-        "pdb_ins_code_state": "unknown",
-        "has_pdb_ins_code": false,
-        "pdb_ins_code_row_count": 0,
-        "pdb_ins_code_unreported_row_count": 2,
-        "group_pdb": {
-          "atom_row_count": 0,
-          "hetatm_row_count": 0,
-          "unknown_row_count": 2
-        },
-        "element": {
-          "hydrogen_row_count": 0,
-          "deuterium_row_count": 0,
-          "heavy_atom_row_count": 0,
-          "unknown_type_symbol_row_count": 2
-        },
-        "label_asym_id_count": {
-          "state": "unknown"
-        },
-        "auth_asym_id_count": {
-          "state": "unknown"
-        }
-      }
-    },
-    {
       "file": "valid/atom_identity_summary.cif",
       "covers": [
-        "PDB insertion-code row presence",
-        "ATOM/HETATM/unknown row partition",
-        "H/D/heavy/unknown type_symbol partition",
-        "distinct label/auth asym identifiers",
-        "row-local scratch reuse"
+        "chains keyed by label_asym_id with the first auth_asym_id",
+        "residues keyed by author number and insertion code without label_seq_id",
+        "heavy atoms exclude H and D",
+        "element counts by upper-case type_symbol",
+        "a row without label_asym_id belongs to no chain"
       ],
       "atom_site_summary": {
         "row_count": 6,
-        "model_count": {
-          "state": "unknown"
-        },
-        "has_altloc": false,
+        "model_count": null,
         "altloc_id_count": 0,
         "altloc_row_count": 0,
-        "occupancy": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "out_of_range_row_count": 0
+        "anisotrop_row_count": null
+      },
+      "chains": [
+        {
+          "label_asym_id": "A",
+          "auth_asym_id": "X",
+          "atom_count": 2,
+          "heavy_atom_count": 1,
+          "residue_count": 1
         },
-        "b_iso_or_equiv": {
-          "state": "unknown",
-          "value_count": 0,
-          "minimum": null,
-          "maximum": null,
-          "mean": null,
-          "negative_row_count": 0
+        {
+          "label_asym_id": "B",
+          "auth_asym_id": "X",
+          "atom_count": 1,
+          "heavy_atom_count": 0,
+          "residue_count": 1
         },
-        "cartn_bounds": {
-          "state": "unknown",
-          "point_count": 0,
-          "missing_row_count": 6,
-          "minimum": null,
-          "maximum": null
-        },
-        "pdb_ins_code_state": "present",
-        "has_pdb_ins_code": true,
-        "pdb_ins_code_row_count": 4,
-        "pdb_ins_code_unreported_row_count": 1,
-        "group_pdb": {
-          "atom_row_count": 2,
-          "hetatm_row_count": 2,
-          "unknown_row_count": 2
-        },
-        "element": {
-          "hydrogen_row_count": 1,
-          "deuterium_row_count": 1,
-          "heavy_atom_row_count": 2,
-          "unknown_type_symbol_row_count": 2
-        },
-        "label_asym_id_count": {
-          "state": "present",
-          "value": 3
-        },
-        "auth_asym_id_count": {
-          "state": "present",
-          "value": 2
+        {
+          "label_asym_id": "C",
+          "auth_asym_id": "Y",
+          "atom_count": 2,
+          "heavy_atom_count": 2,
+          "residue_count": 2
         }
-      }
+      ],
+      "elements": [
+        {
+          "type_symbol": "C",
+          "atom_count": 1
+        },
+        {
+          "type_symbol": "D",
+          "atom_count": 1
+        },
+        {
+          "type_symbol": "FE",
+          "atom_count": 1
+        },
+        {
+          "type_symbol": "H",
+          "atom_count": 1
+        },
+        {
+          "type_symbol": "X",
+          "atom_count": 1
+        }
+      ]
     }
   ]
 }

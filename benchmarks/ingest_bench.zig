@@ -220,7 +220,9 @@ fn successfulResults(outcome: zmine.ingest.Outcome) !zmine.ingest.Results {
 fn atomRows(results: zmine.ingest.Results) u64 {
     var rows: u64 = 0;
     for (results.blocks) |block| {
-        if (block.atom_summary) |summary| rows += summary.row_count;
+        if (block.summary) |summary| if (summary.entry) |entry| {
+            rows += entry.row_count;
+        };
     }
     return rows;
 }

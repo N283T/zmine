@@ -14,8 +14,7 @@ const std = @import("std");
 const pg = @import("pg");
 const ingest = @import("ingest.zig");
 const profile = @import("profile.zig");
-const atom_site = @import("summary/atom_site.zig");
-const metadata = @import("summary/metadata.zig");
+const structure = @import("summary/structure.zig");
 const catalog = @import("catalog.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
@@ -25,7 +24,7 @@ const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 20;
+pub const schema_version: i64 = 21;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -122,13 +121,9 @@ fn keyedFor(layout: Layout, comptime sql: []const u8) []const u8 {
     };
 }
 
-// Naming rules for the derived-summary tables:
-// - one table per summary domain, named `zmine_<domain>_summary`;
-// - a table holding one summary group uses that group's field names directly;
-// - a table holding several groups prefixes each field with its group name;
-// - a category's row count is always `row_count` and its state `state`.
-// Group and field names are the ones exported by `summary/atom_site.zig`,
-// `summary/metadata.zig`, and the inspect JSON document.
+// The derived-summary tables and their columns are named after the result
+// types and fields of `summary/structure.zig`, which the inspect JSON
+// document uses as well (docs/STRUCTURE_SUMMARY_CONTRACT.md).
 const lifecycle_head_sql =
     \\create table if not exists zmine_profile (
     \\    profile_id bigint generated always as identity primary key,
@@ -169,340 +164,177 @@ const summary_schema_sql =
     \\create table if not exists zmine_atom_site_summary (
     \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    row_count bigint not null check (row_count >= 0),
-    \\    model_count_state text not null check (model_count_state in ('present', 'unknown')),
-    \\    model_count bigint,
-    \\    has_altloc boolean not null,
+    \\    model_count bigint check (model_count > 0),
     \\    altloc_id_count bigint not null check (altloc_id_count >= 0),
-    \\    altloc_row_count bigint not null check (altloc_row_count >= 0),
-    \\    occupancy_state text not null check (occupancy_state in ('present', 'unknown')),
-    \\    occupancy_value_count bigint not null check (occupancy_value_count >= 0),
-    \\    occupancy_minimum double precision,
-    \\    occupancy_maximum double precision,
-    \\    occupancy_out_of_range_row_count bigint not null,
-    \\    b_iso_or_equiv_state text not null check (b_iso_or_equiv_state in ('present', 'unknown')),
-    \\    b_iso_or_equiv_value_count bigint not null check (b_iso_or_equiv_value_count >= 0),
-    \\    b_iso_or_equiv_minimum double precision,
-    \\    b_iso_or_equiv_maximum double precision,
-    \\    b_iso_or_equiv_mean double precision,
-    \\    b_iso_or_equiv_negative_row_count bigint not null,
-    \\    cartn_bounds_state text not null check (cartn_bounds_state in ('present', 'unknown')),
-    \\    cartn_point_count bigint not null check (cartn_point_count >= 0),
-    \\    cartn_x_minimum double precision,
-    \\    cartn_x_maximum double precision,
-    \\    cartn_y_minimum double precision,
-    \\    cartn_y_maximum double precision,
-    \\    cartn_z_minimum double precision,
-    \\    cartn_z_maximum double precision,
-    \\    cartn_missing_row_count bigint not null check (cartn_missing_row_count >= 0),
-    \\    pdb_ins_code_state text not null check (pdb_ins_code_state in ('present', 'none', 'unknown')),
-    \\    has_pdb_ins_code boolean not null,
-    \\    pdb_ins_code_row_count bigint not null check (pdb_ins_code_row_count >= 0),
-    \\    pdb_ins_code_unreported_row_count bigint not null check (pdb_ins_code_unreported_row_count >= 0),
-    \\    group_pdb_atom_row_count bigint not null check (group_pdb_atom_row_count >= 0),
-    \\    group_pdb_hetatm_row_count bigint not null check (group_pdb_hetatm_row_count >= 0),
-    \\    group_pdb_unknown_row_count bigint not null check (group_pdb_unknown_row_count >= 0),
-    \\    element_hydrogen_row_count bigint not null check (element_hydrogen_row_count >= 0),
-    \\    element_deuterium_row_count bigint not null check (element_deuterium_row_count >= 0),
-    \\    element_heavy_atom_row_count bigint not null check (element_heavy_atom_row_count >= 0),
-    \\    element_unknown_type_symbol_row_count bigint not null check (element_unknown_type_symbol_row_count >= 0),
-    \\    label_asym_id_count_state text not null check (label_asym_id_count_state in ('present', 'unknown')),
-    \\    label_asym_id_count bigint,
-    \\    auth_asym_id_count_state text not null check (auth_asym_id_count_state in ('present', 'unknown')),
-    \\    auth_asym_id_count bigint,
-    \\    check (
-    \\        (model_count_state = 'present' and model_count is not null and model_count >= 0)
-    \\        or (model_count_state = 'unknown' and model_count is null)
-    \\    ),
-    \\    check (
-    \\        has_altloc = (altloc_row_count > 0)
-    \\        and (altloc_id_count > 0) = (altloc_row_count > 0)
-    \\        and altloc_id_count <= altloc_row_count
-    \\        and altloc_row_count <= row_count
-    \\    ),
-    \\    check (
-    \\        occupancy_value_count <= row_count
-    \\        and occupancy_out_of_range_row_count between 0 and occupancy_value_count
-    \\        and (
-    \\            (occupancy_state = 'unknown' and occupancy_value_count = 0
-    \\                and occupancy_minimum is null and occupancy_maximum is null)
-    \\            or (occupancy_state = 'present' and occupancy_value_count > 0
-    \\                and occupancy_minimum is not null and occupancy_maximum is not null
-    \\                and occupancy_minimum > '-Infinity'::double precision
-    \\                and occupancy_minimum < 'Infinity'::double precision
-    \\                and occupancy_maximum > '-Infinity'::double precision
-    \\                and occupancy_maximum < 'Infinity'::double precision
-    \\                and occupancy_minimum <= occupancy_maximum)
-    \\        )
-    \\    ),
-    \\    check (
-    \\        b_iso_or_equiv_value_count <= row_count
-    \\        and b_iso_or_equiv_negative_row_count between 0 and b_iso_or_equiv_value_count
-    \\        and (
-    \\            (b_iso_or_equiv_state = 'unknown' and b_iso_or_equiv_value_count = 0
-    \\                and b_iso_or_equiv_minimum is null and b_iso_or_equiv_maximum is null
-    \\                and b_iso_or_equiv_mean is null)
-    \\            or (b_iso_or_equiv_state = 'present' and b_iso_or_equiv_value_count > 0
-    \\                and b_iso_or_equiv_minimum is not null and b_iso_or_equiv_maximum is not null
-    \\                and b_iso_or_equiv_mean is not null
-    \\                and b_iso_or_equiv_minimum > '-Infinity'::double precision
-    \\                and b_iso_or_equiv_minimum < 'Infinity'::double precision
-    \\                and b_iso_or_equiv_maximum > '-Infinity'::double precision
-    \\                and b_iso_or_equiv_maximum < 'Infinity'::double precision
-    \\                and b_iso_or_equiv_mean >= b_iso_or_equiv_minimum
-    \\                and b_iso_or_equiv_mean <= b_iso_or_equiv_maximum)
-    \\        )
-    \\    ),
-    \\    check (
-    \\        cartn_point_count + cartn_missing_row_count = row_count
-    \\        and (
-    \\            (cartn_bounds_state = 'unknown' and cartn_point_count = 0
-    \\                and cartn_x_minimum is null and cartn_x_maximum is null
-    \\                and cartn_y_minimum is null and cartn_y_maximum is null
-    \\                and cartn_z_minimum is null and cartn_z_maximum is null)
-    \\            or (cartn_bounds_state = 'present' and cartn_point_count > 0
-    \\                and cartn_x_minimum is not null and cartn_x_maximum is not null
-    \\                and cartn_y_minimum is not null and cartn_y_maximum is not null
-    \\                and cartn_z_minimum is not null and cartn_z_maximum is not null
-    \\                and cartn_x_minimum > '-Infinity'::double precision
-    \\                and cartn_x_minimum < 'Infinity'::double precision
-    \\                and cartn_x_maximum > '-Infinity'::double precision
-    \\                and cartn_x_maximum < 'Infinity'::double precision
-    \\                and cartn_y_minimum > '-Infinity'::double precision
-    \\                and cartn_y_minimum < 'Infinity'::double precision
-    \\                and cartn_y_maximum > '-Infinity'::double precision
-    \\                and cartn_y_maximum < 'Infinity'::double precision
-    \\                and cartn_z_minimum > '-Infinity'::double precision
-    \\                and cartn_z_minimum < 'Infinity'::double precision
-    \\                and cartn_z_maximum > '-Infinity'::double precision
-    \\                and cartn_z_maximum < 'Infinity'::double precision
-    \\                and cartn_x_minimum <= cartn_x_maximum
-    \\                and cartn_y_minimum <= cartn_y_maximum
-    \\                and cartn_z_minimum <= cartn_z_maximum)
-    \\        )
-    \\    ),
-    \\    check (
-    \\        pdb_ins_code_row_count + pdb_ins_code_unreported_row_count <= row_count
-    \\        and has_pdb_ins_code = (pdb_ins_code_row_count > 0)
-    \\        and (
-    \\            (pdb_ins_code_state = 'present' and pdb_ins_code_row_count > 0)
-    \\            or (pdb_ins_code_state = 'none' and pdb_ins_code_row_count = 0
-    \\                and pdb_ins_code_unreported_row_count = 0 and row_count > 0)
-    \\            or (pdb_ins_code_state = 'unknown' and pdb_ins_code_row_count = 0
-    \\                and (pdb_ins_code_unreported_row_count > 0 or row_count = 0))
-    \\        )
-    \\    ),
-    \\    check (
-    \\        group_pdb_atom_row_count + group_pdb_hetatm_row_count
-    \\            + group_pdb_unknown_row_count = row_count
-    \\    ),
-    \\    check (
-    \\        element_hydrogen_row_count + element_deuterium_row_count
-    \\            + element_heavy_atom_row_count + element_unknown_type_symbol_row_count
-    \\            = row_count
-    \\    ),
-    \\    check (
-    \\        (label_asym_id_count_state = 'present' and label_asym_id_count is not null
-    \\            and label_asym_id_count > 0 and label_asym_id_count <= row_count)
-    \\        or (label_asym_id_count_state = 'unknown' and label_asym_id_count is null)
-    \\    ),
-    \\    check (
-    \\        (auth_asym_id_count_state = 'present' and auth_asym_id_count is not null
-    \\            and auth_asym_id_count > 0 and auth_asym_id_count <= row_count)
-    \\        or (auth_asym_id_count_state = 'unknown' and auth_asym_id_count is null)
-    \\    )
+    \\    altloc_row_count bigint not null check (altloc_row_count between 0 and row_count),
+    \\    anisotrop_row_count bigint check (anisotrop_row_count >= 0),
+    \\    check ((altloc_id_count > 0) = (altloc_row_count > 0) and altloc_id_count <= altloc_row_count)
     \\);
-    \\create table if not exists zmine_struct_conn_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    state text not null check (state in ('not_reported', 'reported')),
-    \\    row_count bigint check (row_count >= 0),
-    \\    covalent_row_count bigint not null check (covalent_row_count >= 0),
-    \\    disulfide_row_count bigint not null check (disulfide_row_count >= 0),
-    \\    metal_coordination_row_count bigint not null check (metal_coordination_row_count >= 0),
-    \\    hydrogen_bond_row_count bigint not null check (hydrogen_bond_row_count >= 0),
-    \\    other_or_unreported_type_row_count bigint not null check (other_or_unreported_type_row_count >= 0),
-    \\    complete_pair_row_count bigint not null check (complete_pair_row_count >= 0),
-    \\    missing_endpoint_row_count bigint not null check (missing_endpoint_row_count >= 0),
-    \\    partner3_row_count bigint not null check (partner3_row_count >= 0),
-    \\    check ((state = 'reported') = (row_count is not null)),
-    \\    check (
-    \\        covalent_row_count + disulfide_row_count + metal_coordination_row_count
-    \\            + hydrogen_bond_row_count + other_or_unreported_type_row_count
-    \\            = coalesce(row_count, 0)
-    \\    ),
-    \\    check (complete_pair_row_count + missing_endpoint_row_count = coalesce(row_count, 0)),
-    \\    check (partner3_row_count <= coalesce(row_count, 0))
-    \\);
-    \\create table if not exists zmine_struct_conn_edge (
+    \\create table if not exists zmine_chain_summary (
     \\    pdbid text not null references zmine_block(pdbid) on delete cascade,
-    \\    conn_type text not null check (conn_type in (
-    \\        'covalent', 'disulfide', 'metal_coordination',
-    \\        'hydrogen_bond', 'other_or_unreported'
-    \\    )),
-    \\    label_asym_id_a text not null,
-    \\    label_asym_id_b text not null,
-    \\    row_count bigint not null check (row_count > 0),
-    \\    primary key (pdbid, conn_type, label_asym_id_a, label_asym_id_b),
-    \\    check (label_asym_id_a <= label_asym_id_b)
+    \\    label_asym_id text not null,
+    \\    auth_asym_id text,
+    \\    entity_id text,
+    \\    atom_count bigint not null check (atom_count >= 0),
+    \\    heavy_atom_count bigint not null check (heavy_atom_count between 0 and atom_count),
+    \\    residue_count bigint not null check (residue_count between 0 and atom_count),
+    \\    label_seq_id_min bigint,
+    \\    label_seq_id_max bigint,
+    \\    unobserved_residue_count bigint check (unobserved_residue_count >= 0),
+    \\    zero_occupancy_residue_count bigint check (zero_occupancy_residue_count >= 0),
+    \\    incomplete_residue_count bigint check (incomplete_residue_count >= 0),
+    \\    altloc_atom_count bigint not null check (altloc_atom_count between 0 and atom_count),
+    \\    altloc_residue_count bigint not null check (altloc_residue_count between 0 and residue_count),
+    \\    partial_occupancy_atom_count bigint not null check (partial_occupancy_atom_count between 0 and atom_count),
+    \\    b_iso_mean double precision
+    \\        check (b_iso_mean > '-Infinity'::double precision and b_iso_mean < 'Infinity'::double precision),
+    \\    trace_only boolean,
+    \\    primary key (pdbid, label_asym_id),
+    \\    check ((atom_count = 0) = (trace_only is null)),
+    \\    check (atom_count > 0 or (auth_asym_id is null and b_iso_mean is null and label_seq_id_min is null)),
+    \\    check ((label_seq_id_min is null) = (label_seq_id_max is null)),
+    \\    check (label_seq_id_min <= label_seq_id_max),
+    \\    check ((unobserved_residue_count is null) = (zero_occupancy_residue_count is null))
     \\);
-    \\create table if not exists zmine_unobserved_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    residue_state text not null check (residue_state in ('not_reported', 'reported')),
-    \\    residue_row_count bigint check (residue_row_count >= 0),
-    \\    residue_unobserved_row_count bigint not null check (residue_unobserved_row_count >= 0),
-    \\    residue_zero_occupancy_row_count bigint not null check (residue_zero_occupancy_row_count >= 0),
-    \\    residue_unknown_occupancy_flag_row_count bigint not null check (residue_unknown_occupancy_flag_row_count >= 0),
-    \\    residue_polymer_row_count bigint not null check (residue_polymer_row_count >= 0),
-    \\    residue_nonpolymer_row_count bigint not null check (residue_nonpolymer_row_count >= 0),
-    \\    residue_unknown_polymer_flag_row_count bigint not null check (residue_unknown_polymer_flag_row_count >= 0),
-    \\    atom_state text not null check (atom_state in ('not_reported', 'reported')),
-    \\    atom_row_count bigint check (atom_row_count >= 0),
-    \\    atom_unobserved_row_count bigint not null check (atom_unobserved_row_count >= 0),
-    \\    atom_zero_occupancy_row_count bigint not null check (atom_zero_occupancy_row_count >= 0),
-    \\    atom_unknown_occupancy_flag_row_count bigint not null check (atom_unknown_occupancy_flag_row_count >= 0),
-    \\    atom_polymer_row_count bigint not null check (atom_polymer_row_count >= 0),
-    \\    atom_nonpolymer_row_count bigint not null check (atom_nonpolymer_row_count >= 0),
-    \\    atom_unknown_polymer_flag_row_count bigint not null check (atom_unknown_polymer_flag_row_count >= 0),
-    \\    check ((residue_state = 'reported') = (residue_row_count is not null)),
-    \\    check ((atom_state = 'reported') = (atom_row_count is not null)),
-    \\    check (
-    \\        residue_unobserved_row_count + residue_zero_occupancy_row_count
-    \\            + residue_unknown_occupancy_flag_row_count = coalesce(residue_row_count, 0)
-    \\    ),
-    \\    check (
-    \\        residue_polymer_row_count + residue_nonpolymer_row_count
-    \\            + residue_unknown_polymer_flag_row_count = coalesce(residue_row_count, 0)
-    \\    ),
-    \\    check (
-    \\        atom_unobserved_row_count + atom_zero_occupancy_row_count
-    \\            + atom_unknown_occupancy_flag_row_count = coalesce(atom_row_count, 0)
-    \\    ),
-    \\    check (
-    \\        atom_polymer_row_count + atom_nonpolymer_row_count
-    \\            + atom_unknown_polymer_flag_row_count = coalesce(atom_row_count, 0)
-    \\    )
-    \\);
-    \\create table if not exists zmine_composition_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    entity_state text not null check (entity_state in ('not_reported', 'reported')),
-    \\    entity_row_count bigint check (entity_row_count >= 0),
-    \\    entity_polymer_row_count bigint not null check (entity_polymer_row_count >= 0),
-    \\    entity_nonpolymer_row_count bigint not null check (entity_nonpolymer_row_count >= 0),
-    \\    entity_macrolide_row_count bigint not null check (entity_macrolide_row_count >= 0),
-    \\    entity_water_row_count bigint not null check (entity_water_row_count >= 0),
-    \\    entity_branched_row_count bigint not null check (entity_branched_row_count >= 0),
-    \\    entity_unknown_type_row_count bigint not null check (entity_unknown_type_row_count >= 0),
-    \\    struct_asym_state text not null check (struct_asym_state in ('not_reported', 'reported')),
-    \\    struct_asym_row_count bigint check (struct_asym_row_count >= 0),
-    \\    struct_asym_polymer_row_count bigint not null check (struct_asym_polymer_row_count >= 0),
-    \\    struct_asym_nonpolymer_row_count bigint not null check (struct_asym_nonpolymer_row_count >= 0),
-    \\    struct_asym_macrolide_row_count bigint not null check (struct_asym_macrolide_row_count >= 0),
-    \\    struct_asym_water_row_count bigint not null check (struct_asym_water_row_count >= 0),
-    \\    struct_asym_branched_row_count bigint not null check (struct_asym_branched_row_count >= 0),
-    \\    struct_asym_unknown_type_row_count bigint not null check (struct_asym_unknown_type_row_count >= 0),
-    \\    struct_asym_unresolved_entity_reference_row_count bigint not null check (struct_asym_unresolved_entity_reference_row_count >= 0),
-    \\    entity_poly_state text not null check (entity_poly_state in ('not_reported', 'reported')),
-    \\    entity_poly_row_count bigint check (entity_poly_row_count >= 0),
-    \\    entity_poly_polypeptide_d_row_count bigint not null check (entity_poly_polypeptide_d_row_count >= 0),
-    \\    entity_poly_polypeptide_l_row_count bigint not null check (entity_poly_polypeptide_l_row_count >= 0),
-    \\    entity_poly_polydeoxyribonucleotide_row_count bigint not null check (entity_poly_polydeoxyribonucleotide_row_count >= 0),
-    \\    entity_poly_polyribonucleotide_row_count bigint not null check (entity_poly_polyribonucleotide_row_count >= 0),
-    \\    entity_poly_dna_rna_hybrid_row_count bigint not null check (entity_poly_dna_rna_hybrid_row_count >= 0),
-    \\    entity_poly_cyclic_pseudo_peptide_row_count bigint not null check (entity_poly_cyclic_pseudo_peptide_row_count >= 0),
-    \\    entity_poly_peptide_nucleic_acid_row_count bigint not null check (entity_poly_peptide_nucleic_acid_row_count >= 0),
-    \\    entity_poly_other_or_unreported_type_row_count bigint not null check (entity_poly_other_or_unreported_type_row_count >= 0),
-    \\    entity_poly_seq_state text not null check (entity_poly_seq_state in ('not_reported', 'reported')),
-    \\    entity_poly_seq_row_count bigint check (entity_poly_seq_row_count >= 0),
-    \\    check ((entity_state = 'reported') = (entity_row_count is not null)),
-    \\    check ((struct_asym_state = 'reported') = (struct_asym_row_count is not null)),
-    \\    check ((entity_poly_state = 'reported') = (entity_poly_row_count is not null)),
-    \\    check ((entity_poly_seq_state = 'reported') = (entity_poly_seq_row_count is not null)),
-    \\    check (
-    \\        entity_polymer_row_count + entity_nonpolymer_row_count
-    \\            + entity_macrolide_row_count + entity_water_row_count
-    \\            + entity_branched_row_count + entity_unknown_type_row_count
-    \\            = coalesce(entity_row_count, 0)
-    \\    ),
-    \\    check (
-    \\        struct_asym_polymer_row_count + struct_asym_nonpolymer_row_count
-    \\            + struct_asym_macrolide_row_count + struct_asym_water_row_count
-    \\            + struct_asym_branched_row_count + struct_asym_unknown_type_row_count
-    \\            = coalesce(struct_asym_row_count, 0)
-    \\    ),
-    \\    check (
-    \\        struct_asym_unresolved_entity_reference_row_count
-    \\            <= struct_asym_unknown_type_row_count
-    \\    ),
-    \\    check (
-    \\        entity_poly_polypeptide_d_row_count + entity_poly_polypeptide_l_row_count
-    \\            + entity_poly_polydeoxyribonucleotide_row_count
-    \\            + entity_poly_polyribonucleotide_row_count
-    \\            + entity_poly_dna_rna_hybrid_row_count
-    \\            + entity_poly_cyclic_pseudo_peptide_row_count
-    \\            + entity_poly_peptide_nucleic_acid_row_count
-    \\            + entity_poly_other_or_unreported_type_row_count
-    \\            = coalesce(entity_poly_row_count, 0)
-    \\    )
-    \\);
-    \\create table if not exists zmine_nonpoly_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    entity_mapping_state text not null check (entity_mapping_state in ('not_reported', 'reported')),
-    \\    entity_mapping_row_count bigint check (entity_mapping_row_count >= 0),
-    \\    scheme_state text not null check (scheme_state in ('not_reported', 'reported')),
-    \\    scheme_row_count bigint check (scheme_row_count >= 0),
-    \\    distinct_present_comp_id_count bigint not null check (distinct_present_comp_id_count >= 0),
-    \\    mapping_distinct_present_comp_id_count bigint not null check (mapping_distinct_present_comp_id_count >= 0),
-    \\    scheme_distinct_present_comp_id_count bigint not null check (scheme_distinct_present_comp_id_count >= 0),
-    \\    check ((entity_mapping_state = 'reported') = (entity_mapping_row_count is not null)),
-    \\    check ((scheme_state = 'reported') = (scheme_row_count is not null)),
-    \\    check (mapping_distinct_present_comp_id_count <= coalesce(entity_mapping_row_count, 0)),
-    \\    check (scheme_distinct_present_comp_id_count <= coalesce(scheme_row_count, 0)),
-    \\    check (
-    \\        distinct_present_comp_id_count >= greatest(
-    \\            mapping_distinct_present_comp_id_count,
-    \\            scheme_distinct_present_comp_id_count
-    \\        )
-    \\        and distinct_present_comp_id_count
-    \\            <= mapping_distinct_present_comp_id_count
-    \\                + scheme_distinct_present_comp_id_count
-    \\    )
+    \\create table if not exists zmine_entity_summary (
+    \\    pdbid text not null references zmine_block(pdbid) on delete cascade,
+    \\    entity_id text not null,
+    \\    type text,
+    \\    sequence_length bigint check (sequence_length > 0),
+    \\    microheterogeneous_position_count bigint
+    \\        check (microheterogeneous_position_count between 0 and sequence_length),
+    \\    chain_count bigint not null check (chain_count >= 0),
+    \\    observed_chain_count bigint not null check (observed_chain_count between 0 and chain_count),
+    \\    primary key (pdbid, entity_id),
+    \\    check ((sequence_length is null) = (microheterogeneous_position_count is null))
     \\);
     \\create table if not exists zmine_assembly_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    assembly_state text not null check (assembly_state in ('not_reported', 'reported')),
-    \\    assembly_row_count bigint check (assembly_row_count >= 0),
-    \\    assembly_gen_state text not null check (assembly_gen_state in ('not_reported', 'reported')),
-    \\    assembly_gen_row_count bigint check (assembly_gen_row_count >= 0),
-    \\    operator_list_state text not null check (operator_list_state in ('not_reported', 'reported')),
-    \\    operator_list_row_count bigint check (operator_list_row_count >= 0),
-    \\    check ((assembly_state = 'reported') = (assembly_row_count is not null)),
-    \\    check ((assembly_gen_state = 'reported') = (assembly_gen_row_count is not null)),
-    \\    check ((operator_list_state = 'reported') = (operator_list_row_count is not null))
+    \\    pdbid text not null references zmine_block(pdbid) on delete cascade,
+    \\    assembly_id text not null,
+    \\    oligomeric_count bigint,
+    \\    chain_count bigint check (chain_count >= 0),
+    \\    polymer_chain_count bigint check (polymer_chain_count between 0 and chain_count),
+    \\    atom_count bigint check (atom_count >= 0),
+    \\    primary key (pdbid, assembly_id),
+    \\    check ((chain_count is null) = (polymer_chain_count is null)),
+    \\    check ((chain_count is null) = (atom_count is null))
     \\);
-    \\create table if not exists zmine_secondary_structure_summary (
-    \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
-    \\    struct_conf_state text not null check (struct_conf_state in ('not_reported', 'reported')),
-    \\    struct_conf_row_count bigint check (struct_conf_row_count >= 0),
-    \\    struct_sheet_state text not null check (struct_sheet_state in ('not_reported', 'reported')),
-    \\    struct_sheet_row_count bigint check (struct_sheet_row_count >= 0),
-    \\    struct_sheet_range_state text not null check (struct_sheet_range_state in ('not_reported', 'reported')),
-    \\    struct_sheet_range_row_count bigint check (struct_sheet_range_row_count >= 0),
-    \\    struct_sheet_order_state text not null check (struct_sheet_order_state in ('not_reported', 'reported')),
-    \\    struct_sheet_order_row_count bigint check (struct_sheet_order_row_count >= 0),
-    \\    struct_sheet_order_parallel_row_count bigint not null check (struct_sheet_order_parallel_row_count >= 0),
-    \\    struct_sheet_order_antiparallel_row_count bigint not null check (struct_sheet_order_antiparallel_row_count >= 0),
-    \\    struct_sheet_order_unknown_sense_row_count bigint not null check (struct_sheet_order_unknown_sense_row_count >= 0),
-    \\    check ((struct_conf_state = 'reported') = (struct_conf_row_count is not null)),
-    \\    check ((struct_sheet_state = 'reported') = (struct_sheet_row_count is not null)),
-    \\    check ((struct_sheet_range_state = 'reported') = (struct_sheet_range_row_count is not null)),
-    \\    check ((struct_sheet_order_state = 'reported') = (struct_sheet_order_row_count is not null)),
-    \\    check (
-    \\        struct_sheet_order_parallel_row_count
-    \\            + struct_sheet_order_antiparallel_row_count
-    \\            + struct_sheet_order_unknown_sense_row_count
-    \\            = coalesce(struct_sheet_order_row_count, 0)
-    \\    )
+    \\create table if not exists zmine_assembly_entity (
+    \\    pdbid text not null,
+    \\    assembly_id text not null,
+    \\    entity_id text not null,
+    \\    copy_count bigint not null check (copy_count > 0),
+    \\    primary key (pdbid, assembly_id, entity_id),
+    \\    foreign key (pdbid, assembly_id)
+    \\        references zmine_assembly_summary (pdbid, assembly_id) on delete cascade
     \\);
+    \\create table if not exists zmine_atom_site_element (
+    \\    pdbid text not null references zmine_block(pdbid) on delete cascade,
+    \\    type_symbol text not null check (type_symbol <> '' and type_symbol = upper(type_symbol)),
+    \\    atom_count bigint not null check (atom_count > 0),
+    \\    primary key (pdbid, type_symbol)
+    \\);
+    \\create or replace view zmine_composition_summary as
+    \\select pdbid,
+    \\    count(*) as entity_count,
+    \\    count(*) filter (where lower(type) = 'polymer') as polymer_entity_count,
+    \\    count(*) filter (where lower(type) = 'non-polymer') as nonpolymer_entity_count,
+    \\    count(*) filter (where lower(type) = 'branched') as branched_entity_count,
+    \\    count(*) filter (where lower(type) = 'macrolide') as macrolide_entity_count,
+    \\    count(*) filter (where lower(type) = 'water') as water_entity_count,
+    \\    sum(chain_count)::bigint as chain_count,
+    \\    coalesce(sum(chain_count) filter (where lower(type) = 'polymer'), 0)::bigint as polymer_chain_count,
+    \\    coalesce(sum(chain_count) filter (where lower(type) = 'non-polymer'), 0)::bigint as nonpolymer_chain_count,
+    \\    coalesce(sum(chain_count) filter (where lower(type) = 'branched'), 0)::bigint as branched_chain_count,
+    \\    coalesce(sum(chain_count) filter (where lower(type) = 'macrolide'), 0)::bigint as macrolide_chain_count,
+    \\    coalesce(sum(chain_count) filter (where lower(type) = 'water'), 0)::bigint as water_chain_count
+    \\from zmine_entity_summary
+    \\group by pdbid;
+    \\create or replace view zmine_chain_completeness as
+    \\select c.pdbid, c.label_asym_id, c.entity_id, c.residue_count, e.sequence_length,
+    \\    c.residue_count::double precision / e.sequence_length as completeness
+    \\from zmine_chain_summary c
+    \\join zmine_entity_summary e on e.pdbid = c.pdbid and e.entity_id = c.entity_id
+    \\where e.sequence_length is not null;
 ;
+
+/// Views over category tables. Each is created with a schema whose selection
+/// loads every category it reads, and dropped before the category tables.
+const CategoryView = struct {
+    name: []const u8,
+    categories: []const []const u8,
+    sql: []const u8,
+};
+
+const category_views = [_]CategoryView{
+    .{
+        .name = "zmine_struct_conn_summary",
+        .categories = &.{"struct_conn"},
+        .sql =
+        \\create view zmine_struct_conn_summary as
+        \\select pdbid,
+        \\    count(*) as row_count,
+        \\    count(*) filter (where lower(conn_type_id) = 'covale') as covalent_row_count,
+        \\    count(*) filter (where lower(conn_type_id) = 'disulf') as disulfide_row_count,
+        \\    count(*) filter (where lower(conn_type_id) = 'metalc') as metal_coordination_row_count,
+        \\    count(*) filter (where lower(conn_type_id) = 'hydrog') as hydrogen_bond_row_count,
+        \\    count(*) filter (
+        \\        where conn_type_id is null
+        \\            or lower(conn_type_id) not in ('covale', 'disulf', 'metalc', 'hydrog')
+        \\    ) as other_or_unreported_type_row_count,
+        \\    count(*) filter (where ptnr1_label_asym_id is not null and ptnr2_label_asym_id is not null)
+        \\        as complete_pair_row_count,
+        \\    count(*) filter (where pdbx_ptnr3_label_asym_id is not null) as partner3_row_count
+        \\from struct_conn
+        \\group by pdbid
+        ,
+    },
+    .{
+        .name = "zmine_struct_conn_edge",
+        .categories = &.{"struct_conn"},
+        .sql =
+        \\create view zmine_struct_conn_edge as
+        \\select pdbid,
+        \\    case lower(conn_type_id)
+        \\        when 'covale' then 'covalent'
+        \\        when 'disulf' then 'disulfide'
+        \\        when 'metalc' then 'metal_coordination'
+        \\        when 'hydrog' then 'hydrogen_bond'
+        \\        else 'other_or_unreported'
+        \\    end as conn_type,
+        \\    least(ptnr1_label_asym_id collate "C", ptnr2_label_asym_id collate "C") as label_asym_id_a,
+        \\    greatest(ptnr1_label_asym_id collate "C", ptnr2_label_asym_id collate "C") as label_asym_id_b,
+        \\    count(*) as row_count
+        \\from struct_conn
+        \\where ptnr1_label_asym_id is not null and ptnr2_label_asym_id is not null
+        \\group by 1, 2, 3, 4
+        ,
+    },
+    .{
+        .name = "zmine_secondary_structure_summary",
+        .categories = &.{ "struct_conf", "struct_sheet", "struct_sheet_range", "struct_sheet_order" },
+        .sql =
+        \\create view zmine_secondary_structure_summary as
+        \\select b.pdbid,
+        \\    (select count(*) from struct_conf x where x.pdbid = b.pdbid) as struct_conf_row_count,
+        \\    (select count(*) from struct_sheet x where x.pdbid = b.pdbid) as struct_sheet_row_count,
+        \\    (select count(*) from struct_sheet_range x where x.pdbid = b.pdbid) as struct_sheet_range_row_count,
+        \\    (select count(*) from struct_sheet_order x where x.pdbid = b.pdbid) as struct_sheet_order_row_count,
+        \\    (select count(*) from struct_sheet_order x where x.pdbid = b.pdbid and lower(x.sense) = 'parallel')
+        \\        as struct_sheet_order_parallel_row_count,
+        \\    (select count(*) from struct_sheet_order x where x.pdbid = b.pdbid and lower(x.sense) = 'anti-parallel')
+        \\        as struct_sheet_order_antiparallel_row_count
+        \\from zmine_block b
+        ,
+    },
+};
+
+fn categoryViewsSelected(view: CategoryView, selection: *const Selection) bool {
+    for (view.categories) |name| {
+        if (!selection.contains(catalog.findCategoryIndex(name).?)) return false;
+    }
+    return true;
+}
 
 const lifecycle_tail_sql =
     \\create table if not exists zmine_import_run_block (
@@ -573,13 +405,13 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_chem_smiles_import;
     \\drop table if exists zmine_import_warning;
     \\drop table if exists zmine_import_run_block;
-    \\drop table if exists zmine_secondary_structure_summary;
+    \\drop view if exists zmine_chain_completeness;
+    \\drop view if exists zmine_composition_summary;
+    \\drop table if exists zmine_atom_site_element;
+    \\drop table if exists zmine_assembly_entity;
     \\drop table if exists zmine_assembly_summary;
-    \\drop table if exists zmine_nonpoly_summary;
-    \\drop table if exists zmine_composition_summary;
-    \\drop table if exists zmine_unobserved_summary;
-    \\drop table if exists zmine_struct_conn_edge;
-    \\drop table if exists zmine_struct_conn_summary;
+    \\drop table if exists zmine_entity_summary;
+    \\drop table if exists zmine_chain_summary;
     \\drop table if exists zmine_atom_site_summary;
     \\drop table if exists zmine_block;
     \\drop table if exists zmine_import_run;
@@ -595,108 +427,44 @@ const copy_block_sql =
 
 const copy_atom_site_summary_sql =
     \\copy zmine_atom_site_summary (
-    \\    pdbid, row_count,
-    \\    model_count_state, model_count, has_altloc, altloc_id_count,
-    \\    altloc_row_count,
-    \\    occupancy_state, occupancy_value_count, occupancy_minimum,
-    \\    occupancy_maximum, occupancy_out_of_range_row_count,
-    \\    b_iso_or_equiv_state, b_iso_or_equiv_value_count,
-    \\    b_iso_or_equiv_minimum, b_iso_or_equiv_maximum,
-    \\    b_iso_or_equiv_mean, b_iso_or_equiv_negative_row_count,
-    \\    cartn_bounds_state, cartn_point_count,
-    \\    cartn_x_minimum, cartn_x_maximum,
-    \\    cartn_y_minimum, cartn_y_maximum,
-    \\    cartn_z_minimum, cartn_z_maximum, cartn_missing_row_count,
-    \\    pdb_ins_code_state, has_pdb_ins_code, pdb_ins_code_row_count,
-    \\    pdb_ins_code_unreported_row_count,
-    \\    group_pdb_atom_row_count, group_pdb_hetatm_row_count,
-    \\    group_pdb_unknown_row_count,
-    \\    element_hydrogen_row_count, element_deuterium_row_count,
-    \\    element_heavy_atom_row_count, element_unknown_type_symbol_row_count,
-    \\    label_asym_id_count_state, label_asym_id_count,
-    \\    auth_asym_id_count_state, auth_asym_id_count
+    \\    pdbid, row_count, model_count, altloc_id_count, altloc_row_count,
+    \\    anisotrop_row_count
     \\) from stdin binary
 ;
 
-const copy_struct_conn_summary_sql =
-    \\copy zmine_struct_conn_summary (
-    \\    pdbid, state, row_count, covalent_row_count, disulfide_row_count,
-    \\    metal_coordination_row_count, hydrogen_bond_row_count,
-    \\    other_or_unreported_type_row_count, complete_pair_row_count,
-    \\    missing_endpoint_row_count, partner3_row_count
+const copy_chain_summary_sql =
+    \\copy zmine_chain_summary (
+    \\    pdbid, label_asym_id, auth_asym_id, entity_id, atom_count,
+    \\    heavy_atom_count, residue_count, label_seq_id_min, label_seq_id_max,
+    \\    unobserved_residue_count, zero_occupancy_residue_count,
+    \\    incomplete_residue_count, altloc_atom_count, altloc_residue_count,
+    \\    partial_occupancy_atom_count, b_iso_mean, trace_only
     \\) from stdin binary
 ;
 
-const copy_struct_conn_edge_sql =
-    \\copy zmine_struct_conn_edge (
-    \\    pdbid, conn_type, label_asym_id_a, label_asym_id_b, row_count
-    \\) from stdin binary
-;
-
-const copy_unobserved_summary_sql =
-    \\copy zmine_unobserved_summary (
-    \\    pdbid,
-    \\    residue_state, residue_row_count, residue_unobserved_row_count,
-    \\    residue_zero_occupancy_row_count, residue_unknown_occupancy_flag_row_count,
-    \\    residue_polymer_row_count, residue_nonpolymer_row_count,
-    \\    residue_unknown_polymer_flag_row_count,
-    \\    atom_state, atom_row_count, atom_unobserved_row_count,
-    \\    atom_zero_occupancy_row_count, atom_unknown_occupancy_flag_row_count,
-    \\    atom_polymer_row_count, atom_nonpolymer_row_count,
-    \\    atom_unknown_polymer_flag_row_count
-    \\) from stdin binary
-;
-
-const copy_composition_summary_sql =
-    \\copy zmine_composition_summary (
-    \\    pdbid, entity_state, entity_row_count,
-    \\    entity_polymer_row_count, entity_nonpolymer_row_count,
-    \\    entity_macrolide_row_count, entity_water_row_count,
-    \\    entity_branched_row_count, entity_unknown_type_row_count,
-    \\    struct_asym_state, struct_asym_row_count,
-    \\    struct_asym_polymer_row_count, struct_asym_nonpolymer_row_count,
-    \\    struct_asym_macrolide_row_count, struct_asym_water_row_count,
-    \\    struct_asym_branched_row_count, struct_asym_unknown_type_row_count,
-    \\    struct_asym_unresolved_entity_reference_row_count,
-    \\    entity_poly_state, entity_poly_row_count,
-    \\    entity_poly_polypeptide_d_row_count, entity_poly_polypeptide_l_row_count,
-    \\    entity_poly_polydeoxyribonucleotide_row_count,
-    \\    entity_poly_polyribonucleotide_row_count,
-    \\    entity_poly_dna_rna_hybrid_row_count,
-    \\    entity_poly_cyclic_pseudo_peptide_row_count,
-    \\    entity_poly_peptide_nucleic_acid_row_count,
-    \\    entity_poly_other_or_unreported_type_row_count,
-    \\    entity_poly_seq_state, entity_poly_seq_row_count
-    \\) from stdin binary
-;
-
-const copy_nonpoly_summary_sql =
-    \\copy zmine_nonpoly_summary (
-    \\    pdbid, entity_mapping_state, entity_mapping_row_count,
-    \\    scheme_state, scheme_row_count,
-    \\    distinct_present_comp_id_count,
-    \\    mapping_distinct_present_comp_id_count,
-    \\    scheme_distinct_present_comp_id_count
+const copy_entity_summary_sql =
+    \\copy zmine_entity_summary (
+    \\    pdbid, entity_id, type, sequence_length,
+    \\    microheterogeneous_position_count, chain_count, observed_chain_count
     \\) from stdin binary
 ;
 
 const copy_assembly_summary_sql =
     \\copy zmine_assembly_summary (
-    \\    pdbid, assembly_state, assembly_row_count,
-    \\    assembly_gen_state, assembly_gen_row_count,
-    \\    operator_list_state, operator_list_row_count
+    \\    pdbid, assembly_id, oligomeric_count, chain_count,
+    \\    polymer_chain_count, atom_count
     \\) from stdin binary
 ;
 
-const copy_secondary_structure_summary_sql =
-    \\copy zmine_secondary_structure_summary (
-    \\    pdbid, struct_conf_state, struct_conf_row_count,
-    \\    struct_sheet_state, struct_sheet_row_count,
-    \\    struct_sheet_range_state, struct_sheet_range_row_count,
-    \\    struct_sheet_order_state, struct_sheet_order_row_count,
-    \\    struct_sheet_order_parallel_row_count,
-    \\    struct_sheet_order_antiparallel_row_count,
-    \\    struct_sheet_order_unknown_sense_row_count
+const copy_assembly_entity_sql =
+    \\copy zmine_assembly_entity (
+    \\    pdbid, assembly_id, entity_id, copy_count
+    \\) from stdin binary
+;
+
+const copy_atom_site_element_sql =
+    \\copy zmine_atom_site_element (
+    \\    pdbid, type_symbol, atom_count
     \\) from stdin binary
 ;
 
@@ -748,6 +516,9 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         const ddl = try categoryTablesSqlAlloc(allocator, layout, selection);
         defer allocator.free(ddl);
         if (ddl.len != 0) _ = try conn.exec(ddl, .{});
+        if (layout.summarizes()) for (category_views) |view| {
+            if (categoryViewsSelected(view, selection)) _ = try conn.exec(view.sql, .{});
+        };
         if (layout == .chem and selection.contains(catalog.findCategoryIndex("pdbx_reference_molecule").?) and
             selection.contains(catalog.findCategoryIndex("chem_comp").?))
         {
@@ -980,9 +751,14 @@ pub fn dropSchema(conn: *pg.Conn) !void {
         break :blk sql;
     };
     defer allocator.free(drop_categories);
-    // The view depends on category tables, so it goes first.
+    // The views depend on category tables, so they go first.
     _ = try conn.exec("drop view if exists zmine_compound", .{});
     _ = try conn.exec("drop view if exists zmine_prd_component", .{});
+    for (category_views) |view| {
+        var buffer: [128]u8 = undefined;
+        const sql = std.fmt.bufPrint(&buffer, "drop view if exists {s}", .{view.name}) catch unreachable;
+        _ = try conn.exec(sql, .{});
+    }
     if (drop_categories.len != 0) _ = try conn.exec(drop_categories, .{});
     _ = try conn.exec(drop_schema_sql, .{});
     try conn.commit();
@@ -1347,8 +1123,7 @@ fn copyBlockRecords(
 ) !void {
     try copyBlock(conn, layout, block, block_ordinal, run_id);
     if (layout.summarizes()) {
-        try copyAtomSiteSummary(conn, block);
-        try copyMetadataSummaries(conn, block);
+        try copySummaries(conn, block);
     }
     try copyCategoryTables(conn, layout, block);
 }
@@ -1457,11 +1232,9 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\    select 1
         \\    from unnest(array[
         \\        'zmine_schema_metadata', 'zmine_block',
-        \\        'zmine_atom_site_summary',
-        \\        'zmine_struct_conn_summary', 'zmine_struct_conn_edge',
-        \\        'zmine_unobserved_summary', 'zmine_composition_summary',
-        \\        'zmine_nonpoly_summary', 'zmine_assembly_summary',
-        \\        'zmine_secondary_structure_summary',
+        \\        'zmine_atom_site_summary', 'zmine_chain_summary',
+        \\        'zmine_entity_summary', 'zmine_assembly_summary',
+        \\        'zmine_assembly_entity', 'zmine_atom_site_element',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
         \\        'zmine_chem_smiles_import', 'zmine_chem_smiles', 'zmine_chem_mol'
@@ -1480,23 +1253,21 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 }
 
 /// Every zmine table of a layout is counted: an entry layout has the five
-/// lifecycle and eight summary tables, a chem layout the lifecycle and two
+/// lifecycle and six summary tables, a chem layout the lifecycle and two
 /// SMILES tables.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 7;
+    const zmine_table_count: i64 = if (layout.summarizes()) 11 else 7;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
         \\        to_regclass('zmine_atom_site_summary'),
-        \\        to_regclass('zmine_struct_conn_summary'),
-        \\        to_regclass('zmine_struct_conn_edge'),
-        \\        to_regclass('zmine_unobserved_summary'),
-        \\        to_regclass('zmine_composition_summary'),
-        \\        to_regclass('zmine_nonpoly_summary'),
+        \\        to_regclass('zmine_chain_summary'),
+        \\        to_regclass('zmine_entity_summary'),
         \\        to_regclass('zmine_assembly_summary'),
-        \\        to_regclass('zmine_secondary_structure_summary'),
+        \\        to_regclass('zmine_assembly_entity'),
+        \\        to_regclass('zmine_atom_site_element'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
@@ -1507,13 +1278,11 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
         \\        to_regclass('zmine_atom_site_summary'),
-        \\        to_regclass('zmine_struct_conn_summary'),
-        \\        to_regclass('zmine_struct_conn_edge'),
-        \\        to_regclass('zmine_unobserved_summary'),
-        \\        to_regclass('zmine_composition_summary'),
-        \\        to_regclass('zmine_nonpoly_summary'),
+        \\        to_regclass('zmine_chain_summary'),
+        \\        to_regclass('zmine_entity_summary'),
         \\        to_regclass('zmine_assembly_summary'),
-        \\        to_regclass('zmine_secondary_structure_summary'),
+        \\        to_regclass('zmine_assembly_entity'),
+        \\        to_regclass('zmine_atom_site_element'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
@@ -1730,120 +1499,106 @@ fn copyBlock(
     try expectCopied(1, try copy.finish());
 }
 
-const CountColumns = struct {
-    state: []const u8,
-    value: ?i64,
-};
-
-fn countColumns(count: anytype) !CountColumns {
-    return switch (count) {
-        .unknown => .{ .state = "unknown", .value = null },
-        .present => |value| .{ .state = "present", .value = try toI64(value) },
-    };
-}
-
-/// A block that does not report `atom_site` has no row in this table.
-fn copyAtomSiteSummary(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    const summary = block.atom_summary orelse return;
-    const model_count = try countColumns(summary.model_count);
-    const label_asym_id_count = try countColumns(summary.label_asym_id_count);
-    const auth_asym_id_count = try countColumns(summary.auth_asym_id_count);
-    const minimum = summary.cartn_bounds.minimum;
-    const maximum = summary.cartn_bounds.maximum;
-
-    var copy = try conn.copyIn(
-        copy_atom_site_summary_sql,
-        .{
-            []const u8,
-            i64,
-            []const u8,
-            ?i64,
-            bool,
-            i64,
-            i64,
-            []const u8,
-            i64,
-            ?f64,
-            ?f64,
-            i64,
-            []const u8,
-            i64,
-            ?f64,
-            ?f64,
-            ?f64,
-            i64,
-            []const u8,
-            i64,
-            ?f64,
-            ?f64,
-            ?f64,
-            ?f64,
-            ?f64,
-            ?f64,
-            i64,
-            []const u8,
-            bool,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            []const u8,
-            ?i64,
-            []const u8,
-            ?i64,
-        },
-    );
-    defer copy.deinit();
-    try copy.writeRow(.{
-        @as([]const u8, block.key),
-        try toI64(summary.row_count),
-        model_count.state,
-        model_count.value,
-        summary.has_altloc,
-        try toI64(summary.altloc_id_count),
-        try toI64(summary.altloc_row_count),
-        numericStateName(summary.occupancy.state),
-        try toI64(summary.occupancy.value_count),
-        summary.occupancy.minimum,
-        summary.occupancy.maximum,
-        try toI64(summary.occupancy.out_of_range_row_count),
-        numericStateName(summary.b_iso_or_equiv.state),
-        try toI64(summary.b_iso_or_equiv.value_count),
-        summary.b_iso_or_equiv.minimum,
-        summary.b_iso_or_equiv.maximum,
-        summary.b_iso_or_equiv.mean,
-        try toI64(summary.b_iso_or_equiv.negative_row_count),
-        numericStateName(summary.cartn_bounds.state),
-        try toI64(summary.cartn_bounds.point_count),
-        if (minimum) |point| @as(?f64, point.x) else null,
-        if (maximum) |point| @as(?f64, point.x) else null,
-        if (minimum) |point| @as(?f64, point.y) else null,
-        if (maximum) |point| @as(?f64, point.y) else null,
-        if (minimum) |point| @as(?f64, point.z) else null,
-        if (maximum) |point| @as(?f64, point.z) else null,
-        try toI64(summary.cartn_bounds.missing_row_count),
-        insertionCodeStateName(summary.insertion_code.state),
-        summary.insertion_code.has_pdb_ins_code,
-        try toI64(summary.insertion_code.pdb_ins_code_row_count),
-        try toI64(summary.insertion_code.unreported_row_count),
-        try toI64(summary.group_pdb.atom_row_count),
-        try toI64(summary.group_pdb.hetatm_row_count),
-        try toI64(summary.group_pdb.unknown_row_count),
-        try toI64(summary.element.hydrogen_row_count),
-        try toI64(summary.element.deuterium_row_count),
-        try toI64(summary.element.heavy_atom_row_count),
-        try toI64(summary.element.unknown_type_symbol_row_count),
-        label_asym_id_count.state,
-        label_asym_id_count.value,
-        auth_asym_id_count.state,
-        auth_asym_id_count.value,
-    });
-    try expectCopied(1, try copy.finish());
+/// One COPY per summary table; a table with no rows for the block is
+/// skipped.
+fn copySummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
+    const summary = &(block.summary orelse return);
+    const key: []const u8 = block.key;
+    if (summary.entry) |entry| {
+        var copy = try conn.copyIn(copy_atom_site_summary_sql, .{ []const u8, i64, ?i64, i64, i64, ?i64 });
+        defer copy.deinit();
+        try copy.writeRow(.{
+            key,
+            try toI64(entry.row_count),
+            try optionalCount(entry.model_count),
+            try toI64(entry.altloc_id_count),
+            try toI64(entry.altloc_row_count),
+            try optionalCount(entry.anisotrop_row_count),
+        });
+        try expectCopied(1, try copy.finish());
+    }
+    if (summary.chains.len != 0) {
+        var copy = try conn.copyIn(copy_chain_summary_sql, .{
+            []const u8, []const u8, ?[]const u8, ?[]const u8,
+            i64,        i64,        i64,         ?i64,
+            ?i64,       ?i64,       ?i64,        ?i64,
+            i64,        i64,        i64,         ?f64,
+            ?bool,
+        });
+        defer copy.deinit();
+        for (summary.chains) |chain| try copy.writeRow(.{
+            key,
+            chain.label_asym_id,
+            chain.auth_asym_id,
+            chain.entity_id,
+            try toI64(chain.atom_count),
+            try toI64(chain.heavy_atom_count),
+            try toI64(chain.residue_count),
+            chain.label_seq_id_min,
+            chain.label_seq_id_max,
+            try optionalCount(chain.unobserved_residue_count),
+            try optionalCount(chain.zero_occupancy_residue_count),
+            try optionalCount(chain.incomplete_residue_count),
+            try toI64(chain.altloc_atom_count),
+            try toI64(chain.altloc_residue_count),
+            try toI64(chain.partial_occupancy_atom_count),
+            chain.b_iso_mean,
+            chain.trace_only,
+        });
+        try expectCopied(summary.chains.len, try copy.finish());
+    }
+    if (summary.entities.len != 0) {
+        var copy = try conn.copyIn(copy_entity_summary_sql, .{ []const u8, []const u8, ?[]const u8, ?i64, ?i64, i64, i64 });
+        defer copy.deinit();
+        for (summary.entities) |entity| try copy.writeRow(.{
+            key,
+            entity.entity_id,
+            entity.type,
+            try optionalCount(entity.sequence_length),
+            try optionalCount(entity.microheterogeneous_position_count),
+            try toI64(entity.chain_count),
+            try toI64(entity.observed_chain_count),
+        });
+        try expectCopied(summary.entities.len, try copy.finish());
+    }
+    if (summary.assemblies.len != 0) {
+        var entity_rows: usize = 0;
+        {
+            var copy = try conn.copyIn(copy_assembly_summary_sql, .{ []const u8, []const u8, ?i64, ?i64, ?i64, ?i64 });
+            defer copy.deinit();
+            for (summary.assemblies) |assembly| {
+                entity_rows += assembly.entities.len;
+                try copy.writeRow(.{
+                    key,
+                    assembly.assembly_id,
+                    assembly.oligomeric_count,
+                    try optionalCount(assembly.chain_count),
+                    try optionalCount(assembly.polymer_chain_count),
+                    try optionalCount(assembly.atom_count),
+                });
+            }
+            try expectCopied(summary.assemblies.len, try copy.finish());
+        }
+        if (entity_rows != 0) {
+            var copy = try conn.copyIn(copy_assembly_entity_sql, .{ []const u8, []const u8, []const u8, i64 });
+            defer copy.deinit();
+            for (summary.assemblies) |assembly| {
+                for (assembly.entities) |entity| try copy.writeRow(.{
+                    key,
+                    assembly.assembly_id,
+                    entity.entity_id,
+                    try toI64(entity.copy_count),
+                });
+            }
+            try expectCopied(entity_rows, try copy.finish());
+        }
+    }
+    if (summary.elements.len != 0) {
+        var copy = try conn.copyIn(copy_atom_site_element_sql, .{ []const u8, []const u8, i64 });
+        defer copy.deinit();
+        for (summary.elements) |element| try copy.writeRow(.{ key, element.type_symbol, try toI64(element.atom_count) });
+        try expectCopied(summary.elements.len, try copy.finish());
+    }
 }
 
 fn conflictPolicyName(policy: ConflictPolicy) []const u8 {
@@ -1854,264 +1609,8 @@ fn conflictPolicyName(policy: ConflictPolicy) []const u8 {
     };
 }
 
-fn numericStateName(state: atom_site.NumericState) []const u8 {
-    return switch (state) {
-        .unknown => "unknown",
-        .present => "present",
-    };
-}
-
-fn insertionCodeStateName(state: atom_site.InsertionCodeState) []const u8 {
-    return switch (state) {
-        .unknown => "unknown",
-        .none => "none",
-        .present => "present",
-    };
-}
-
-fn metadataStateName(state: metadata.CategoryState) []const u8 {
-    return switch (state) {
-        .not_reported => "not_reported",
-        .reported => "reported",
-    };
-}
-
 fn optionalCount(value: ?u64) !?i64 {
     return if (value) |count| try toI64(count) else null;
-}
-
-fn connTypeName(conn_type: metadata.ConnType) []const u8 {
-    return switch (conn_type) {
-        .covalent => "covalent",
-        .disulfide => "disulfide",
-        .metal_coordination => "metal_coordination",
-        .hydrogen_bond => "hydrogen_bond",
-        .other_or_unreported => "other_or_unreported",
-    };
-}
-
-fn copyMetadataSummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    const summary = &block.metadata_summary;
-    {
-        var copy = try conn.copyIn(copy_struct_conn_summary_sql, .{
-            []const u8, []const u8, ?i64,
-            i64,        i64,        i64,
-            i64,        i64,        i64,
-            i64,        i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(summary.struct_conn.state),
-            try optionalCount(summary.struct_conn.row_count),
-            try toI64(summary.struct_conn.covalent_row_count),
-            try toI64(summary.struct_conn.disulfide_row_count),
-            try toI64(summary.struct_conn.metal_coordination_row_count),
-            try toI64(summary.struct_conn.hydrogen_bond_row_count),
-            try toI64(summary.struct_conn.other_or_unreported_type_row_count),
-            try toI64(summary.struct_conn.complete_pair_row_count),
-            try toI64(summary.struct_conn.missing_endpoint_row_count),
-            try toI64(summary.struct_conn.partner3_row_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
-    if (summary.struct_conn.edges.len != 0) {
-        var copy = try conn.copyIn(copy_struct_conn_edge_sql, .{
-            []const u8, []const u8, []const u8, []const u8, i64,
-        });
-        defer copy.deinit();
-        for (summary.struct_conn.edges) |edge| try copy.writeRow(.{
-            @as([]const u8, block.key),
-            connTypeName(edge.conn_type),
-            @as([]const u8, edge.label_asym_id_a),
-            @as([]const u8, edge.label_asym_id_b),
-            try toI64(edge.row_count),
-        });
-        try expectCopied(summary.struct_conn.edges.len, try copy.finish());
-    }
-    {
-        const residues = summary.unobserved_residues;
-        const atoms = summary.unobserved_atoms;
-        var copy = try conn.copyIn(copy_unobserved_summary_sql, .{
-            []const u8,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(residues.state),
-            try optionalCount(residues.row_count),
-            try toI64(residues.unobserved_row_count),
-            try toI64(residues.zero_occupancy_row_count),
-            try toI64(residues.unknown_occupancy_flag_row_count),
-            try toI64(residues.polymer_row_count),
-            try toI64(residues.nonpolymer_row_count),
-            try toI64(residues.unknown_polymer_flag_row_count),
-            metadataStateName(atoms.state),
-            try optionalCount(atoms.row_count),
-            try toI64(atoms.unobserved_row_count),
-            try toI64(atoms.zero_occupancy_row_count),
-            try toI64(atoms.unknown_occupancy_flag_row_count),
-            try toI64(atoms.polymer_row_count),
-            try toI64(atoms.nonpolymer_row_count),
-            try toI64(atoms.unknown_polymer_flag_row_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
-    {
-        const entity = summary.entity;
-        const asym = summary.struct_asym;
-        const polymer = summary.entity_poly;
-        var copy = try conn.copyIn(copy_composition_summary_sql, .{
-            []const u8,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            []const u8,
-            ?i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(entity.state),
-            try optionalCount(entity.row_count),
-            try toI64(entity.polymer_row_count),
-            try toI64(entity.nonpolymer_row_count),
-            try toI64(entity.macrolide_row_count),
-            try toI64(entity.water_row_count),
-            try toI64(entity.branched_row_count),
-            try toI64(entity.unknown_type_row_count),
-            metadataStateName(asym.state),
-            try optionalCount(asym.row_count),
-            try toI64(asym.polymer_row_count),
-            try toI64(asym.nonpolymer_row_count),
-            try toI64(asym.macrolide_row_count),
-            try toI64(asym.water_row_count),
-            try toI64(asym.branched_row_count),
-            try toI64(asym.unknown_type_row_count),
-            try toI64(asym.unresolved_entity_reference_row_count),
-            metadataStateName(polymer.state),
-            try optionalCount(polymer.row_count),
-            try toI64(polymer.polypeptide_d_row_count),
-            try toI64(polymer.polypeptide_l_row_count),
-            try toI64(polymer.polydeoxyribonucleotide_row_count),
-            try toI64(polymer.polyribonucleotide_row_count),
-            try toI64(polymer.dna_rna_hybrid_row_count),
-            try toI64(polymer.cyclic_pseudo_peptide_row_count),
-            try toI64(polymer.peptide_nucleic_acid_row_count),
-            try toI64(polymer.other_or_unreported_type_row_count),
-            metadataStateName(summary.entity_poly_seq.state),
-            try optionalCount(summary.entity_poly_seq.row_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
-    {
-        const nonpoly = summary.nonpoly;
-        var copy = try conn.copyIn(copy_nonpoly_summary_sql, .{
-            []const u8, []const u8, ?i64, []const u8, ?i64, i64, i64, i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(nonpoly.entity_mapping.state),
-            try optionalCount(nonpoly.entity_mapping.row_count),
-            metadataStateName(nonpoly.scheme.state),
-            try optionalCount(nonpoly.scheme.row_count),
-            try toI64(nonpoly.distinct_present_comp_id_count),
-            try toI64(nonpoly.mapping_distinct_present_comp_id_count),
-            try toI64(nonpoly.scheme_distinct_present_comp_id_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
-    {
-        const assembly = summary.assembly;
-        var copy = try conn.copyIn(copy_assembly_summary_sql, .{
-            []const u8, []const u8, ?i64, []const u8, ?i64, []const u8, ?i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(assembly.assembly.state),
-            try optionalCount(assembly.assembly.row_count),
-            metadataStateName(assembly.assembly_gen.state),
-            try optionalCount(assembly.assembly_gen.row_count),
-            metadataStateName(assembly.operator_list.state),
-            try optionalCount(assembly.operator_list.row_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
-    {
-        const secondary = summary.secondary_structure;
-        var copy = try conn.copyIn(copy_secondary_structure_summary_sql, .{
-            []const u8,
-            []const u8,
-            ?i64,
-            []const u8,
-            ?i64,
-            []const u8,
-            ?i64,
-            []const u8,
-            ?i64,
-            i64,
-            i64,
-            i64,
-        });
-        defer copy.deinit();
-        try copy.writeRow(.{
-            @as([]const u8, block.key),
-            metadataStateName(secondary.struct_conf.state),
-            try optionalCount(secondary.struct_conf.row_count),
-            metadataStateName(secondary.struct_sheet.state),
-            try optionalCount(secondary.struct_sheet.row_count),
-            metadataStateName(secondary.struct_sheet_range.state),
-            try optionalCount(secondary.struct_sheet_range.row_count),
-            metadataStateName(secondary.struct_sheet_order.state),
-            try optionalCount(secondary.struct_sheet_order.row_count),
-            try toI64(secondary.struct_sheet_order.parallel_row_count),
-            try toI64(secondary.struct_sheet_order.antiparallel_row_count),
-            try toI64(secondary.struct_sheet_order.unknown_sense_row_count),
-        });
-        try expectCopied(1, try copy.finish());
-    }
 }
 
 fn toI64(value: anytype) !i64 {

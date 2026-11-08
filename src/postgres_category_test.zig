@@ -355,7 +355,8 @@ test "selected categories load into typed tables named after them" {
 
     // A replacement that fails after the old rows were deleted restores
     // them: the second block needs a category table that is gone.
-    _ = try conn.exec("drop table struct_conn", .{});
+    // Cascade, because the struct_conn views read it.
+    _ = try conn.exec("drop table struct_conn cascade", .{});
     var failing = try ingestText(allocator, &selection,
         \\data_CAT1
         \\_entry.id CAT1
@@ -377,6 +378,7 @@ test "selected categories load into typed tables named after them" {
     // Dropping the schema removes the category tables it was created with.
     try zmine.postgres.dropSchema(&conn);
     try expectCount(&conn, "select count(*) from pg_tables where schemaname = current_schema()", 0);
+    try expectCount(&conn, "select count(*) from pg_views where schemaname = current_schema()", 0);
 }
 
 const mixed_case_input =
@@ -443,13 +445,10 @@ test "every table carries the lower-case entry key of a block named in upper cas
         .{ "entity", 1 },
         .{ "struct_conn", 1 },
         .{ "zmine_atom_site_summary", 1 },
+        .{ "zmine_entity_summary", 1 },
         .{ "zmine_struct_conn_summary", 1 },
         .{ "zmine_struct_conn_edge", 1 },
-        .{ "zmine_unobserved_summary", 1 },
         .{ "zmine_composition_summary", 1 },
-        .{ "zmine_nonpoly_summary", 1 },
-        .{ "zmine_assembly_summary", 1 },
-        .{ "zmine_secondary_structure_summary", 1 },
         .{ "zmine_import_warning", 2 },
     };
     inline for (keyed_tables) |table| {
@@ -457,6 +456,11 @@ test "every table carries the lower-case entry key of a block named in upper cas
         try expectCount(&conn, "select count(*) from " ++ table[0] ++ " where pdbid is distinct from '1abc'", 0);
     }
     try expectMixedCaseBlock(&conn, "1AbC");
+    // The views over `struct_conn` exist because it is selected; the one over
+    // the secondary-structure categories does not.
+    try expectCount(&conn, "select count(*) from zmine_struct_conn_edge where conn_type = 'disulfide' and label_asym_id_a = 'A' and label_asym_id_b = 'B' and row_count = 1", 1);
+    try expectCount(&conn, "select count(*) from zmine_struct_conn_summary where disulfide_row_count = 1 and complete_pair_row_count = 1", 1);
+    try expectCount(&conn, "select count(*) from pg_class where relname = 'zmine_secondary_structure_summary'", 0);
     // An item that repeats the entry identifier keeps the file's spelling.
     try expectCount(&conn, "select count(*) from cell where pdbid = '1abc' and entry_id = '1AbC'", 1);
 

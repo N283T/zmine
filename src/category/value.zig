@@ -16,7 +16,7 @@
 
 const std = @import("std");
 const catalog = @import("../catalog.zig");
-const atom_site = @import("../summary/atom_site.zig");
+const structure = @import("../summary/structure.zig");
 
 /// Why a present value could not be stored in its column.
 pub const Failure = enum {
@@ -138,7 +138,7 @@ pub fn parseInteger(text: []const u8) IntegerError!i64 {
 /// standard uncertainty is accepted and dropped, and the result must be
 /// finite. Negative zero is stored as zero.
 pub fn parseFloat(text: []const u8) ?f64 {
-    const value = atom_site.parsePdbxFloat(text) catch return null;
+    const value = structure.parsePdbxFloat(text) catch return null;
     if (!std.math.isFinite(value)) return null;
     return if (value == 0) 0 else value;
 }
