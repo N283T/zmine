@@ -239,7 +239,11 @@ decided.
 
 ## Recommended next work
 
-1. Review the summaries with the owner. On 2026-10-28 the owner asked to
+1. Review the summaries with the owner. The review started on 2026-11-08;
+   its decisions and the draft are in `STRUCTURE_SUMMARY_CONTRACT.md`
+   (metadata summaries become views; per-chain, per-entity, assembly, and
+   element summaries replace the entry-level envelopes). The background
+   below is kept until the draft is accepted. On 2026-10-28 the owner asked to
    work them out together rather than have them settled alone. Two parts:
    - the category-count summaries (`struct_conn` types, entity and polymer
      composition, assembly, secondary-structure, and non-polymer
