@@ -262,6 +262,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     try expectImportRuns(&conn, initial_receipt.run_id, replacement_receipt.run_id);
     try expectBlockWithoutAtomSite(allocator, &conn);
     try expectCaseInsensitiveBlockIdentity(allocator, &conn);
+    try expectPdbIdForms(allocator, &conn);
     try expectSingleStoredProfile(allocator, &conn);
     try expectHistoryPruning(&conn);
 }
@@ -835,6 +836,48 @@ fn expectCaseInsensitiveBlockIdentity(allocator: std.mem.Allocator, conn: *pg.Co
     const row = (try history.next()) orelse return error.MissingCaseBlockHistory;
     try std.testing.expectEqualStrings("CaseBlock,CASEBLOCK", try row.get([]const u8, 0));
     try std.testing.expectEqual(null, try history.next());
+}
+
+/// Both forms of a PDB ID name one block, keyed by the four-character ID
+/// when there is one; `zmine_pdbid` maps either form to that key.
+fn expectPdbIdForms(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
+    try importSingleEntryBlock(allocator, conn, "9XYZ", .@"error");
+    try std.testing.expectError(
+        error.PG,
+        importSingleEntryBlock(allocator, conn, "pdb_00009xyz", .@"error"),
+    );
+    try std.testing.expect(conn.err.?.isUnique());
+    try importSingleEntryBlock(allocator, conn, "PDB_00009XYZ", .replace);
+    try importSingleEntryBlock(allocator, conn, "pdb_10009xyz", .@"error");
+
+    var result = try conn.query(
+        \\select string_agg(
+        \\    pdbid || '|' || coalesce(extended_pdbid, '-') || '|' || block_name,
+        \\    ',' order by pdbid)
+        \\from zmine_block
+        \\where pdbid in ('9xyz', 'pdb_10009xyz', 'caseblock')
+    , .{});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingPdbIdBlocks;
+    try std.testing.expectEqualStrings(
+        "9xyz|pdb_00009xyz|PDB_00009XYZ,caseblock|-|CASEBLOCK,pdb_10009xyz|pdb_10009xyz|pdb_10009xyz",
+        try row.get([]const u8, 0),
+    );
+    try std.testing.expectEqual(null, try result.next());
+
+    var mapped = try conn.query(
+        \\select string_agg(coalesce(zmine_pdbid(id), '-'), ',' order by ordinal)
+        \\from unnest(array[
+        \\    '9XYZ', ' pdb_00009xyz ', 'PDB_00009XYZ', 'pdb_10009xyz', 'pdb_00000abc', 'CaseBlock', null
+        \\]::text[]) with ordinality as input(id, ordinal)
+    , .{});
+    defer mapped.deinit();
+    const mapped_row = (try mapped.next()) orelse return error.MissingPdbIdMapping;
+    try std.testing.expectEqualStrings(
+        "9xyz,9xyz,9xyz,pdb_10009xyz,pdb_00000abc,caseblock,-",
+        try mapped_row.get([]const u8, 0),
+    );
+    try std.testing.expectEqual(null, try mapped.next());
 }
 
 /// The one block with this key, in any letter case, and its only summary row

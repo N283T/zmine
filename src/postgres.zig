@@ -3,8 +3,10 @@
 //! zmine's own tables are prefixed `zmine_`. Each selected mmCIF category has
 //! a table named after it, created from the catalog, with one column per
 //! item. Every table that belongs to a block carries the block key: in an
-//! entry layout `pdbid`, the data block name in lower case; in a chem layout
-//! `block_id`, the name as written. Only an entry layout has the summary
+//! entry layout `pdbid`, the entry key of the data block name
+//! (`pdb_id.zig`); in a chem layout `block_id`, the name as written. An entry
+//! layout also records each block's extended PDB ID in `zmine_block` and has
+//! `zmine_pdbid(text)`, which turns either ID form into the key. Only an entry layout has the summary
 //! tables. One parsed input, its
 //! provenance, warnings, and every contained block are committed atomically.
 //! Block and warning ordinals are zero-based positions in deterministic
@@ -24,7 +26,7 @@ const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 21;
+pub const schema_version: i64 = 22;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -101,17 +103,36 @@ const create_metadata_sql =
     \\)
 ;
 
-/// Replace each `@key@` in `sql` with the block key column of `layout`.
-fn keyed(comptime layout: Layout, comptime sql: []const u8) []const u8 {
+/// Replace each `marker` in `sql` with `replacement`.
+fn replaceAll(comptime sql: []const u8, comptime marker: []const u8, comptime replacement: []const u8) []const u8 {
     @setEvalBranchQuota(100_000);
-    const marker = "@key@";
     comptime var out: []const u8 = "";
     comptime var rest: []const u8 = sql;
     inline while (comptime std.mem.indexOf(u8, rest, marker)) |at| {
-        out = out ++ rest[0..at] ++ comptime layout.keyColumn();
+        out = out ++ rest[0..at] ++ replacement;
         rest = rest[at + marker.len ..];
     }
     return out ++ rest;
+}
+
+/// The identifier columns of `zmine_block` after the key, which an entry
+/// layout has and a chem layout does not: their definitions and their
+/// names, each name preceded by a comma.
+const entry_block_id_ddl =
+    \\    extended_pdbid text unique check (extended_pdbid ~ '^pdb_[0-9a-z]{8}$'),
+    \\    check (extended_pdbid is null or extended_pdbid in (pdbid, 'pdb_0000' || pdbid)),
+    \\
+;
+const entry_block_id_columns = ", extended_pdbid";
+
+/// Replace each `@key@` in `sql` with the block key column of `layout`, and
+/// `@block_id_ddl@` and `@block_ids@` with the definitions and names of the
+/// other identifier columns of `zmine_block` in that layout.
+fn keyed(comptime layout: Layout, comptime sql: []const u8) []const u8 {
+    const entry = comptime layout.summarizes();
+    const with_key = comptime replaceAll(sql, "@key@", layout.keyColumn());
+    const with_ddl = comptime replaceAll(with_key, "@block_id_ddl@", if (entry) entry_block_id_ddl else "");
+    return comptime replaceAll(with_ddl, "@block_ids@", if (entry) entry_block_id_columns else "");
 }
 
 /// `sql` with the block key column of a layout known only at run time.
@@ -151,7 +172,7 @@ const lifecycle_head_sql =
     \\);
     \\create table if not exists zmine_block (
     \\    @key@ text primary key,
-    \\    block_name text not null,
+    \\@block_id_ddl@    block_name text not null,
     \\    block_ordinal bigint not null check (block_ordinal >= 0),
     \\    content_digest text not null check (content_digest ~ '^[0-9a-f]{64}$'),
     \\    current_run_id bigint not null references zmine_import_run(run_id)
@@ -161,6 +182,12 @@ const lifecycle_head_sql =
 ;
 
 const summary_schema_sql =
+    \\create or replace function zmine_pdbid(id text) returns text
+    \\language sql immutable strict parallel safe
+    \\return case
+    \\    when lower(btrim(id)) ~ '^pdb_0000[1-9][0-9a-z]{3}$' then substr(lower(btrim(id)), 9)
+    \\    else lower(btrim(id))
+    \\end;
     \\create table if not exists zmine_atom_site_summary (
     \\    pdbid text primary key references zmine_block(pdbid) on delete cascade,
     \\    row_count bigint not null check (row_count >= 0),
@@ -414,6 +441,7 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_chain_summary;
     \\drop table if exists zmine_atom_site_summary;
     \\drop table if exists zmine_block;
+    \\drop function if exists zmine_pdbid(text);
     \\drop table if exists zmine_import_run;
     \\drop table if exists zmine_profile;
     \\drop table if exists zmine_schema_metadata;
@@ -421,7 +449,7 @@ pub const drop_schema_sql =
 
 const copy_block_sql =
     \\copy zmine_block (
-    \\    @key@, block_name, block_ordinal, content_digest, current_run_id
+    \\    @key@@block_ids@, block_name, block_ordinal, content_digest, current_run_id
     \\) from stdin binary
 ;
 
@@ -1486,17 +1514,34 @@ fn copyBlock(
     block_ordinal: usize,
     run_id: i64,
 ) !void {
-    var copy = try conn.copyIn(keyedFor(layout, copy_block_sql), .{ []const u8, []const u8, i64, []const u8, i64 });
-    defer copy.deinit();
     const digest = contentDigest(block);
-    try copy.writeRow(.{
-        @as([]const u8, block.key),
-        @as([]const u8, block.name),
-        try toI64(block_ordinal),
-        @as([]const u8, &digest),
-        run_id,
-    });
-    try expectCopied(1, try copy.finish());
+    switch (layout) {
+        .entry => {
+            var copy = try conn.copyIn(keyed(.entry, copy_block_sql), .{ []const u8, ?[]const u8, []const u8, i64, []const u8, i64 });
+            defer copy.deinit();
+            try copy.writeRow(.{
+                @as([]const u8, block.key),
+                @as(?[]const u8, block.extended_pdbid),
+                @as([]const u8, block.name),
+                try toI64(block_ordinal),
+                @as([]const u8, &digest),
+                run_id,
+            });
+            try expectCopied(1, try copy.finish());
+        },
+        .chem => {
+            var copy = try conn.copyIn(keyed(.chem, copy_block_sql), .{ []const u8, []const u8, i64, []const u8, i64 });
+            defer copy.deinit();
+            try copy.writeRow(.{
+                @as([]const u8, block.key),
+                @as([]const u8, block.name),
+                try toI64(block_ordinal),
+                @as([]const u8, &digest),
+                run_id,
+            });
+            try expectCopied(1, try copy.finish());
+        },
+    }
 }
 
 /// One COPY per summary table; a table with no rows for the block is
