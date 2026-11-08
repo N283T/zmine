@@ -150,8 +150,8 @@ comment line, its row count, and the import time.
 The flat files name chains by `auth_asym_id` (`CHAIN`), while entry tables
 and the plus categories use `label_asym_id`. In 4v6x, SIFTS chain `AA` is
 label chain `P`. `zmine_chain_summary` relates the two: it has one row per
-label chain with the `auth_asym_id` of the chain's first representative atom row
-([STRUCTURE_SUMMARY_CONTRACT.md](STRUCTURE_SUMMARY_CONTRACT.md#4-chains-zmine_chain_summary)),
+label chain with the `auth_asym_id` of the chain's first representative
+atom row ([STRUCTURE_SUMMARY_CONTRACT.md](STRUCTURE_SUMMARY_CONTRACT.md#4-chains-zmine_chain_summary)),
 and it is loaded whatever the category selection. Ligand, branched, and
 water chains carry the auth chain of the polymer they sit beside, so the
 join keeps polymer chains through `zmine_entity_summary`, which is loaded
