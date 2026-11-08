@@ -149,30 +149,49 @@ comment line, its row count, and the import time.
 
 The flat files name chains by `auth_asym_id` (`CHAIN`), while entry tables
 and the plus categories use `label_asym_id`. In 4v6x, SIFTS chain `AA` is
-label chain `P`. `pdbx_poly_seq_scheme` relates the two: `pdb_strand_id` is
-the author chain of each label chain. It is not in the default category set,
-so load it with `+pdbx_poly_seq_scheme`. With the entry tables in `public`
-and SIFTS in `sifts`:
+label chain `P`. `zmine_chain_summary` relates the two: it has one row per
+label chain with the `auth_asym_id` of the chain's first representative
+atom row ([STRUCTURE_SUMMARY_CONTRACT.md](STRUCTURE_SUMMARY_CONTRACT.md#4-chains-zmine_chain_summary)),
+and it is loaded whatever the category selection. Ligand, branched, and
+water chains carry the auth chain of the polymer they sit beside, so the
+join keeps polymer chains through `zmine_entity_summary`, which is loaded
+the same way. With the entry tables in `public` and SIFTS in `sifts`:
 
 ```sql
-select u.pdbid, c.asym_id, u.chain, u.sp_primary,
+select u.pdbid, c.label_asym_id, u.chain, u.sp_primary,
        u.res_beg, u.res_end, u.sp_beg, u.sp_end
 from sifts.pdb_chain_uniprot u
-join (select distinct pdbid, asym_id, pdb_strand_id
-      from public.pdbx_poly_seq_scheme) c
-  on c.pdbid = u.pdbid and c.pdb_strand_id = u.chain;
+join public.zmine_chain_summary c
+  on c.pdbid = u.pdbid and c.auth_asym_id = u.chain
+join public.zmine_entity_summary e
+  on e.pdbid = c.pdbid and e.entity_id = c.entity_id
+where e.type = 'polymer';
 ```
 
-`RES_BEG` and `RES_END` count along the entity sequence, so they are
-`label_seq_id` values; `PDB_BEG` and `PDB_END` are author numbers. The other
-chain tables join the same way.
+The other chain tables join the same way. Two limits:
 
-On 501 entries (every 500th of the NextGen plus inventory, and 4v6x), each of
-the 1,770 SIFTS chains matched exactly one label chain, and the joined
-UniProt ranges equalled the canonical rows of `pdbx_sifts_unp_segments` from
-the plus files: 1,828 rows each way, none different. SIFTS covers polymer
-chains only, and a polymer label chain has one author chain, which is why the
+- A label chain without atoms has a NULL `auth_asym_id` and drops out of the
+  join. None of the chains in the sample below had one.
+- `RES_BEG` and `RES_END` count along the entity sequence, so they are
+  `label_seq_id` values. `PDB_BEG` and `PDB_END` are author residue numbers,
+  and the summary has no residue-level map; relating them to `label_seq_id`
+  still needs `pdbx_poly_seq_scheme`, loaded with `+pdbx_poly_seq_scheme`.
+
+On 502 entries (every 500th of the NextGen plus inventory, and 4v6x) on
+2026-11-08, each of the 1,838 `pdb_chain_uniprot` chains of the 473 entries
+SIFTS covers matched exactly one polymer label chain, the same one that
+`pdbx_poly_seq_scheme.pdb_strand_id` gives, and the join returned 1,883 rows
+either way. Each chain of `pdb_chain_pfam`, `pdb_chain_interpro`,
+`pdb_chain_go`, `pdb_chain_enzyme`, and `pdb_chain_taxonomy` in those
+entries also matched exactly one. Without the polymer filter 3,554 extra
+non-polymer chains matched. SIFTS covers polymer chains only, and no two
+polymer label chains of an entry shared an author chain, which is why the
 join does not multiply rows.
+
+An earlier check of 501 entries, through `pdbx_poly_seq_scheme`, compared
+the joined UniProt ranges with the canonical rows of
+`pdbx_sifts_unp_segments` from the plus files: 1,828 rows each way, none
+different.
 
 ## Import
 
@@ -202,5 +221,5 @@ one sample).
   roughly a hundred million rows. Revisit if chain-level ranges prove
   insufficient.
 - A view joining SIFTS to entry tables. It would tie the SIFTS schema to an
-  entry schema and to `pdbx_poly_seq_scheme` being loaded; the query in
+  entry schema; the query in
   [Joining to entry tables](#joining-to-entry-tables) does it on demand.
