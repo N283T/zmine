@@ -310,105 +310,31 @@ pub fn parse(args: []const []const u8) ParseResult {
     } };
 }
 
-const ModelCount = struct {
-    state: []const u8,
-    value: ?usize,
-};
-
-const AtomSummary = struct {
-    row_count: u64,
-    model_count: ModelCount,
-    has_altloc: bool,
-    altloc_id_count: usize,
-    altloc_row_count: u64,
-    occupancy: OccupancyEnvelope,
-    b_iso_or_equiv: BFactorEnvelope,
-    cartn_bounds: CoordinateBounds,
-    pdb_ins_code_state: []const u8,
-    has_pdb_ins_code: bool,
-    pdb_ins_code_row_count: u64,
-    pdb_ins_code_unreported_row_count: u64,
-    group_pdb: GroupPdbSummary,
-    element: ElementSummary,
-    label_asym_id_count: ModelCount,
-    auth_asym_id_count: ModelCount,
-};
-
-const OccupancyEnvelope = struct {
-    state: []const u8,
-    value_count: u64,
-    minimum: ?f64,
-    maximum: ?f64,
-    out_of_range_row_count: u64,
-};
-
-const BFactorEnvelope = struct {
-    state: []const u8,
-    value_count: u64,
-    minimum: ?f64,
-    maximum: ?f64,
-    mean: ?f64,
-    negative_row_count: u64,
-};
-
-const Point = struct { x: f64, y: f64, z: f64 };
-
-const CoordinateBounds = struct {
-    state: []const u8,
-    point_count: u64,
-    missing_row_count: u64,
-    minimum: ?Point,
-    maximum: ?Point,
-};
-
-const GroupPdbSummary = struct {
-    atom_row_count: u64,
-    hetatm_row_count: u64,
-    unknown_row_count: u64,
-};
-
-const ElementSummary = struct {
-    hydrogen_row_count: u64,
-    deuterium_row_count: u64,
-    heavy_atom_row_count: u64,
-    unknown_type_symbol_row_count: u64,
-};
-
-const MetadataSummary = struct {
-    struct_conn: zmine.summary.metadata.StructConnSummary,
-    unobserved_residues: zmine.summary.metadata.UnobservedSummary,
-    unobserved_atoms: zmine.summary.metadata.UnobservedSummary,
-    entity: zmine.summary.metadata.EntityTypeSummary,
-    struct_asym: zmine.summary.metadata.StructAsymTypeSummary,
-    entity_poly: zmine.summary.metadata.EntityPolySummary,
-    entity_poly_seq: zmine.summary.metadata.CategoryCount,
-    assembly: zmine.summary.metadata.AssemblySummary,
-    secondary_structure: zmine.summary.metadata.SecondaryStructureSummary,
-    nonpoly: zmine.summary.metadata.NonpolySummary,
-};
-
 const InspectBlock = struct {
     name: []const u8,
-    atom_site_summary: ?AtomSummary,
-    metadata_summary: MetadataSummary,
+    atom_site_summary: ?zmine.summary.structure.Entry,
+    chains: []const zmine.summary.structure.Chain,
+    entities: []const zmine.summary.structure.Entity,
+    assemblies: []const zmine.summary.structure.Assembly,
+    elements: []const zmine.summary.structure.Element,
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 6,
+    schema_version: u8 = 7,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 6,
+    schema_version: u8 = 7,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
-/// Serialize the current selected-record counts and atom summaries as one
-/// compact JSON document. The returned bytes do not include a trailing newline.
+/// Serialize the summaries of every block as one compact JSON document. The
+/// returned bytes do not include a trailing newline.
 pub fn inspectJson(
     allocator: std.mem.Allocator,
     source: []const u8,
@@ -446,105 +372,24 @@ fn makeInspectBlocks(
     results: *const zmine.ingest.Results,
 ) ![]InspectBlock {
     const blocks = try allocator.alloc(InspectBlock, results.blocks.len);
-
     for (results.blocks, blocks) |*result, *output| {
-        const summary: ?AtomSummary = if (result.atom_summary) |atom| .{
-            .row_count = atom.row_count,
-            .model_count = switch (atom.model_count) {
-                .present => |count| .{ .state = "present", .value = count },
-                .unknown => .{ .state = "unknown", .value = null },
-            },
-            .has_altloc = atom.has_altloc,
-            .altloc_id_count = atom.altloc_id_count,
-            .altloc_row_count = atom.altloc_row_count,
-            .occupancy = .{
-                .state = numericStateName(atom.occupancy.state),
-                .value_count = atom.occupancy.value_count,
-                .minimum = atom.occupancy.minimum,
-                .maximum = atom.occupancy.maximum,
-                .out_of_range_row_count = atom.occupancy.out_of_range_row_count,
-            },
-            .b_iso_or_equiv = .{
-                .state = numericStateName(atom.b_iso_or_equiv.state),
-                .value_count = atom.b_iso_or_equiv.value_count,
-                .minimum = atom.b_iso_or_equiv.minimum,
-                .maximum = atom.b_iso_or_equiv.maximum,
-                .mean = atom.b_iso_or_equiv.mean,
-                .negative_row_count = atom.b_iso_or_equiv.negative_row_count,
-            },
-            .cartn_bounds = .{
-                .state = numericStateName(atom.cartn_bounds.state),
-                .point_count = atom.cartn_bounds.point_count,
-                .missing_row_count = atom.cartn_bounds.missing_row_count,
-                .minimum = if (atom.cartn_bounds.minimum) |point| .{
-                    .x = point.x,
-                    .y = point.y,
-                    .z = point.z,
-                } else null,
-                .maximum = if (atom.cartn_bounds.maximum) |point| .{
-                    .x = point.x,
-                    .y = point.y,
-                    .z = point.z,
-                } else null,
-            },
-            .pdb_ins_code_state = insertionCodeStateName(atom.insertion_code.state),
-            .has_pdb_ins_code = atom.insertion_code.has_pdb_ins_code,
-            .pdb_ins_code_row_count = atom.insertion_code.pdb_ins_code_row_count,
-            .pdb_ins_code_unreported_row_count = atom.insertion_code.unreported_row_count,
-            .group_pdb = .{
-                .atom_row_count = atom.group_pdb.atom_row_count,
-                .hetatm_row_count = atom.group_pdb.hetatm_row_count,
-                .unknown_row_count = atom.group_pdb.unknown_row_count,
-            },
-            .element = .{
-                .hydrogen_row_count = atom.element.hydrogen_row_count,
-                .deuterium_row_count = atom.element.deuterium_row_count,
-                .heavy_atom_row_count = atom.element.heavy_atom_row_count,
-                .unknown_type_symbol_row_count = atom.element.unknown_type_symbol_row_count,
-            },
-            .label_asym_id_count = modelCount(atom.label_asym_id_count),
-            .auth_asym_id_count = modelCount(atom.auth_asym_id_count),
-        } else null;
-        output.* = .{
+        output.* = if (result.summary) |*summary| .{
             .name = result.name,
-            .atom_site_summary = summary,
-            .metadata_summary = .{
-                .struct_conn = result.metadata_summary.struct_conn,
-                .unobserved_residues = result.metadata_summary.unobserved_residues,
-                .unobserved_atoms = result.metadata_summary.unobserved_atoms,
-                .entity = result.metadata_summary.entity,
-                .struct_asym = result.metadata_summary.struct_asym,
-                .entity_poly = result.metadata_summary.entity_poly,
-                .entity_poly_seq = result.metadata_summary.entity_poly_seq,
-                .assembly = result.metadata_summary.assembly,
-                .secondary_structure = result.metadata_summary.secondary_structure,
-                .nonpoly = result.metadata_summary.nonpoly,
-            },
+            .atom_site_summary = summary.entry,
+            .chains = summary.chains,
+            .entities = summary.entities,
+            .assemblies = summary.assemblies,
+            .elements = summary.elements,
+        } else .{
+            .name = result.name,
+            .atom_site_summary = null,
+            .chains = &.{},
+            .entities = &.{},
+            .assemblies = &.{},
+            .elements = &.{},
         };
     }
     return blocks;
-}
-
-fn numericStateName(state: zmine.summary.atom_site.NumericState) []const u8 {
-    return switch (state) {
-        .unknown => "unknown",
-        .present => "present",
-    };
-}
-
-fn modelCount(count: zmine.summary.atom_site.ModelCount) ModelCount {
-    return switch (count) {
-        .present => |value| .{ .state = "present", .value = value },
-        .unknown => .{ .state = "unknown", .value = null },
-    };
-}
-
-fn insertionCodeStateName(state: zmine.summary.atom_site.InsertionCodeState) []const u8 {
-    return switch (state) {
-        .unknown => "unknown",
-        .none => "none",
-        .present => "present",
-    };
 }
 
 test "argument parser accepts operational commands" {
@@ -563,18 +408,18 @@ test "argument parser accepts operational commands" {
 test "argument parser accepts profile show and explicit profiles" {
     const show_default = [_][]const u8{ "profile", "show" };
     try std.testing.expectEqualStrings(profile.default_name, parse(&show_default).command.profile_show.name);
-    const show_named = [_][]const u8{ "profile", "show", "core-summary-v5" };
-    try std.testing.expectEqualStrings("core-summary-v5", parse(&show_named).command.profile_show.name);
+    const show_named = [_][]const u8{ "profile", "show", "core-summary-v6" };
+    try std.testing.expectEqualStrings("core-summary-v6", parse(&show_named).command.profile_show.name);
 
-    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v5", "entry.cif" };
+    const single = [_][]const u8{ "inspect", "--profile", "core-summary-v6", "entry.cif" };
     const single_request = parse(&single).command.inspect;
     try std.testing.expectEqualStrings("entry.cif", single_request.input.path);
-    try std.testing.expectEqualStrings("core-summary-v5", single_request.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v6", single_request.profile_name);
 
     const manifest = [_][]const u8{
-        "load", "--manifest", "entries.txt", "--profile", "core-summary-v5",
+        "load", "--manifest", "entries.txt", "--profile", "core-summary-v6",
     };
-    try std.testing.expectEqualStrings("core-summary-v5", parse(&manifest).command.load.profile_name);
+    try std.testing.expectEqualStrings("core-summary-v6", parse(&manifest).command.load.profile_name);
 }
 
 test "argument parser accepts load conflict policy and rejects it for inspect" {
@@ -617,9 +462,9 @@ test "argument parser accepts a category selection file for load and profile sho
     const twice = [_][]const u8{ "load", "entry.cif", "--categories", "a", "--categories", "b" };
     try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
 
-    const show_args = [_][]const u8{ "profile", "show", "--categories", "selection.txt", "core-summary-v5" };
+    const show_args = [_][]const u8{ "profile", "show", "--categories", "selection.txt", "core-summary-v6" };
     const show = parse(&show_args).command.profile_show;
-    try std.testing.expectEqualStrings("core-summary-v5", show.name);
+    try std.testing.expectEqualStrings("core-summary-v6", show.name);
     try std.testing.expectEqualStrings("selection.txt", show.categories_path.?);
     const show_missing = [_][]const u8{ "profile", "show", "--categories" };
     try std.testing.expectEqual(.missing_option_value, parse(&show_missing).failure.kind);
@@ -743,17 +588,12 @@ test "inspect JSON is compact and deterministic" {
     const repeated = try inspectJson(std.testing.allocator, "demo.cif", &results);
     defer std.testing.allocator.free(repeated);
     try std.testing.expectEqualStrings(json, repeated);
-    try std.testing.expect(std.mem.startsWith(
-        u8,
+    try std.testing.expectEqualStrings(
+        "{\"schema_version\":7,\"source\":\"demo.cif\"," ++
+            "\"blocks\":[{\"name\":\"demo\",\"atom_site_summary\":{\"row_count\":2,\"model_count\":2," ++
+            "\"altloc_id_count\":1,\"altloc_row_count\":1,\"anisotrop_row_count\":null}," ++
+            "\"chains\":[],\"entities\":[],\"assemblies\":[],\"elements\":[]}]}",
         json,
-        "{\"schema_version\":6,\"source\":\"demo.cif\"," ++
-            "\"blocks\":[{\"name\":\"demo\",\"atom_site_summary\":{",
-    ));
-    try std.testing.expect(std.mem.indexOf(u8, json, "\"metadata_summary\":{") != null);
-    try std.testing.expect(std.mem.indexOf(
-        u8,
-        json,
-        "\"struct_conn\":{\"state\":\"not_reported\"",
-    ) != null);
+    );
     try std.testing.expect(std.mem.indexOfScalar(u8, json, '\n') == null);
 }

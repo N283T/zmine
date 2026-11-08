@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "source": {
     "file": "tests/fixtures/pdb/1d3z.cif.gz",
     "sha256": "b516af18d43bfd4a44bda7be14eedbacddfddad1604bcc0eb5317bd9ee516810",
@@ -65,68 +65,81 @@
       }
     ]
   },
-  "atom_site_summary": {
-    "row_count": 12310,
-    "model_count": {
-      "state": "present",
-      "value": 10
+  "structure_summary": {
+    "entry": {
+      "row_count": 12310,
+      "model_count": 10,
+      "altloc_id_count": 0,
+      "altloc_row_count": 0,
+      "anisotrop_row_count": null
     },
-    "has_altloc": false,
-    "altloc_id_count": 0,
-    "altloc_row_count": 0,
-    "occupancy": {
-      "state": "present",
-      "value_count": 12310,
-      "minimum": 0.25,
-      "maximum": 1.0,
-      "out_of_range_row_count": 0
-    },
-    "b_iso_or_equiv": {
-      "state": "present",
-      "value_count": 12310,
-      "minimum": 0.0,
-      "maximum": 42.75,
-      "mean": 6.500641754671001,
-      "negative_row_count": 0
-    },
-    "cartn_bounds": {
-      "state": "present",
-      "point_count": 12310,
-      "missing_row_count": 0,
-      "minimum": {
-        "x": 35.63,
-        "y": -95.405,
-        "z": -29.806
-      },
-      "maximum": {
-        "x": 68.279,
-        "y": -64.988,
-        "z": 17.911
+    "chains": [
+      {
+        "label_asym_id": "A",
+        "auth_asym_id": "A",
+        "entity_id": "1",
+        "atom_count": 1231,
+        "heavy_atom_count": 602,
+        "residue_count": 76,
+        "label_seq_id_min": 1,
+        "label_seq_id_max": 76,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": null,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 26,
+        "b_iso_mean": 6.5006417546709985,
+        "trace_only": false
       }
-    },
-    "pdb_ins_code_state": "unknown",
-    "has_pdb_ins_code": false,
-    "pdb_ins_code_row_count": 0,
-    "pdb_ins_code_unreported_row_count": 12310,
-    "group_pdb": {
-      "atom_row_count": 12310,
-      "hetatm_row_count": 0,
-      "unknown_row_count": 0
-    },
-    "element": {
-      "hydrogen_row_count": 6290,
-      "deuterium_row_count": 0,
-      "heavy_atom_row_count": 6020,
-      "unknown_type_symbol_row_count": 0
-    },
-    "label_asym_id_count": {
-      "state": "present",
-      "value": 1
-    },
-    "auth_asym_id_count": {
-      "state": "present",
-      "value": 1
-    }
+    ],
+    "entities": [
+      {
+        "entity_id": "1",
+        "type": "polymer",
+        "sequence_length": 76,
+        "microheterogeneous_position_count": 0,
+        "chain_count": 1,
+        "observed_chain_count": 1
+      }
+    ],
+    "assemblies": [
+      {
+        "assembly_id": "1",
+        "oligomeric_count": 1,
+        "chain_count": 1,
+        "polymer_chain_count": 1,
+        "atom_count": 1231,
+        "entities": [
+          {
+            "entity_id": "1",
+            "copy_count": 1
+          }
+        ]
+      }
+    ],
+    "elements": [
+      {
+        "type_symbol": "C",
+        "atom_count": 378
+      },
+      {
+        "type_symbol": "H",
+        "atom_count": 629
+      },
+      {
+        "type_symbol": "N",
+        "atom_count": 105
+      },
+      {
+        "type_symbol": "O",
+        "atom_count": 118
+      },
+      {
+        "type_symbol": "S",
+        "atom_count": 1
+      }
+    ]
   },
   "oracle_cross_checks": {
     "model_row_counts": {
@@ -141,13 +154,6 @@
       "9": 1231,
       "10": 1231
     },
-    "altloc_row_counts": {},
-    "group_pdb_row_counts": {
-      "ATOM": 12310
-    },
-    "element_row_counts": {
-      "heavy": 6020,
-      "hydrogen": 6290
-    }
+    "altloc_row_counts": {}
   }
 }

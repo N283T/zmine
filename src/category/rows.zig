@@ -704,7 +704,7 @@ test "nothing is collected without a selection or for an empty one" {
     defer plain.deinit();
     try std.testing.expectEqual(@as(usize, 0), plain.blocks[0].categories.tables.len);
     try std.testing.expectEqual(@as(usize, 0), plain.blocks[0].categories.unknown_items.len);
-    try std.testing.expectEqual(@as(u64, 1), plain.blocks[0].metadata_summary.entity.row_count.?);
+    try std.testing.expectEqual(@as(usize, 1), plain.blocks[0].summary.?.entities.len);
 
     var empty = try collect(&Selection.none, text);
     defer empty.deinit();

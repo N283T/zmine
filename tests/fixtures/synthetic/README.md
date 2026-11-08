@@ -16,21 +16,12 @@ unambiguous.
 - `valid/atom_summary_unknown_model.cif` distinguishes an unknown model count
   from an inferred count of one.
 - `valid/atom_summary_missing_model.cif` covers an absent model-number column.
-- `valid/atom_numeric_summary.cif` covers finite occupancy/B-factor envelopes,
-  PDBx standard uncertainty, range/negative counters, and complete-point bounds.
-- `valid/atom_numeric_summary_nulls.cif` covers all-null numeric metrics.
-- `valid/atom_identity_summary.cif` covers insertion-code presence,
-  ATOM/HETATM/unknown and H/D/heavy/unknown row partitions, and distinct
-  label/auth asym identifiers.
-- `valid/metadata_annotations.cif` covers typed reported-connection buckets and
-  label-asym edges, observation-declaration flags, and secondary-structure
-  category inventories.
-- `valid/metadata_composition_assembly.cif` covers entity/asym/polymer joins,
-  declared polymer-sequence rows, non-polymer components, and assembly
-  definition/generator/operator inventories.
-- `valid/sheet_order_sense.cif` covers the `struct_sheet_order` sense buckets:
-  both dictionary values, mixed letter case, an unhyphenated spelling that is
-  not recognized, and both CIF null markers.
+- `valid/atom_identity_summary.cif` covers chains keyed by `label_asym_id`
+  with their first `auth_asym_id`, residues keyed by author number and
+  insertion code, heavy atoms, and upper-case element counts.
+- `valid/metadata_composition_assembly.cif` covers entity/chain joins,
+  sequence lengths, and the expansion of assembly operator expressions,
+  including a product of two lists.
 
 `expected/valid.json` contains semantic assertions rather than parser event
 objects so it does not freeze the eventual Zig API. Every CIF value in those
@@ -50,7 +41,7 @@ in M0 typed output; source-level absence can still be diagnosed separately.
 
 `invalid/` contains the required parse failures, a data block name repeated
 with different letter case, typed summary failures, field-specific
-malformed/non-finite occupancy, B-factor, and coordinate values, and explicit
+malformed/non-finite occupancy and B-factor values, and explicit
 rejection cases for unsupported reserved constructs.
 `expected/invalid.json` fixes their codes, messages, source names, and
 locations. Byte offsets are zero-based; lines and columns are one-based. A

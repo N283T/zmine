@@ -49,14 +49,14 @@ distinct record once, identified by the SHA-256 of its canonical JSON; see
 The current code has two explicit provisional profiles. Each fixes a layout
 (`POSTGRES_LIFECYCLE.md#layouts`), which the resolved record names.
 
-`core-summary-v5`, the default, is for PDB entries:
+`core-summary-v6`, the default, is for PDB entries:
 
 | Dimension | Resolved value |
 | --- | --- |
 | source records | none of its own; source categories are loaded as category tables |
 | category tables | the default set of 224 categories, or what a selection file makes of it |
-| derived inputs | selected `_atom_site` numeric/identity items, `_entity.id`, `_entity.type`, and `_struct_asym.entity_id`, plus `struct_conn`, unobserved/zero-occupancy declarations, `entity_poly`, `entity_poly_seq`, assembly, reported secondary-structure, and non-polymer component items |
-| derived records | definition-v1 atom facts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md), plus reported connectivity edges and the six non-atom inventories from [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) |
+| derived inputs | the 36 items of `atom_site`, `atom_site_anisotrop`, `entity`, `struct_asym`, `entity_poly_seq`, the two unobserved/zero-occupancy declarations, `pdbx_struct_assembly`, and `pdbx_struct_assembly_gen` that the structure summaries read |
+| derived records | the entry, chain, entity, assembly, and element summaries of [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md), at definition version 1 |
 | raw `atom_site` rows | omitted |
 | optional indexes | none beyond provisional schema keys |
 | enrichment | none |
@@ -89,7 +89,11 @@ replaced `core-summary-v4` when the hand-wired `entry`, `struct`, `entity`,
 and `struct_asym` records were removed and the seven items read only for them
 left the profile; its resolved record gained the `layout` field with the
 chem profile, without a new name, because a database from before that
-change is rejected by its schema version anyway. Earlier names are not
+change is rejected by its schema version anyway. `core-summary-v6` replaced
+`core-summary-v5` on 2026-11-08, when the summaries were reviewed with the
+owner: the metadata inventories became views over category tables and the
+entry-level `atom_site` envelopes became chain, entity, assembly, and element
+summaries. Earlier names are not
 kept resolvable; a database records the resolved profile each run used.
 
 ## 4. Configuration boundary

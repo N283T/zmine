@@ -1,9 +1,7 @@
 //! One-pass summaries derived from streamed PDBx/mmCIF categories.
 
-pub const atom_site = @import("summary/atom_site.zig");
-pub const metadata = @import("summary/metadata.zig");
+pub const structure = @import("summary/structure.zig");
 
 test {
-    _ = atom_site;
-    _ = metadata;
+    _ = structure;
 }

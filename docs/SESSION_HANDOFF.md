@@ -136,27 +136,29 @@ file, a default set plus additions and exclusions.
   mirror sample.
 - The four hand-wired record tables (`zmine_entry`, `zmine_struct`,
   `zmine_entity`, `zmine_struct_asym`) are gone; the category tables
-  replace them. Ingestion keeps only each entity's `id` and `type` and each
-  `struct_asym` row's `entity_id`, for the composition summary.
+  replace them.
 
 ### Summaries
 
-- The entry profile, `core-summary-v5`, resolves to a deterministic
+Reviewed with the owner on 2026-11-08; the decisions are in
+`STRUCTURE_SUMMARY_CONTRACT.md` §1.
+
+- The entry profile, `core-summary-v6`, resolves to a deterministic
   executable profile; unknown profiles fail before input or database
   access. The second profile, `chem-v1`, derives nothing (see below).
-- It derives numeric envelopes, Cartesian bounds and missingness,
-  insertion-code and PDB-group facts, coarse element buckets, and distinct
-  asym counts from `atom_site` (`ATOM_SITE_SUMMARY_CONTRACT.md`).
-- It also derives reported `struct_conn` label-asym edges,
-  unobserved/zero-occupancy declarations, entity/asym/polymer composition,
-  assembly and secondary-structure inventories, sheet-order sense buckets,
-  and non-polymer component facts (`NON_ATOM_SUMMARY_CONTRACT.md`).
-  Category absence stays distinct from a reported zero-row category.
-- Inspect JSON is version 6 and carries the summaries only.
-- The summaries are stored in typed summary tables named after the Zig and
-  inspect-JSON groups (`zmine_atom_site_summary`, `zmine_nonpoly_summary`,
-  and others) plus a deterministic `zmine_struct_conn_edge` child table,
-  with partition and coupling check constraints on every summary table.
+- Ingest computes only what the database cannot: per-entry `atom_site`
+  counts, and per-chain (first model; one site per alternate location),
+  per-entity, per-assembly (with `oper_expression` expanded), and
+  per-element summaries, joining `atom_site` with `struct_asym`, `entity`,
+  `entity_poly_seq`, the unobserved declarations, `atom_site_anisotrop`, and
+  the assembly categories whether or not they are selected.
+- The category inventories of `core-summary-v5` (`struct_conn`,
+  composition, secondary structure) are views; the views over category
+  tables exist only when their categories are selected.
+- Inspect JSON is version 7 and carries the summaries only.
+- `tools/oracle/generate_real_golden.py` computes the same summaries with
+  Gemmi; the goldens of the five fixtures come from it, and it agreed with
+  `zmine inspect` on a 220-entry mirror sample on 2026-11-08.
 
 ### PostgreSQL schema
 
@@ -164,7 +166,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 20. It fails closed on earlier versions, unversioned,
+- Schema version 21. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -239,28 +241,15 @@ decided.
 
 ## Recommended next work
 
-1. Review the summaries with the owner. The review started on 2026-11-08;
-   its decisions and the draft are in `STRUCTURE_SUMMARY_CONTRACT.md`
-   (metadata summaries become views; per-chain, per-entity, assembly, and
-   element summaries replace the entry-level envelopes). The background
-   below is kept until the draft is accepted. On 2026-10-28 the owner asked to
-   work them out together rather than have them settled alone. Two parts:
-   - the category-count summaries (`struct_conn` types, entity and polymer
-     composition, assembly, secondary-structure, and non-polymer
-     inventories), which stay for now because they exist whether or not
-     their category is selected, but most of which are a `count(*)` away
-     now that the categories are tables; and
-   - the `atom_site` summary, which only zmine can produce because
-     `atom_site` is not stored, and which is the core of goal 3.
-   - One candidate raised on 2026-10-29: a per-chain map of label to author
-     chain identifiers from `atom_site`. No default-set category maps every
-     polymer chain (`entity_poly.pdbx_strand_id` and `struct_asym` leave
-     entities with several chains unpaired), so joining the SIFTS flat files
-     to entry tables now needs the 27 GiB `pdbx_poly_seq_scheme`
-     (`SIFTS.md`).
-2. Optimize ingest only after the summaries are settled. The profile says
+1. The summary review is done (`STRUCTURE_SUMMARY_CONTRACT.md`,
+   2026-11-08). Left open there: a per-model table (columns, and whether
+   it is in the default profile). Searching by fine structural detail
+   (per-residue tables, contacts, binding sites) was set aside by the owner
+   as a later step.
+2. Optimize ingest now that the summaries are settled. The profile says
    tokenizing and parsing dominate a worker; the summary share is to be
-   measured again after the review. The full-mirror load time is acceptable
+   measured again, because the summaries now track chains and residues and
+   no longer parse coordinates. The full-mirror load time is acceptable
    under the rebuild policy. If it has to be faster, one COPY per category
    table per input and the primary key indexes are what is left on the
    database side; batching rows of several inputs per table would change
@@ -291,7 +280,6 @@ decided.
 
 Deliberately not next, with the reason:
 
-- New derived summaries before the review above.
 - Incremental mirror synchronization. A full rebuild with the default
   category set takes 23 minutes; revisit when that is too slow for how often
   the database is refreshed.

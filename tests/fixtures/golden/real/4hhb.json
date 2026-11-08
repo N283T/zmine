@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "source": {
     "file": "tests/fixtures/pdb/4hhb.cif.gz",
     "sha256": "f38119301caea7cd207144b80ed47648e96dfd8ace119acb4837857159682274",
@@ -290,80 +290,372 @@
       }
     ]
   },
-  "atom_site_summary": {
-    "row_count": 4779,
-    "model_count": {
-      "state": "present",
-      "value": 1
+  "structure_summary": {
+    "entry": {
+      "row_count": 4779,
+      "model_count": 1,
+      "altloc_id_count": 0,
+      "altloc_row_count": 0,
+      "anisotrop_row_count": null
     },
-    "has_altloc": false,
-    "altloc_id_count": 0,
-    "altloc_row_count": 0,
-    "occupancy": {
-      "state": "present",
-      "value_count": 4779,
-      "minimum": 1.0,
-      "maximum": 1.0,
-      "out_of_range_row_count": 0
-    },
-    "b_iso_or_equiv": {
-      "state": "present",
-      "value_count": 4779,
-      "minimum": 4.91,
-      "maximum": 80.12,
-      "mean": 24.796112157355036,
-      "negative_row_count": 0
-    },
-    "cartn_bounds": {
-      "state": "present",
-      "point_count": 4779,
-      "missing_row_count": 0,
-      "minimum": {
-        "x": -24.242,
-        "y": -15.297,
-        "z": 10.19
+    "chains": [
+      {
+        "label_asym_id": "A",
+        "auth_asym_id": "A",
+        "entity_id": "1",
+        "atom_count": 1069,
+        "heavy_atom_count": 1069,
+        "residue_count": 141,
+        "label_seq_id_min": 1,
+        "label_seq_id_max": 141,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 23.513554724041153,
+        "trace_only": false
       },
-      "maximum": {
-        "x": 46.081,
-        "y": 41.915,
-        "z": 70.977
+      {
+        "label_asym_id": "B",
+        "auth_asym_id": "B",
+        "entity_id": "2",
+        "atom_count": 1123,
+        "heavy_atom_count": 1123,
+        "residue_count": 146,
+        "label_seq_id_min": 1,
+        "label_seq_id_max": 146,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 24.772502226179896,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "C",
+        "auth_asym_id": "C",
+        "entity_id": "1",
+        "atom_count": 1069,
+        "heavy_atom_count": 1069,
+        "residue_count": 141,
+        "label_seq_id_min": 1,
+        "label_seq_id_max": 141,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 22.670701590271285,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "D",
+        "auth_asym_id": "D",
+        "entity_id": "2",
+        "atom_count": 1123,
+        "heavy_atom_count": 1123,
+        "residue_count": 146,
+        "label_seq_id_min": 1,
+        "label_seq_id_max": 146,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 26.525565449688326,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "E",
+        "auth_asym_id": "A",
+        "entity_id": "3",
+        "atom_count": 43,
+        "heavy_atom_count": 43,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 21.312093023255816,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "F",
+        "auth_asym_id": "B",
+        "entity_id": "4",
+        "atom_count": 1,
+        "heavy_atom_count": 1,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 1,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 32.97,
+        "trace_only": true
+      },
+      {
+        "label_asym_id": "G",
+        "auth_asym_id": "B",
+        "entity_id": "3",
+        "atom_count": 43,
+        "heavy_atom_count": 43,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 19.686046511627907,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "H",
+        "auth_asym_id": "C",
+        "entity_id": "3",
+        "atom_count": 43,
+        "heavy_atom_count": 43,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 19.218837209302325,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "I",
+        "auth_asym_id": "D",
+        "entity_id": "4",
+        "atom_count": 1,
+        "heavy_atom_count": 1,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 1,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 31.17,
+        "trace_only": true
+      },
+      {
+        "label_asym_id": "J",
+        "auth_asym_id": "D",
+        "entity_id": "3",
+        "atom_count": 43,
+        "heavy_atom_count": 43,
+        "residue_count": 1,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 23.833953488372096,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "K",
+        "auth_asym_id": "A",
+        "entity_id": "5",
+        "atom_count": 56,
+        "heavy_atom_count": 56,
+        "residue_count": 56,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 34.68642857142858,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "L",
+        "auth_asym_id": "B",
+        "entity_id": "5",
+        "atom_count": 57,
+        "heavy_atom_count": 57,
+        "residue_count": 57,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 36.50947368421053,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "M",
+        "auth_asym_id": "C",
+        "entity_id": "5",
+        "atom_count": 59,
+        "heavy_atom_count": 59,
+        "residue_count": 59,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 34.82610169491526,
+        "trace_only": false
+      },
+      {
+        "label_asym_id": "N",
+        "auth_asym_id": "D",
+        "entity_id": "5",
+        "atom_count": 49,
+        "heavy_atom_count": 49,
+        "residue_count": 49,
+        "label_seq_id_min": null,
+        "label_seq_id_max": null,
+        "unobserved_residue_count": null,
+        "zero_occupancy_residue_count": null,
+        "incomplete_residue_count": 0,
+        "altloc_atom_count": 0,
+        "altloc_residue_count": 0,
+        "partial_occupancy_atom_count": 0,
+        "b_iso_mean": 36.027959183673474,
+        "trace_only": false
       }
-    },
-    "pdb_ins_code_state": "unknown",
-    "has_pdb_ins_code": false,
-    "pdb_ins_code_row_count": 0,
-    "pdb_ins_code_unreported_row_count": 4779,
-    "group_pdb": {
-      "atom_row_count": 4384,
-      "hetatm_row_count": 395,
-      "unknown_row_count": 0
-    },
-    "element": {
-      "hydrogen_row_count": 0,
-      "deuterium_row_count": 0,
-      "heavy_atom_row_count": 4779,
-      "unknown_type_symbol_row_count": 0
-    },
-    "label_asym_id_count": {
-      "state": "present",
-      "value": 14
-    },
-    "auth_asym_id_count": {
-      "state": "present",
-      "value": 4
-    }
+    ],
+    "entities": [
+      {
+        "entity_id": "1",
+        "type": "polymer",
+        "sequence_length": 141,
+        "microheterogeneous_position_count": 0,
+        "chain_count": 2,
+        "observed_chain_count": 2
+      },
+      {
+        "entity_id": "2",
+        "type": "polymer",
+        "sequence_length": 146,
+        "microheterogeneous_position_count": 0,
+        "chain_count": 2,
+        "observed_chain_count": 2
+      },
+      {
+        "entity_id": "3",
+        "type": "non-polymer",
+        "sequence_length": null,
+        "microheterogeneous_position_count": null,
+        "chain_count": 4,
+        "observed_chain_count": 4
+      },
+      {
+        "entity_id": "4",
+        "type": "non-polymer",
+        "sequence_length": null,
+        "microheterogeneous_position_count": null,
+        "chain_count": 2,
+        "observed_chain_count": 2
+      },
+      {
+        "entity_id": "5",
+        "type": "water",
+        "sequence_length": null,
+        "microheterogeneous_position_count": null,
+        "chain_count": 4,
+        "observed_chain_count": 4
+      }
+    ],
+    "assemblies": [
+      {
+        "assembly_id": "1",
+        "oligomeric_count": 4,
+        "chain_count": 14,
+        "polymer_chain_count": 4,
+        "atom_count": 4779,
+        "entities": [
+          {
+            "entity_id": "1",
+            "copy_count": 2
+          },
+          {
+            "entity_id": "2",
+            "copy_count": 2
+          },
+          {
+            "entity_id": "3",
+            "copy_count": 4
+          },
+          {
+            "entity_id": "4",
+            "copy_count": 2
+          },
+          {
+            "entity_id": "5",
+            "copy_count": 4
+          }
+        ]
+      }
+    ],
+    "elements": [
+      {
+        "type_symbol": "C",
+        "atom_count": 2954
+      },
+      {
+        "type_symbol": "FE",
+        "atom_count": 4
+      },
+      {
+        "type_symbol": "N",
+        "atom_count": 780
+      },
+      {
+        "type_symbol": "O",
+        "atom_count": 1027
+      },
+      {
+        "type_symbol": "P",
+        "atom_count": 2
+      },
+      {
+        "type_symbol": "S",
+        "atom_count": 12
+      }
+    ]
   },
   "oracle_cross_checks": {
     "model_row_counts": {
       "1": 4779
     },
-    "altloc_row_counts": {},
-    "group_pdb_row_counts": {
-      "ATOM": 4384,
-      "HETATM": 395
-    },
-    "element_row_counts": {
-      "heavy": 4779
-    }
+    "altloc_row_counts": {}
   }
 }

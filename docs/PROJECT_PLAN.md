@@ -120,17 +120,12 @@ fixtures, and behavior for missing values.
   applied by rebuilding; no migration system is planned yet. Additional
   profiles remain open.
 
-The current atom-derived slices are implemented in `core-summary-v5`: finite
-numeric envelopes, complete-point Cartesian bounds/missingness, PDB insertion
-and group facts, coarse element buckets, and distinct asym identifier counts.
-Their scientific and missing-value semantics are defined in
-[`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
-
-The same profile now also derives the first non-`atom_site` bundle: reported
-`struct_conn` label-asym edges, unobserved/zero-occupancy declaration counts,
-entity/asym/polymer composition, assembly inventory, reported secondary
-structure, and non-polymer component inventory. Definitions and explicit
-non-goals are in [`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md).
+The summaries were reviewed with the owner on 2026-11-08 and are
+implemented in `core-summary-v6`: per-entry `atom_site` counts, and per-chain,
+per-entity, per-assembly, and per-element summaries that only a reader of
+`atom_site` and of the categories excluded from the default set can produce.
+Category inventories are views over the category tables. Definitions are in
+[`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md).
 
 ### M0 — Contracts and benchmark corpus
 

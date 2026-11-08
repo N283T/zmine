@@ -35,7 +35,7 @@ const usage =
     \\  --manifest FILE  Process one path per line; relative paths use FILE's directory
     \\  --jobs N         Bound concurrent parsing (manifest only; default 4, maximum 32)
     \\  --progress       Emit a deterministic progress JSON row after each manifest input
-    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v5;
+    \\  --profile NAME   Resolve NAME before inspect/load (default core-summary-v6;
     \\                   chem-v1 for the chemistry reference data)
     \\  --schema NAME    Load into PostgreSQL schema NAME, created if missing
     \\                   (default: the connection's current schema)

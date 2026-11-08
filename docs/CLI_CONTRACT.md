@@ -23,16 +23,12 @@ zmine survey --manifest FILE [--jobs N]
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
 JSON object to standard output. The object contains a schema version, source
-path, and, for each block, its name, the `atom_site` summary, and the
-metadata summary. It does not emit raw atom rows or category rows. Inspect
-document schema version 6 includes the
-definition-v1 numeric envelopes, Cartesian bounds/missingness, insertion-code
-presence, PDB group buckets, coarse element buckets, and distinct label/auth
-asym counts from [`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md),
-plus a `metadata_summary` object containing reported connectivity edges,
-unobserved declarations, entity/asym/polymer composition, assembly inventory,
-reported secondary-structure inventory, and non-polymer component facts from
-[`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md).
+path, and, for each block, its name and its structure summaries. It does
+not emit raw atom rows or category rows. Inspect document schema version 7
+has, per block, `atom_site_summary` (null without `atom_site`), `chains`,
+`entities`, `assemblies` (each with its `entities`), and `elements`, with
+the fields of
+[`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md).
 
 `load` verifies/applies the provisional PostgreSQL schema and imports every
 data block from one single-file input with binary COPY in one transaction. It
@@ -52,7 +48,7 @@ dictionary, is a warning and does not fail the load; see
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#import-provenance-and-warnings).
 
 `profile show` emits the complete deterministic resolved record. The
-implemented profiles are `core-summary-v5`, the default, for PDB entries and
+implemented profiles are `core-summary-v6`, the default, for PDB entries and
 `chem-v1` for the chemistry reference data; see
 [`PROFILE_CONTRACT.md`](PROFILE_CONTRACT.md#3-current-implementation-profiles).
 Unknown names fail before input or database access. With `--categories FILE` the record
@@ -63,7 +59,7 @@ lists the selected categories, exactly as a load with that file stores it.
 `--categories FILE` names the mmCIF categories that `load` stores as tables,
 one table per category; see
 [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#category-tables). Without the
-option `core-summary-v5` loads the default set and `chem-v1` every category.
+option `core-summary-v6` loads the default set and `chem-v1` every category.
 
 The file has one directive per line, applied in order to that starting set:
 

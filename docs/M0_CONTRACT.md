@@ -96,8 +96,9 @@ compared with those tables.
 ## 5. First `atom_site` summary
 
 This section remains the definition of the original row/model/altloc fields.
-Later numeric, identity, and composition bundles are defined separately in
-[`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md).
+The summaries that replaced the later bundles are defined in
+[`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md), where a
+missing model count is NULL rather than an `unknown` state.
 
 The initial summary uses only `_atom_site.id`,
 `_atom_site.pdbx_PDB_model_num`, and `_atom_site.label_alt_id`.

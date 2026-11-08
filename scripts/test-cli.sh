@@ -34,30 +34,20 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]] || fail
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]] || fail
-grep -q '^{"schema_version":6,"source":"tests/fixtures/pdb/1crn.cif.gz","blocks":\[{"name":"1CRN","atom_site_summary":{' "$tmp_root/inspect.json"
-# 1CRN reports one sheet-order row as scalar items.
-grep -q '"struct_sheet_order":{"state":"reported","row_count":1,"parallel_row_count":0,"antiparallel_row_count":1,"unknown_sense_row_count":0}' "$tmp_root/inspect.json"
+grep -q '^{"schema_version":7,"source":"tests/fixtures/pdb/1crn.cif.gz","blocks":\[{"name":"1CRN","atom_site_summary":{"row_count":327,' "$tmp_root/inspect.json"
+grep -q '"chains":\[{"label_asym_id":"A","auth_asym_id":"A","entity_id":"1","atom_count":327,' "$tmp_root/inspect.json"
+grep -q '"assemblies":\[{"assembly_id":"1","oligomeric_count":1,"chain_count":1,"polymer_chain_count":1,"atom_count":327,"entities":\[{"entity_id":"1","copy_count":1}\]}\]' "$tmp_root/inspect.json"
 
 "$zmine" inspect tests/fixtures/synthetic/valid/atom_identity_summary.cif \
     >"$tmp_root/identity.json"
-grep -q '"has_pdb_ins_code":true,"pdb_ins_code_row_count":4' "$tmp_root/identity.json"
-grep -q '"group_pdb":{"atom_row_count":2,"hetatm_row_count":2,"unknown_row_count":2}' "$tmp_root/identity.json"
-grep -q '"element":{"hydrogen_row_count":1,"deuterium_row_count":1,"heavy_atom_row_count":2,"unknown_type_symbol_row_count":2}' "$tmp_root/identity.json"
-grep -q '"label_asym_id_count":{"state":"present","value":3},"auth_asym_id_count":{"state":"present","value":2}' "$tmp_root/identity.json"
+grep -q '"elements":\[{"type_symbol":"C","atom_count":1},{"type_symbol":"D","atom_count":1},{"type_symbol":"FE","atom_count":1},{"type_symbol":"H","atom_count":1},{"type_symbol":"X","atom_count":1}\]' "$tmp_root/identity.json"
 
 "$zmine" profile show >"$tmp_root/profile.json"
-grep -q '"type":"resolved_profile","name":"core-summary-v5"' "$tmp_root/profile.json"
+grep -q '"type":"resolved_profile","name":"core-summary-v6"' "$tmp_root/profile.json"
 
-"$zmine" inspect tests/fixtures/synthetic/valid/metadata_annotations.cif \
-    >"$tmp_root/metadata.json"
-grep -q '"struct_conn":{"state":"reported","row_count":4' "$tmp_root/metadata.json"
-grep -q '"conn_type":"metal_coordination","label_asym_id_a":"A","label_asym_id_b":"L"' "$tmp_root/metadata.json"
-grep -q '"unobserved_atoms":{"state":"reported","row_count":3' "$tmp_root/metadata.json"
-grep -q '"struct_sheet_order":{"state":"not_reported","row_count":null,"parallel_row_count":0,"antiparallel_row_count":0,"unknown_sense_row_count":0}' "$tmp_root/metadata.json"
-
-"$zmine" inspect tests/fixtures/synthetic/valid/sheet_order_sense.cif \
-    >"$tmp_root/sense.json"
-grep -q '"struct_sheet_order":{"state":"reported","row_count":6,"parallel_row_count":1,"antiparallel_row_count":2,"unknown_sense_row_count":3}' "$tmp_root/sense.json"
+"$zmine" inspect tests/fixtures/synthetic/valid/metadata_composition_assembly.cif \
+    >"$tmp_root/composition.json"
+grep -q '"assemblies":\[{"assembly_id":"1","oligomeric_count":2,"chain_count":13,"polymer_chain_count":8,"atom_count":0,' "$tmp_root/composition.json"
 
 # Profile resolution must happen before trying to open an input or database.
 expect_profile_input="$tmp_root/does-not-exist.cif"

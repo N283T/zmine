@@ -81,7 +81,10 @@ Version 17 adds `zmine_chem_smiles` and `zmine_chem_smiles_import` to the
 chem layout. Version 18 adds the view `zmine_compound`. Version 19 adds
 `zmine_chem_mol`, which `import-smiles` rebuilds when the RDKit cartridge
 is installed. Version 20 adds `zmine_block.content_digest` and the `sync`
-policy. Version 19 and earlier databases are rejected.
+policy. Version 21 replaces the summary tables with those of
+[`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md) and turns
+the category inventories into views. Version 20 and earlier databases are
+rejected.
 
 ## Layouts
 
@@ -91,7 +94,7 @@ has the other layout is refused with `LayoutMismatch`.
 
 | Layout | Profile | Block key column | Block key value | Summary tables |
 | --- | --- | --- | --- | --- |
-| `entry` | `core-summary-v5` | `pdbid` | the block name, ASCII letters in lower case | yes |
+| `entry` | `core-summary-v6` | `pdbid` | the block name, ASCII letters in lower case | yes |
 | `chem` | `chem-v1` | `block_id` | the block name as written | none |
 
 The chem layout holds the chemistry reference data (`CHEM_DOMAIN.md`).
@@ -113,7 +116,7 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 | --- | --- |
 | lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning` |
 | block identity | `zmine_block` |
-| derived summaries | `zmine_atom_site_summary`, `zmine_struct_conn_summary`, `zmine_struct_conn_edge`, `zmine_unobserved_summary`, `zmine_composition_summary`, `zmine_nonpoly_summary`, `zmine_assembly_summary`, `zmine_secondary_structure_summary` |
+| derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
 `zmine_block` holds only the entry key `pdbid`, the block name as written,
@@ -196,56 +199,37 @@ incomplete and is not repaired.
 
 ### Summary table and column names
 
-Summary names follow the groups and fields exported by
-`src/summary/atom_site.zig`, `src/summary/metadata.zig`, and the inspect JSON
-document, so that one name identifies a fact on every surface:
+Summary tables and columns are named after the result types and fields of
+`src/summary/structure.zig`, which the inspect JSON document uses as well,
+so that one name identifies a fact on every surface. Their definitions are
+in [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md).
 
-- there is one table per summary domain, named `zmine_<domain>_summary`;
-- the key column of every summary table and of `zmine_struct_conn_edge` is
-  `pdbid`, referencing `zmine_block(pdbid)` with `on delete cascade`;
-- a table holding one summary group uses that group's field names directly
-  (`zmine_struct_conn_summary.row_count`, `zmine_atom_site_summary.row_count`);
-- a table holding several groups prefixes each field with its group name
-  (`zmine_composition_summary.entity_poly_polypeptide_l_row_count` is the
-  `polypeptide_l_row_count` field of the `entity_poly` group);
-- a category's row count is always `row_count` and its state `state`, with the
-  group prefix where one applies; and
-- `zmine_atom_site_summary` columns are the resolved profile's
-  `atom_site.<column>` derived-field names.
-
-| Table | Groups | Column prefix |
+| Table | One row per | Key after `pdbid` |
 | --- | --- | --- |
-| `zmine_atom_site_summary` | atom-site summary | none |
-| `zmine_struct_conn_summary` | `struct_conn` | none |
-| `zmine_unobserved_summary` | `unobserved_residues`, `unobserved_atoms` | `residue_`, `atom_` |
-| `zmine_composition_summary` | `entity`, `struct_asym`, `entity_poly`, `entity_poly_seq` | group name |
-| `zmine_nonpoly_summary` | `nonpoly` (`entity_mapping`, `scheme`) | sub-group name |
-| `zmine_assembly_summary` | `assembly` (`assembly`, `assembly_gen`, `operator_list`) | sub-group name |
-| `zmine_secondary_structure_summary` | `secondary_structure` (`struct_conf`, `struct_sheet`, `struct_sheet_range`, `struct_sheet_order`) | sub-group name |
+| `zmine_atom_site_summary` | block with `atom_site` | none |
+| `zmine_chain_summary` | chain (`label_asym_id`) | `label_asym_id` |
+| `zmine_entity_summary` | entity | `entity_id` |
+| `zmine_assembly_summary` | assembly | `assembly_id` |
+| `zmine_assembly_entity` | entity of an assembly | `assembly_id`, `entity_id` |
+| `zmine_atom_site_element` | element | `type_symbol` |
 
-### Atom-site summary
+`zmine_atom_site_summary` columns are the resolved profile's
+`atom_site.<column>` derived-field names. Every table references
+`zmine_block(pdbid)` with `on delete cascade`, except
+`zmine_assembly_entity`, which references its assembly row. Counts are
+`bigint`, means `double precision`, and check constraints enforce the
+orderings and couplings the contract implies: a part never exceeds its
+whole, a null value is null together with the values derived alongside it,
+and a mean is finite.
 
-`zmine_atom_site_summary` has one row for every live block that reports the
-`atom_site` category, and no row otherwise. Its fields are defined in
-[`ATOM_SITE_SUMMARY_CONTRACT.md`](ATOM_SITE_SUMMARY_CONTRACT.md). Counts are
-`bigint`, measurements are `double precision`, and check constraints enforce
-counter partitions, state/count coupling, finite envelopes, complete ordering,
-and the coupling between `has_altloc`, `altloc_id_count`, and
-`altloc_row_count`.
+### Views
 
-### Non-atom summaries
-
-The non-atom bundle defined in
-[`NON_ATOM_SUMMARY_CONTRACT.md`](NON_ATOM_SUMMARY_CONTRACT.md) is stored in
-`zmine_struct_conn_summary`, `zmine_struct_conn_edge`,
-`zmine_unobserved_summary`, `zmine_composition_summary`,
-`zmine_nonpoly_summary`, `zmine_assembly_summary`, and
-`zmine_secondary_structure_summary`. A summary row exists for every live
-block; `not_reported` is coupled to a null category row count, while reported
-label-asym connection edges are deterministic child rows. Bucket counters are
-non-negative, and every complete partition sums to its category row count, or
-to zero when the category is not reported. These are reported inventories, not
-inferred bonds, assembly expansion, or ligand classification.
+An entry schema always has `zmine_composition_summary` and
+`zmine_chain_completeness`, which read only the summary tables. The views
+`zmine_struct_conn_summary`, `zmine_struct_conn_edge`, and
+`zmine_secondary_structure_summary` read category tables; each exists only
+in a schema whose selection loads every category it reads, and
+`dropSchema` drops them before the category tables.
 
 ## Block identity
 
