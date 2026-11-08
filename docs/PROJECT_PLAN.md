@@ -110,8 +110,7 @@ fixtures, and behavior for missing values.
   PostgreSQL harness, and real-corpus golden queries are implemented.
 - **M4:** single-file and bounded manifest CLI operation, serialized database
   backpressure, deterministic optional progress rows, cooperative input-boundary
-  cancellation, a raw ReleaseFast benchmark, and a repeated-sample/RSS metadata
-  driver exist.
+  cancellation exist.
 - **M5:** the first profile is executable and inspectable; schema version 9,
   fail-closed compatibility checks, transactional replacement, and
   CLI-coupled provenance/warning/run-block history exist. Table and column
@@ -138,7 +137,6 @@ not a frozen public API or final database schema.
   codes, multiline text, missing values, ligand/water content, and large loops.
 - Capture expected parser events and selected database rows using independent
   checks and the Python implementation where appropriate.
-- Define benchmark commands, hardware notes, and metrics before optimization.
 
 **Exit criterion:** the expected behavior and measurement method are written
 down before the parser implementation grows.

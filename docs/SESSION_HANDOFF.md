@@ -73,7 +73,7 @@ contract is in that contract, and the history of the schema in
 - Zig 0.16.0 and PostgreSQL 18 through a committed Pixi lock file.
   `pixi run check` runs formatting, compilation, unit, and CLI tests;
   `pixi run test-integration` runs them against an ephemeral PostgreSQL.
-- M0 correctness, parser, and benchmark contracts are documented.
+- M0 correctness and parser contracts are documented.
 - Five real PDBx/mmCIF fixtures (`1CRN`, `1UBQ`, `4HHB`, `5PTI`, and `1D3Z`)
   are committed with provenance, checksums, and independently generated
   golden records. The integration test loads all five and checks the
@@ -214,9 +214,11 @@ decided.
 
 ### Observations
 
-- A ReleaseFast raw ingestion benchmark and a benchmark driver capture
-  repeated fresh-process samples, peak RSS, statistics, checksums, and run
-  metadata without making a speedup claim (`BENCHMARK_CONTRACT.md`).
+- Speed is checked roughly, by timing `zmine inspect --manifest` or `load`
+  on a ReleaseFast build (decided with the owner on 2026-11-08; the earlier
+  benchmark contract and its harness were removed as more than the project
+  needs). On the 220-entry mirror sample, `inspect --jobs 1` took 3.6 s with
+  `core-summary-v6` against 3.9-4.3 s with `core-summary-v5`.
 - An optional fixed 20-entry workflow validates the read-only local PDB
   mirror; all anchors passed with 539,531 atom rows on 2026-08-19. The
   stratified 100-entry batch passed on 2026-08-26 with 1,000,029 atom rows

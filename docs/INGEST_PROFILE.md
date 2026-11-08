@@ -3,8 +3,7 @@
 Status: **observation; nothing was optimized**.
 
 This records where one ingest worker spends its time, so that a later
-optimization starts from a measurement. It is engineering evidence, not a
-result under `BENCHMARK_CONTRACT.md`. It measured the `core-summary-v5`
+optimization starts from a measurement. It is engineering evidence. It measured the `core-summary-v5`
 summaries; `core-summary-v6` (`STRUCTURE_SUMMARY_CONTRACT.md`) replaced them
 and has not been profiled, so the summarize share below is out of date. The
 other stages are settled enough for the numbers to stay useful.
