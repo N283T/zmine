@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v6".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|21' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|22' ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v6|36' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
 # that `profile show` prints.

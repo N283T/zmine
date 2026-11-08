@@ -166,11 +166,16 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 21. It fails closed on earlier versions, unversioned,
+- Schema version 22. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
-  (decided with the owner on 2026-10-09). `pdbid` is the primary key of
+  (decided with the owner on 2026-10-09). Since schema version 22 an
+  extended PDB ID (`pdb_00001abc`, the form of the wwPDB beta archive) is
+  keyed by the four-character ID inside it, the extended ID is stored in
+  `zmine_block.extended_pdbid`, and `zmine_pdbid(text)` maps either form to
+  the key (decided with the owner on 2026-11-08, because users will keep
+  using four-character IDs). `pdbid` is the primary key of
   `zmine_block` and the key column of every summary table, of
   `zmine_import_warning`, and of every category table.
   `zmine_block.block_name` and `zmine_import_run_block.block_name` keep the
@@ -278,12 +283,19 @@ decided.
    import-sifts DIR --schema sifts` loads all sixteen SIFTS flat files as
    Mine-style tables in 39 seconds. Residue-level SIFTS (the per-entry XML)
    is not loaded.
-5. The GUI (goal 4) waits until the database layer is settled.
+5. The owner's next items (2026-11-08), in the proposed order: (a) per-block
+   provenance, the source path and file modification time beside
+   `loaded_at`, so a loaded entry can be opened at once; (b) a sync command
+   that a non-engineer can follow ("N added, N updated, N removed"),
+   driven by the holdings files of the beta archive, which list each
+   entry's last modification, and its layout
+   `entries/<hash>/<extended ID>/{structures,validation_reports,assemblies}`
+   (the two characters before the last of the ID); and (c) the validation
+   reports (`*_validation.cif.gz`, next to the structures in the beta
+   archive). The beta archive replaces the current one on 2027-07-21.
+6. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:
 
-- Incremental mirror synchronization. A full rebuild with the default
-  category set takes 23 minutes; revisit when that is too slow for how often
-  the database is refreshed.
 - Further warning producers. Type and undefined-name warnings exist; nothing
   consumes warnings yet beyond the count in the load output.

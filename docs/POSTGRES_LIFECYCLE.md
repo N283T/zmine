@@ -83,8 +83,10 @@ chem layout. Version 18 adds the view `zmine_compound`. Version 19 adds
 is installed. Version 20 adds `zmine_block.content_digest` and the `sync`
 policy. Version 21 replaces the summary tables with those of
 [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md) and turns
-the category inventories into views. Version 20 and earlier databases are
-rejected.
+the category inventories into views. Version 22 keys an entry by its
+four-character PDB ID whichever form its block name has, adds
+`zmine_block.extended_pdbid`, and adds the function `zmine_pdbid`. Version 21
+and earlier databases are rejected.
 
 ## Layouts
 
@@ -94,7 +96,7 @@ has the other layout is refused with `LayoutMismatch`.
 
 | Layout | Profile | Block key column | Block key value | Summary tables |
 | --- | --- | --- | --- | --- |
-| `entry` | `core-summary-v6` | `pdbid` | the block name, ASCII letters in lower case | yes |
+| `entry` | `core-summary-v6` | `pdbid` | the entry key of the block name (see [Block identity](#block-identity)) | yes |
 | `chem` | `chem-v1` | `block_id` | the block name as written | none |
 
 The chem layout holds the chemistry reference data (`CHEM_DOMAIN.md`).
@@ -119,8 +121,9 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 | derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
-`zmine_block` holds only the entry key `pdbid`, the block name as written,
-its load-stream ordinal, and the run that produced its current contents.
+`zmine_block` holds only the entry key `pdbid`, the extended PDB ID
+`extended_pdbid`, the block name as written, its load-stream ordinal, its
+content digest, and the run that produced its current contents.
 Every other `zmine_*` data table is cascade-owned by its block through
 `pdbid`. Category tables belong to their block through `pdbid` without a
 foreign key; see below.
@@ -132,13 +135,14 @@ no prefix. zmine's own tables keep the `zmine_` prefix, which no mmCIF
 category has.
 
 - `pdbid text not null` is the entry key, the same value as
-  `zmine_block.pdbid`: the data block name in lower case (see
-  [Block identity](#block-identity)). It is lower case because PDB
-  identifiers are case-insensitive and both the archive's file names and
-  PDBj's Mine write them in lower case. Items that repeat the entry
-  identifier inside the data, such as `entry.id` and `struct.entry_id`, keep
-  the file's spelling, which is upper case in the PDB archive, so they differ
-  from `pdbid` in letter case. Tables are joined on `pdbid`.
+  `zmine_block.pdbid`: the four-character PDB ID in lower case when the
+  entry has one (see [Block identity](#block-identity)). It is lower case
+  because PDB identifiers are case-insensitive and both the archive's file
+  names and PDBj's Mine write them in lower case. Items that repeat the
+  entry identifier inside the data, such as `entry.id` and
+  `struct.entry_id`, keep the file's spelling: upper case in the current
+  PDB archive and the extended ID (`pdb_00001abc`) in the beta archive, so
+  they differ from `pdbid`. Tables are joined on `pdbid`.
 - The primary key is `pdbid` followed by the columns of the dictionary's
   category key, for example `(pdbid, id)` for `entity`. Its index is the
   table's only index and also serves lookups by `pdbid`. Every entry of the
@@ -233,11 +237,32 @@ in a schema whose selection loads every category it reads, and
 
 ## Block identity
 
-A live block is identified by `pdbid`: its CIF data block name with the ASCII
-letters `A`-`Z` lower-cased and every other byte unchanged, the folding the
-parser compares block names with. CIF block codes are case-insensitive, so
-two names that differ only in ASCII letter case have the same `pdbid` and are
-the same block. Ingestion computes the key once per block.
+A live block is identified by `pdbid`, the entry key of its CIF data block
+name, which ingestion computes once per block (`src/pdb_id.zig`):
+
+| Block name | `pdbid` | `extended_pdbid` |
+| --- | --- | --- |
+| a four-character PDB ID, a digit 1-9 and three letters or digits (`1ABC`) | the ID in lower case (`1abc`) | `pdb_0000` and the key (`pdb_00001abc`) |
+| an extended PDB ID with a four-character ID inside (`pdb_00001abc`) | that ID (`1abc`) | the name in lower case |
+| any other extended PDB ID, `pdb_` and eight letters or digits (`pdb_00012abc`) | the name in lower case | the name in lower case |
+| anything else | the name with ASCII letters lower-cased, every other byte unchanged | NULL |
+
+wwPDB is extending PDB IDs to the `pdb_` form. The beta archive
+(`https://www.wwpdb.org/ftp/pdb-beta-ftp-sites`), which is to replace the
+current archive, uses it for file names, data block names, and `entry_id`
+items; IDs issued once the four-character ones run out will have only that
+form. Keying by the four-character ID gives an entry the same key from
+either archive and keeps the IDs people already use, and recording the
+extended ID beside it lets either form be looked up. CIF block codes are
+case-insensitive, so names that differ only in ASCII letter case are the
+same block as well.
+
+`zmine_pdbid(id text)` maps either form, in any letter case and with
+surrounding blanks, to the key, so `where pdbid = zmine_pdbid('PDB_00001ABC')`
+finds `1abc`. It folds letters with PostgreSQL's `lower`, which agrees with
+the ingest folding on PDB IDs; for other names it may also fold non-ASCII
+letters. `extended_pdbid` is unique and is checked to be either `pdbid`
+itself or `pdb_0000` and `pdbid`.
 
 `zmine_block.pdbid` is the primary key, and every summary table references
 it. That primary key is what enforces the case-insensitive identity; there is
@@ -247,9 +272,9 @@ nothing references it.
 
 `_entry.id` is stored only as a column of the `entry` category table, when
 that category is selected, and is not part of the identity. Apart from the
-letter case, zmine does not normalize identifiers: it does not map between
-four-character and extended PDB identifiers, and inputs that name the same
-entry differently are different blocks.
+letter case and the two PDB ID forms, zmine does not normalize identifiers.
+Two blocks of one input that name the same entry in the two forms have one
+key, so the second fails the import as a duplicate.
 
 Within one input the parser rejects a repeated block name before any database
 work, so one import transaction never contains the same block twice.

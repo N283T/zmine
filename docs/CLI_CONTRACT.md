@@ -24,8 +24,9 @@ zmine survey --manifest FILE [--jobs N]
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
 JSON object to standard output. The object contains a schema version, source
 path, and, for each block, its name and its structure summaries. It does
-not emit raw atom rows or category rows. Inspect document schema version 7
-has, per block, `atom_site_summary` (null without `atom_site`), `chains`,
+not emit raw atom rows or category rows. Inspect document schema version 8
+has, per block, `name` as written, `key` (the `pdbid` it is loaded under),
+`extended_pdbid` (null when the name is not a PDB ID), `atom_site_summary` (null without `atom_site`), `chains`,
 `entities`, `assemblies` (each with its `entities`), and `elements`, with
 the fields of
 [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md).
@@ -99,8 +100,11 @@ A block is identified by its data block name, compared ASCII
 case-insensitively. An input that opens the same name twice is a parse error
 (exit 4) for both `inspect` and `load`, before any database work. The
 database keys every table by `pdbid`, the name with ASCII letters
-lower-cased, so the block `1ABC` is queried as `pdbid = '1abc'`; JSON output
-reports the name as written.
+lower-cased, except that an extended PDB ID with a four-character ID inside
+is keyed by that ID: the blocks `1ABC` and `pdb_00001abc` are both queried as
+`pdbid = '1abc'`, or as `pdbid = zmine_pdbid('pdb_00001abc')`
+([`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#block-identity)). JSON output
+reports the name as written and the key.
 
 Loading a block whose `pdbid` is already in the database fails by default.
 `--on-conflict replace` performs a whole-block delete and binary COPY

@@ -312,6 +312,8 @@ pub fn parse(args: []const []const u8) ParseResult {
 
 const InspectBlock = struct {
     name: []const u8,
+    key: []const u8,
+    extended_pdbid: ?[]const u8,
     atom_site_summary: ?zmine.summary.structure.Entry,
     chains: []const zmine.summary.structure.Chain,
     entities: []const zmine.summary.structure.Entity,
@@ -320,13 +322,13 @@ const InspectBlock = struct {
 };
 
 const InspectDocument = struct {
-    schema_version: u8 = 7,
+    schema_version: u8 = 8,
     source: []const u8,
     blocks: []const InspectBlock,
 };
 
 const BatchInspectDocument = struct {
-    schema_version: u8 = 7,
+    schema_version: u8 = 8,
     type: []const u8 = "inspect_result",
     ordinal: usize,
     source: []const u8,
@@ -375,6 +377,8 @@ fn makeInspectBlocks(
     for (results.blocks, blocks) |*result, *output| {
         output.* = if (result.summary) |*summary| .{
             .name = result.name,
+            .key = result.key,
+            .extended_pdbid = result.extended_pdbid,
             .atom_site_summary = summary.entry,
             .chains = summary.chains,
             .entities = summary.entities,
@@ -382,6 +386,8 @@ fn makeInspectBlocks(
             .elements = summary.elements,
         } else .{
             .name = result.name,
+            .key = result.key,
+            .extended_pdbid = result.extended_pdbid,
             .atom_site_summary = null,
             .chains = &.{},
             .entities = &.{},
@@ -589,8 +595,8 @@ test "inspect JSON is compact and deterministic" {
     defer std.testing.allocator.free(repeated);
     try std.testing.expectEqualStrings(json, repeated);
     try std.testing.expectEqualStrings(
-        "{\"schema_version\":7,\"source\":\"demo.cif\"," ++
-            "\"blocks\":[{\"name\":\"demo\",\"atom_site_summary\":{\"row_count\":2,\"model_count\":2," ++
+        "{\"schema_version\":8,\"source\":\"demo.cif\"," ++
+            "\"blocks\":[{\"name\":\"demo\",\"key\":\"demo\",\"extended_pdbid\":null,\"atom_site_summary\":{\"row_count\":2,\"model_count\":2," ++
             "\"altloc_id_count\":1,\"altloc_row_count\":1,\"anisotrop_row_count\":null}," ++
             "\"chains\":[],\"entities\":[],\"assemblies\":[],\"elements\":[]}]}",
         json,

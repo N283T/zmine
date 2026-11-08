@@ -145,8 +145,14 @@ table gives are views.
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. Since schema version 15
 that identity is stored as `pdbid`, the name in lower case, which is the
-entry key of every table. `_entry.id` is a stored source value, and no other
-identifier normalization is applied. Replacement is
+entry key of every table. Since schema version 22 the key is the
+four-character PDB ID for both the four-character and the extended
+(`pdb_00001abc`) form of a block name, so that an entry from the current
+archive and from the wwPDB beta archive is one block; the extended ID is
+stored beside it, and `zmine_pdbid` maps either form to the key. The owner
+chose on 2026-11-08 to support both forms because users will keep using
+the four-character IDs for a long time. `_entry.id` is a stored source
+value, and no other identifier normalization is applied. Replacement is
 unconditional last-commit-wins, and writers to one schema are serialized. The
 details are in [`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#block-identity).
 

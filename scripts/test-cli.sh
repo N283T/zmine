@@ -34,9 +34,15 @@ fixture=tests/fixtures/pdb/1crn.cif.gz
 "$zmine" inspect "$fixture" >"$tmp_root/inspect.json"
 [[ $(head -c 1 "$tmp_root/inspect.json") == "{" ]] || fail
 [[ $(tail -c 2 "$tmp_root/inspect.json") == "}" ]] || fail
-grep -q '^{"schema_version":7,"source":"tests/fixtures/pdb/1crn.cif.gz","blocks":\[{"name":"1CRN","atom_site_summary":{"row_count":327,' "$tmp_root/inspect.json"
+grep -q '^{"schema_version":8,"source":"tests/fixtures/pdb/1crn.cif.gz","blocks":\[{"name":"1CRN","key":"1crn","extended_pdbid":"pdb_00001crn","atom_site_summary":{"row_count":327,' "$tmp_root/inspect.json"
 grep -q '"chains":\[{"label_asym_id":"A","auth_asym_id":"A","entity_id":"1","atom_count":327,' "$tmp_root/inspect.json"
 grep -q '"assemblies":\[{"assembly_id":"1","oligomeric_count":1,"chain_count":1,"polymer_chain_count":1,"atom_count":327,"entities":\[{"entity_id":"1","copy_count":1}\]}\]' "$tmp_root/inspect.json"
+
+# The beta archive names the same entry with its extended ID; it gets the
+# same key and the same summaries.
+"$zmine" inspect tests/fixtures/pdb-beta/pdb_00001crn.cif.gz >"$tmp_root/inspect-beta.json"
+grep -q '"blocks":\[{"name":"pdb_00001crn","key":"1crn","extended_pdbid":"pdb_00001crn","atom_site_summary":' "$tmp_root/inspect-beta.json"
+[[ $(sed 's/.*"atom_site_summary"//' "$tmp_root/inspect-beta.json") == "$(sed 's/.*"atom_site_summary"//' "$tmp_root/inspect.json")" ]] || fail
 
 "$zmine" inspect tests/fixtures/synthetic/valid/atom_identity_summary.cif \
     >"$tmp_root/identity.json"

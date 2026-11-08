@@ -11,6 +11,7 @@ const structure = @import("summary/structure.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
 const Layout = @import("profile.zig").Layout;
+const pdb_id = @import("pdb_id.zig");
 
 pub const Options = struct {
     /// Categories whose rows are collected into `BlockResult.categories`.
@@ -24,10 +25,15 @@ pub const BlockResult = struct {
     allocator: std.mem.Allocator,
     /// The data block name as written.
     name: []u8,
-    /// The block key. In the entry layout it is `name` with ASCII letters
-    /// lower-cased, the folding the parser compares block names with; in the
-    /// chem layout it is `name` as written.
+    /// The block key. In the entry layout it is the entry key of `name`
+    /// (`pdb_id.zig`): the four-character PDB ID when the entry has one,
+    /// else the extended ID, else `name` with ASCII letters lower-cased, the
+    /// folding the parser compares block names with. In the chem layout it
+    /// is `name` as written.
     key: []u8,
+    /// The extended PDB ID in the entry layout when `name` is a PDB ID;
+    /// null otherwise.
+    extended_pdbid: ?[]u8,
     /// The structure summaries; null in a layout that does not summarize.
     summary: ?structure.Result,
     /// Rows of the selected categories; empty without a selection.
@@ -36,6 +42,7 @@ pub const BlockResult = struct {
     pub fn deinit(self: *BlockResult) void {
         self.categories.deinit();
         if (self.summary) |*summary| summary.deinit();
+        if (self.extended_pdbid) |extended| self.allocator.free(extended);
         self.allocator.free(self.key);
         self.allocator.free(self.name);
         self.* = undefined;
@@ -327,6 +334,7 @@ const BlockBuilder = struct {
     allocator: std.mem.Allocator,
     name: ?[]u8,
     key: ?[]u8,
+    extended_pdbid: ?[]u8,
     accumulator: ?structure.Accumulator,
     /// Scalar items form one row per source category, handed over when the
     /// block ends.
@@ -337,15 +345,17 @@ const BlockBuilder = struct {
     fn init(allocator: std.mem.Allocator, name: []const u8, options: Options) !BlockBuilder {
         const owned_name = try allocator.dupe(u8, name);
         errdefer allocator.free(owned_name);
-        const key = switch (options.layout) {
-            .entry => try std.ascii.allocLowerString(allocator, name),
-            .chem => try allocator.dupe(u8, name),
+        var ids: pdb_id.Ids = switch (options.layout) {
+            .entry => try pdb_id.fromName(allocator, name),
+            .chem => .{ .key = try allocator.dupe(u8, name), .extended = null },
         };
-        errdefer allocator.free(key);
+        errdefer ids.deinit(allocator);
+        const key = ids.key;
         return .{
             .allocator = allocator,
             .name = owned_name,
             .key = key,
+            .extended_pdbid = ids.extended,
             .accumulator = if (options.layout.summarizes()) structure.Accumulator.init(allocator) else null,
             .categories = if (options.categories) |selection|
                 try category_rows.Collector.init(allocator, selection, key)
@@ -358,6 +368,7 @@ const BlockBuilder = struct {
         if (self.categories) |*categories| categories.deinit();
         if (self.name) |name| self.allocator.free(name);
         if (self.key) |key| self.allocator.free(key);
+        if (self.extended_pdbid) |extended| self.allocator.free(extended);
         for (&self.scalar_rows) |*row| row.deinit(self.allocator);
         if (self.accumulator) |*accumulator| accumulator.deinit();
         self.* = undefined;
@@ -408,10 +419,13 @@ const BlockBuilder = struct {
         self.name = null;
         const key = self.key.?;
         self.key = null;
+        const extended_pdbid = self.extended_pdbid;
+        self.extended_pdbid = null;
         return .{
             .allocator = self.allocator,
             .name = name,
             .key = key,
+            .extended_pdbid = extended_pdbid,
             .summary = summary,
             .categories = categories,
         };
@@ -745,6 +759,31 @@ test "multiple blocks return independent owned results" {
     try std.testing.expectEqualStrings("water", results.blocks[1].summary.?.entities[0].type.?);
 }
 
+test "an extended block name is keyed by its four-character ID, which category tuples carry" {
+    var selection = Selection.none;
+    try selection.add("entry");
+    var reader = std.Io.Reader.fixed("data_pdb_00001crn\n_entry.id pdb_00001crn\ndata_1UBQ\n_entry.id 1UBQ\n");
+    var results = try expectResults(try ingestReaderWithOptions(
+        std.testing.allocator,
+        &reader,
+        "beta.cif",
+        .{ .categories = &selection },
+    ));
+    defer results.deinit();
+
+    try std.testing.expectEqualStrings("pdb_00001crn", results.blocks[0].name);
+    try std.testing.expectEqualStrings("1crn", results.blocks[0].key);
+    try std.testing.expectEqualStrings("pdb_00001crn", results.blocks[0].extended_pdbid.?);
+    try std.testing.expectEqualStrings("1ubq", results.blocks[1].key);
+    try std.testing.expectEqualStrings("pdb_00001ubq", results.blocks[1].extended_pdbid.?);
+
+    var rows = results.blocks[0].categories.tables[0].reader();
+    _ = rows.nextRow().?;
+    try std.testing.expectEqualStrings("1crn", rows.nextField().?);
+    // The item value is stored as written.
+    try std.testing.expectEqualStrings("pdb_00001crn", rows.nextField().?);
+}
+
 test "the block key lower-cases ASCII letters only in the entry layout and category tuples carry it" {
     // `\xc3\x89` is U+00C9; its lower-case form would be `\xc3\xa9`.
     const input = "data_1AbC_Z9\xc3\x89\n_entity.id 1\nloop_\n_struct_asym.id\nA\nB\n";
@@ -763,6 +802,7 @@ test "the block key lower-cases ASCII letters only in the entry layout and categ
     const block = &results.blocks[0];
     try std.testing.expectEqualStrings("1AbC_Z9\xc3\x89", block.name);
     try std.testing.expectEqualStrings("1abc_z9\xc3\x89", block.key);
+    try std.testing.expect(block.extended_pdbid == null);
 
     try std.testing.expectEqual(@as(usize, 2), block.categories.tables.len);
     for (block.categories.tables) |*table| {

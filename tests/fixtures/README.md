@@ -1,8 +1,10 @@
 # M0 fixtures
 
-The fixture corpus is self-contained and divided into six parts:
+The fixture corpus is self-contained and divided into seven parts:
 
 - `pdb/`: immutable compressed real PDB entries and source-byte checksums;
+- `pdb-beta/`: `1CRN` as the wwPDB beta archive publishes it, named with the
+  extended PDB ID, described in `pdb-beta/README.md`;
 - `chem/`: data blocks cut from the chemistry reference files (CCD, PRDCC,
   PRD, family, component model), described in `chem/README.md`;
 - `mmjson-plus/`: PDBj's NextGen plus files (SIFTS categories in mmJSON)

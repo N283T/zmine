@@ -37,8 +37,10 @@ categories and items, and the tests that check the generated data.
 | item `_atom_site_anisotrop.U[1][1]` | column `u11` | matrix brackets are dropped, as Mine does |
 | item `_symmetry.space_group_name_H-M` | column `space_group_name_h_m` | any other character outside `[a-z0-9_]` becomes `_` |
 
-The entry key of every category table is the column `pdbid`, the data block
-name in lower case. Four `pdbx_dcc_*` categories have an item of that name;
+The entry key of every category table is the column `pdbid`, the entry key
+of the data block name: the four-character PDB ID in lower case when there
+is one, whether the name is `1ABC` or `pdb_00001abc`
+([`POSTGRES_LIFECYCLE.md`](POSTGRES_LIFECYCLE.md#block-identity)). Four `pdbx_dcc_*` categories have an item of that name;
 its column is `pdbid_item`.
 
 Every table and column name matches `[a-z0-9_]+` and fits PostgreSQL's
@@ -96,9 +98,8 @@ categories of each data block (`src/category/`). Every category of the
 catalog can be selected except `atom_site`, which is read as a stream and
 summarized instead.
 
-- A row starts with the entry key `pdbid`, which is the data block name with
-  ASCII letters lower-cased, and then has one field per item the block
-  reported for that category.
+- A row starts with the entry key `pdbid` and then has one field per item
+  the block reported for that category.
 - CIF `.` and `?` both become NULL. A quoted `'?'` is a present value.
 - A category reported as scalar items is one row. A category reported in
   several loops, or as scalar items and a loop, yields one group of rows per
