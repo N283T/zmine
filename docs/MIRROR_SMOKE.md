@@ -93,8 +93,7 @@ were:
 
 The fixed selection contains 539,531 atom rows in total. This is smoke evidence
 only. It does not replace golden-value comparison,
-malformed-input tests, database integration tests, or a statistically valid
-benchmark corpus.
+malformed-input tests, or database integration tests.
 
 ## Deterministic broad batch check
 
@@ -126,9 +125,8 @@ smoke evidence, not a performance comparison or a stable golden baseline.
 On 2026-10-08 the complete legacy inventory was loaded into a fresh database
 twice, before and after the batch layer changed from fixed parse windows to
 the ordered pipeline, to learn how long a rebuild takes. These are engineering
-observations, not results under
-[`BENCHMARK_CONTRACT.md`](BENCHMARK_CONTRACT.md): each has one sample, no
-per-file checksums, and no golden comparison.
+observations: each has one sample, no per-file checksums, and no golden
+comparison.
 
 Conditions:
 

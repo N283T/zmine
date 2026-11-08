@@ -204,10 +204,8 @@ M0 is complete when:
 3. golden parser/transform/summary results are committed;
 4. each summary field has executable edge-case tests;
 5. the generated large-loop test has a documented memory assertion method;
-6. oracle generation is reproducible but not required for normal Zig tests;
-7. the parser event contract is written precisely enough to scaffold M1; and
-8. benchmark commands and metrics are documented without claiming performance
-   results prematurely.
+6. oracle generation is reproducible but not required for normal Zig tests; and
+7. the parser event contract is written precisely enough to scaffold M1.
 
 ## 10. Explicitly deferred decisions
 

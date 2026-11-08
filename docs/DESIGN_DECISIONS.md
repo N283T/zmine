@@ -45,8 +45,9 @@ Evaluation criteria:
 - maintenance cost
 - backpressure and allocator control
 
-The committed integration test is the spike deliverable; future comparisons
-must use the benchmark contract rather than an abstract library comparison.
+The committed integration test is the spike deliverable; a future
+comparison should measure zmine's own workload rather than compare libraries
+in the abstract.
 
 ## D2. Parser surface
 

@@ -90,7 +90,6 @@ load every category.
 - [Provisional profile semantics](docs/PROFILE_CONTRACT.md)
 - [Provisional PostgreSQL lifecycle](docs/POSTGRES_LIFECYCLE.md)
 - [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
-- [Benchmark contract](docs/BENCHMARK_CONTRACT.md)
 - [Single-file ingest profile](docs/INGEST_PROFILE.md)
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
@@ -117,8 +116,6 @@ pixi run test-integration
 zig build run -- inspect tests/fixtures/pdb/1crn.cif.gz
 zig build run -- survey --manifest corpus.txt
 zig build run -- profile show --categories selection.txt
-zig build bench-ingest -Doptimize=ReleaseFast -- --format csv --generated 100000
-pixi run bench-ingest-suite -- --generated 100000
 ```
 
 The integration harness creates a temporary PostgreSQL cluster directly on the
