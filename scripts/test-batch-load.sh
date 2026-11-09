@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v6".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|24' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|25' ]] || fail
 # The run records the file as zmine found it: an absolute path, its size,
 # and its modification time to the second at least; zmine_block_source
 # shows it per block.
@@ -151,7 +151,7 @@ cancel_completed=$(sed -E 's/.*"completed":([0-9]+).*/\1/' <<<"$cancel_summary")
 [[ $(psql -X -Atqc "select count(*) from zmine_import_run where manifest_source = '$work/cancel-manifest.txt'") == "$cancel_completed" ]] || fail
 
 # Category tables. The loads above used the default set.
-[[ $(psql -X -Atqc "select count(*) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 224 ]] || fail
+[[ $(psql -X -Atqc "select count(*) from pg_tables where schemaname = 'public' and tablename not like 'zmine\_%'") == 249 ]] || fail
 [[ $(psql -X -Atqc "select count(*) from entity where pdbid = '1crn'") == 1 ]] || fail
 [[ $(psql -X -Atqc "select count(*) from struct_conn where pdbid = '1crn'") == 3 ]] || fail
 [[ $(psql -X -Atqc "select title is not null from struct where pdbid = '1ubq'") == t ]] || fail

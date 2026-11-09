@@ -13,15 +13,21 @@ the code one by one.
 The catalog is generated from the PDBx/mmCIF dictionary and committed. The
 build uses the committed file and needs neither the dictionary nor Python.
 
-- Dictionary: `mmcif_pdbx.dic` version 5.410.
-- Input file: PDBj's mmJSON rendering of it, `mmcif_pdbx.json.gz`, published
-  under `https://data.pdbj.org/pdbjplus/dictionaries/`. Its SHA-256 is
+- Dictionary: `mmcif_pdbx.dic` version 5.410, 604 categories and 6,766
+  items.
+- Extension: `mmcif_pdbx_vrpt.dic` version 0.071, the validation reports,
+  which adds the 65 `pdbx_vrpt_*` categories and their 553 items
+  ([`VALIDATION_REPORTS.md`](VALIDATION_REPORTS.md)). An extension adds only
+  categories the main dictionary does not define.
+- Input files: PDBj's mmJSON renderings, `mmcif_pdbx.json.gz` and
+  `mmcif_pdbx_vrpt.json.gz`, published under
+  `https://data.pdbj.org/pdbjplus/dictionaries/`. Their SHA-256 are
   recorded at the top of the generated file.
-- Result: 604 categories and 6,766 items.
+- Result: 669 categories and 7,319 items.
 
 ```sh
 python3 tools/catalog/generate_catalog.py /path/to/mmcif_pdbx.json.gz \
-    > src/catalog/generated.zig
+    /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/generated.zig
 ```
 
 `src/catalog/generated.zig` is generated and must not be edited.
@@ -177,6 +183,11 @@ That leaves 224 categories, 149 million rows and 19.3 GiB of the archive's
 them in a selection file. Categories of the dictionary that the archive does
 not use are not in the default set either, so that a default database has no
 table that is always empty; `+*` adds them.
+
+The default set also has 25 validation-report categories, those whose rows
+are per entry, model, or entity, for 249 categories in all. The report's
+per-residue and per-outlier listings are left out by the same rule as the
+eight above ([`VALIDATION_REPORTS.md`](VALIDATION_REPORTS.md#which-categories-are-loaded)).
 
 The list is `src/category/default_set.zig`, generated from survey documents
 and committed:

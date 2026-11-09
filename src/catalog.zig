@@ -12,6 +12,22 @@ const generated = @import("catalog/generated.zig");
 
 pub const dictionary_title = generated.dictionary_title;
 pub const dictionary_version = generated.dictionary_version;
+/// Extension dictionaries, which add categories the main dictionary does
+/// not define (`mmcif_pdbx_vrpt.dic`, the validation reports).
+pub const extensions = generated.extensions;
+
+pub const Extension = struct {
+    title: []const u8,
+    version: []const u8,
+    source_sha256: []const u8,
+};
+
+/// Categories of the validation reports, defined by `mmcif_pdbx_vrpt.dic`.
+pub const validation_prefix = "pdbx_vrpt_";
+
+pub fn isValidationCategory(name: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(name, validation_prefix);
+}
 
 /// How zmine stores an item's values. Dictionary type codes that are not
 /// plain integers, floats, calendar dates, or YES/NO flags are stored as text.

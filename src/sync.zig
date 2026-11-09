@@ -28,6 +28,9 @@ pub const Candidate = struct {
     modified_us: i64,
     /// Named with the extended PDB ID, as in the beta archive.
     extended_name: bool,
+    /// The files a load would merge into the entry (its validation report,
+    /// its plus file), ordered by role and path.
+    extras: []const zmine.postgres.StoredExtra = &.{},
 };
 
 /// The entry ID a file name gives, if the name is that of an entry file:
@@ -168,7 +171,8 @@ pub fn plan(
             }
             const same = known.path != null and std.mem.eql(u8, known.path.?, candidate.path) and
                 known.size != null and known.size.? == @as(i64, @intCast(candidate.size)) and
-                known.modified_us != null and known.modified_us.? == candidate.modified_us;
+                known.modified_us != null and known.modified_us.? == candidate.modified_us and
+                sameExtras(known.extras, candidate.extras);
             change.* = if (same) .unchanged else .update;
             s += 1;
         } else {
@@ -183,6 +187,51 @@ pub fn plan(
     while (s < stored.len) : (s += 1) try noteStoredOnly(allocator, root, stored[s], &removals, &result);
     result.removals = try removals.toOwnedSlice(allocator);
     return result;
+}
+
+fn sameExtras(a: []const zmine.postgres.StoredExtra, b: []const zmine.postgres.StoredExtra) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| if (!left.eql(right)) return false;
+    return true;
+}
+
+/// The files a load of `candidate` would merge into its entry, found the
+/// way `input.zig` finds them.
+fn expectedExtras(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    candidate: Candidate,
+    plus_directory: ?[]const u8,
+    validation_directory: ?[]const u8,
+    want_validation: bool,
+) ![]const zmine.postgres.StoredExtra {
+    var extras: std.ArrayListUnmanaged(zmine.postgres.StoredExtra) = .empty;
+    if (plus_directory) |directory| {
+        const path = try std.fmt.allocPrint(arena, "{s}/{s}-plus.json.gz", .{ directory, candidate.key });
+        if (try statExtra(arena, io, path, "plus")) |extra| try extras.append(arena, extra);
+    }
+    if (want_validation) {
+        const ids = try pdb_id.fromName(arena, candidate.key);
+        if (try input.validationPathAlloc(arena, io, candidate.path, ids.key, ids.extended, validation_directory)) |path| {
+            if (try statExtra(arena, io, path, "validation")) |extra| try extras.append(arena, extra);
+        }
+    }
+    std.mem.sort(zmine.postgres.StoredExtra, extras.items, {}, zmine.postgres.StoredExtra.lessThan);
+    return extras.items;
+}
+
+fn statExtra(arena: std.mem.Allocator, io: std.Io, path: []const u8, role: []const u8) !?zmine.postgres.StoredExtra {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound, error.NotDir => return null,
+        else => return err,
+    };
+    if (stat.kind != .file) return null;
+    return .{
+        .role = role,
+        .path = try input.absolutePath(arena, io, path),
+        .size = std.math.cast(i64, stat.size) orelse return error.ValueOutOfRange,
+        .modified_us = try zmine.postgres.microseconds(stat.mtime.nanoseconds),
+    };
 }
 
 fn noteStoredOnly(
@@ -213,6 +262,7 @@ pub const Request = struct {
     keep_removed: bool,
     allow_many_removals: bool,
     plus_directory: ?[]const u8,
+    validation_directory: ?[]const u8,
 };
 
 pub const Exit = struct {
@@ -312,6 +362,12 @@ pub fn run(
         return Exit.input_error;
     }
 
+    const want_validation = selection.hasValidation();
+    if (want_validation or request.plus_directory != null) {
+        for (found.candidates) |*candidate| {
+            candidate.extras = try expectedExtras(arena, io, candidate.*, request.plus_directory, request.validation_directory, want_validation);
+        }
+    }
     const stored = try zmine.postgres.storedSourcesAlloc(arena, conn);
     const the_plan = try plan(arena, root, found.candidates, stored);
     const removal_count = if (request.keep_removed) 0 else the_plan.removals.len;
@@ -411,6 +467,7 @@ pub fn run(
         const pipeline = try batch.Pipeline.init(gpa, io, entries.items, request.jobs, .{
             .ingest = .{ .categories = selection, .layout = .entry },
             .plus_directory = request.plus_directory,
+            .validation_directory = request.validation_directory,
         });
         defer pipeline.deinit();
 
@@ -553,6 +610,7 @@ fn loadOne(
                 .read => "the file could not be read",
                 .decompress => "the file is not a complete gzip file",
                 .plus => "its plus file could not be added",
+                .validation => "its validation report could not be added",
                 .memory => "zmine ran out of memory",
             };
             return .{

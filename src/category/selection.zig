@@ -128,13 +128,84 @@ pub const Selection = struct {
     /// archive, without the per-atom and per-residue listings and the
     /// per-entry copies of chemical components. The list is generated from
     /// a survey; see `default_set.zig`.
+    ///
+    /// It also has the validation-report categories whose rows are per
+    /// entry, model, or entity (`validation_default`); the report's
+    /// per-residue, per-outlier, per-shift, and graph-point listings are
+    /// loaded on request, as the archive's per-residue listings are.
     pub const default: Selection = blk: {
         @setEvalBranchQuota(1_000_000);
         var selection: Selection = none;
         for (default_set.names) |name| selection.add(name) catch unreachable;
+        for (validation_default) |name| selection.add(name) catch unreachable;
         break :blk selection;
     };
+
+    /// Whether any validation-report category is selected.
+    pub fn hasValidation(self: *const Selection) bool {
+        for (catalog.categories, 0..) |category, index| {
+            if (self.contains(index) and catalog.isValidationCategory(category.name)) return true;
+        }
+        return false;
+    }
+
+    /// This selection without the categories that are not validation-report
+    /// categories.
+    pub fn validationOnly(self: *const Selection) Selection {
+        var result = self.*;
+        for (catalog.categories, 0..) |category, index| {
+            if (!catalog.isValidationCategory(category.name)) result.included.unset(index);
+        }
+        return result;
+    }
 };
+
+/// The validation-report categories of the default set, in name order.
+/// Handwritten: the validation reports were not part of the survey that
+/// `default_set.zig` was generated from.
+pub const validation_default = [_][]const u8{
+    "pdbx_vrpt_asym",
+    "pdbx_vrpt_database",
+    "pdbx_vrpt_dihedralangle_violation_ensemble_summary",
+    "pdbx_vrpt_dihedralangle_violation_model_summary",
+    "pdbx_vrpt_dihedralangle_violations_summary",
+    "pdbx_vrpt_distance_violation_model_summary",
+    "pdbx_vrpt_distance_violation_summary",
+    "pdbx_vrpt_distance_violations_ensemble_summary",
+    "pdbx_vrpt_em_details",
+    "pdbx_vrpt_entity",
+    "pdbx_vrpt_exptl",
+    "pdbx_vrpt_model_list",
+    "pdbx_vrpt_percentile_conditions",
+    "pdbx_vrpt_percentile_entity_view",
+    "pdbx_vrpt_percentile_list",
+    "pdbx_vrpt_percentile_type",
+    "pdbx_vrpt_restraint_summary",
+    "pdbx_vrpt_software",
+    "pdbx_vrpt_summary",
+    "pdbx_vrpt_summary_diffraction",
+    "pdbx_vrpt_summary_em",
+    "pdbx_vrpt_summary_entity_fit_to_map",
+    "pdbx_vrpt_summary_entity_geometry",
+    "pdbx_vrpt_summary_geometry",
+    "pdbx_vrpt_summary_nmr",
+};
+
+test "the validation part of the default set" {
+    for (validation_default, 0..) |name, position| {
+        try std.testing.expect(catalog.isValidationCategory(name));
+        try std.testing.expect(Selection.default.contains(catalog.findCategoryIndex(name).?));
+        if (position != 0) {
+            try std.testing.expectEqual(std.math.Order.lt, std.mem.order(u8, validation_default[position - 1], name));
+        }
+    }
+    try std.testing.expect(!Selection.default.contains(catalog.findCategoryIndex("pdbx_vrpt_model_instance").?));
+    try std.testing.expect(Selection.default.hasValidation());
+    try std.testing.expect(!Selection.none.hasValidation());
+    const only = Selection.default.validationOnly();
+    try std.testing.expectEqual(validation_default.len, only.count());
+    try std.testing.expect(!only.contains(catalog.findCategoryIndex("entity").?));
+}
 
 test "everything selects each category except the summarized ones" {
     const selection = Selection.everything();
@@ -145,7 +216,7 @@ test "everything selects each category except the summarized ones" {
 }
 
 test "the default set is the surveyed categories without the excluded ones" {
-    try std.testing.expectEqual(default_set.names.len, Selection.default.count());
+    try std.testing.expectEqual(default_set.names.len + validation_default.len, Selection.default.count());
     try std.testing.expectEqual(default_set.occurring_count, default_set.names.len + default_set.excluded.len);
     try std.testing.expectEqualStrings(catalog.dictionary_version, default_set.dictionary_version);
     for (default_set.excluded) |name| {

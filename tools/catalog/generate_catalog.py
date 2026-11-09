@@ -8,7 +8,11 @@ the column type zmine stores it as. The generator is a maintenance tool: the
 committed output is what the build uses.
 
     python3 tools/catalog/generate_catalog.py DICTIONARY.json.gz \
-        > src/catalog/generated.zig
+        [EXTENSION.json.gz ...] > src/catalog/generated.zig
+
+An extension dictionary, such as ``mmcif_pdbx_vrpt.dic`` for the validation
+reports, adds the categories that the main dictionary does not define. Its
+definitions of categories the main dictionary has are ignored.
 """
 
 from __future__ import annotations
@@ -92,7 +96,9 @@ def build(block: dict) -> tuple[list[dict], dict]:
             continue
         own_name = frame_name[len("save_") :]
         type_code = frame.get("item_type", {}).get("code", [None])[0]
-        names = item["name"]
+        # A frame that defines a single item may leave its name to the
+        # frame name (mmcif_pdbx_vrpt.dic does).
+        names = item.get("name") or [own_name]
         # Some frames omit category_id; the item name always carries it.
         category_ids = item.get("category_id") or [
             name.lstrip("_").split(".", 1)[0] for name in names
@@ -187,7 +193,12 @@ def build(block: dict) -> tuple[list[dict], dict]:
 
 
 def emit(
-    block: dict, digest: str, source_name: str, categories: list[dict], stats: dict
+    block: dict,
+    digest: str,
+    source_name: str,
+    extensions: list[tuple[dict, str, str]],
+    categories: list[dict],
+    stats: dict,
 ) -> str:
     dictionary = block["dictionary"]
     lines = [
@@ -195,12 +206,27 @@ def emit(
         "//!",
         f"//! Source: {source_name}",
         f"//! SHA-256: {digest}",
+    ]
+    for _, extension_digest, extension_name in extensions:
+        lines.append(f"//! Extension: {extension_name}")
+        lines.append(f"//! SHA-256: {extension_digest}")
+    lines += [
         "",
         'const catalog = @import("../catalog.zig");',
         "",
         f"pub const dictionary_title = {zig_string(dictionary['title'][0])};",
         f"pub const dictionary_version = {zig_string(dictionary['version'][0])};",
         f"pub const source_sha256 = {zig_string(digest)};",
+        "/// Extension dictionaries and their versions; they add only categories",
+        "/// the main dictionary does not define.",
+        "pub const extensions = [_]catalog.Extension{",
+        *[
+            f"    .{{ .title = {zig_string(extension['dictionary']['title'][0])}, "
+            f".version = {zig_string(extension['dictionary']['version'][0])}, "
+            f".source_sha256 = {zig_string(extension_digest)} }},"
+            for extension, extension_digest, _ in extensions
+        ],
+        "};",
         f"pub const category_count = {stats['categories']};",
         f"pub const item_count = {stats['items']};",
         "",
@@ -233,12 +259,24 @@ def emit(
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         raise SystemExit(__doc__)
     path = Path(sys.argv[1])
     block, digest = load(path)
     categories, stats = build(block)
-    sys.stdout.write(emit(block, digest, path.name, categories, stats))
+    extensions = []
+    known = {category["name"].lower() for category in categories}
+    for extension_path in map(Path, sys.argv[2:]):
+        extension, extension_digest = load(extension_path)
+        extension_categories, _ = build(extension)
+        added = [c for c in extension_categories if c["name"].lower() not in known]
+        known.update(category["name"].lower() for category in added)
+        categories.extend(added)
+        extensions.append((extension, extension_digest, extension_path.name))
+    categories.sort(key=lambda category: category["name"].lower())
+    stats["categories"] = len(categories)
+    stats["items"] = sum(len(category["items"]) for category in categories)
+    sys.stdout.write(emit(block, digest, path.name, extensions, categories, stats))
     print(
         f"{stats['categories']} categories, {stats['items']} items, "
         f"{stats['untyped']} items without a declared type",

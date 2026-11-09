@@ -59,15 +59,32 @@ pub const SourceFile = struct {
     modified_ns: i96,
 };
 
+/// A file whose rows a file adapter added to a block of the results.
+pub const ExtraFile = struct {
+    role: Role,
+    /// Absolute and lexically normalized.
+    path: []u8,
+    size: u64,
+    /// Modification time, nanoseconds since the Unix epoch.
+    modified_ns: i96,
+
+    pub const Role = enum { plus, validation };
+};
+
 pub const Results = struct {
     allocator: std.mem.Allocator,
     blocks: []BlockResult,
     /// Set by a file adapter; null for results read from memory. Owned by
     /// `allocator`.
     file: ?SourceFile = null,
+    /// Files merged into the blocks, in the order they were read. Owned by
+    /// `allocator`.
+    extra_files: []ExtraFile = &.{},
 
     pub fn deinit(self: *Results) void {
         if (self.file) |file| self.allocator.free(file.path);
+        for (self.extra_files) |extra| self.allocator.free(extra.path);
+        self.allocator.free(self.extra_files);
         for (self.blocks) |*block| block.deinit();
         self.allocator.free(self.blocks);
         self.* = undefined;
