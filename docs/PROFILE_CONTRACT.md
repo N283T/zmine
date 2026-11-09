@@ -54,7 +54,7 @@ The current code has two explicit provisional profiles. Each fixes a layout
 | Dimension | Resolved value |
 | --- | --- |
 | source records | none of its own; source categories are loaded as category tables |
-| category tables | the default set of 224 categories, or what a selection file makes of it |
+| category tables | the default set of 249 categories, or what a selection file makes of it |
 | derived inputs | the 36 items of `atom_site`, `atom_site_anisotrop`, `entity`, `struct_asym`, `entity_poly_seq`, the two unobserved/zero-occupancy declarations, `pdbx_struct_assembly`, and `pdbx_struct_assembly_gen` that the structure summaries read |
 | derived records | the entry, chain, entity, assembly, and element summaries of [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md), at definition version 1 |
 | raw `atom_site` rows | omitted |

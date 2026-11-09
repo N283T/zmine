@@ -12,7 +12,7 @@ is a standalone-first member of the
 > category loading with user selection, the second goal below, works end to
 > end: the categories named in a selection file are read and typed from a
 > dictionary-derived catalog and loaded into one table each, and without such
-> a file a default set of 224 categories is loaded. A full PDB mirror loads
+> a file a default set of 249 categories is loaded. A full PDB mirror loads
 > with that default set in about 23 minutes. The chemistry reference data
 > (CCD, BIRD, component models) loads into its own schema with canonical
 > SMILES from `ccd2rdmol` (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
@@ -94,6 +94,7 @@ load every category.
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
 - [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
+- [Validation reports](docs/VALIDATION_REPORTS.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
 - [Session handoff](docs/SESSION_HANDOFF.md)

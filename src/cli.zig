@@ -33,6 +33,9 @@ pub const Request = struct {
     /// Directory of mmJSON plus files whose selected categories are added
     /// to each entry.
     plus_directory: ?[]const u8 = null,
+    /// Directory of validation reports whose selected categories are added
+    /// to each entry.
+    validation_directory: ?[]const u8 = null,
 };
 
 pub const ProfileShow = struct {
@@ -60,6 +63,7 @@ pub const SyncRequest = struct {
     categories_path: ?[]const u8 = null,
     schema: ?[]const u8 = null,
     plus_directory: ?[]const u8 = null,
+    validation_directory: ?[]const u8 = null,
     dry_run: bool = false,
     json: bool = false,
     keep_removed: bool = false,
@@ -96,6 +100,7 @@ pub const ArgumentFailure = struct {
         categories_require_load,
         schema_requires_load,
         plus_requires_load,
+        validation_requires_load,
         survey_requires_manifest,
     },
     value: ?[]const u8 = null,
@@ -207,6 +212,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     var categories_path: ?[]const u8 = null;
     var schema: ?[]const u8 = null;
     var plus_directory: ?[]const u8 = null;
+    var validation_directory: ?[]const u8 = null;
     var index: usize = 1;
     while (index < args.len) {
         const option = args[index];
@@ -237,6 +243,7 @@ pub fn parse(args: []const []const u8) ParseResult {
             !std.mem.eql(u8, option, "--categories") and
             !std.mem.eql(u8, option, "--schema") and
             !std.mem.eql(u8, option, "--plus") and
+            !std.mem.eql(u8, option, "--validation") and
             !std.mem.eql(u8, option, "--on-conflict"))
         {
             return .{ .failure = .{ .kind = .unknown_argument, .value = option } };
@@ -269,6 +276,9 @@ pub fn parse(args: []const []const u8) ParseResult {
         } else if (std.mem.eql(u8, option, "--plus")) {
             if (plus_directory != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             plus_directory = value;
+        } else if (std.mem.eql(u8, option, "--validation")) {
+            if (validation_directory != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
+            validation_directory = value;
         } else {
             if (on_conflict != null) return .{ .failure = .{ .kind = .duplicate_option, .value = option } };
             on_conflict = if (std.mem.eql(u8, value, "error"))
@@ -308,6 +318,9 @@ pub fn parse(args: []const []const u8) ParseResult {
     if (command == .inspect and plus_directory != null) {
         return .{ .failure = .{ .kind = .plus_requires_load } };
     }
+    if (command == .inspect and validation_directory != null) {
+        return .{ .failure = .{ .kind = .validation_requires_load } };
+    }
     if (manifest == null and path == null) return .{ .failure = .{ .kind = .missing_path } };
     const request: Request = .{
         .input = if (manifest) |manifest_path| .{ .manifest = manifest_path } else .{ .path = path.? },
@@ -318,6 +331,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         .categories_path = categories_path,
         .schema = schema,
         .plus_directory = plus_directory,
+        .validation_directory = validation_directory,
     };
     return .{ .command = switch (command) {
         .inspect => .{ .inspect = request },
@@ -443,7 +457,7 @@ fn parseSync(args: []const []const u8) ParseResult {
 
         const valued = std.mem.eql(u8, argument, "--jobs") or std.mem.eql(u8, argument, "--profile") or
             std.mem.eql(u8, argument, "--categories") or std.mem.eql(u8, argument, "--schema") or
-            std.mem.eql(u8, argument, "--plus");
+            std.mem.eql(u8, argument, "--plus") or std.mem.eql(u8, argument, "--validation");
         if (!valued) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
         if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
         index += 1;
@@ -463,8 +477,10 @@ fn parseSync(args: []const []const u8) ParseResult {
                 &request.categories_path
             else if (std.mem.eql(u8, argument, "--schema"))
                 &request.schema
+            else if (std.mem.eql(u8, argument, "--plus"))
+                &request.plus_directory
             else
-                &request.plus_directory;
+                &request.validation_directory;
             if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
             field.* = value;
         }

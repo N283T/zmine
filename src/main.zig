@@ -20,17 +20,18 @@ const usage =
     \\  zmine [--help | --version]
     \\  zmine inspect PATH [--profile NAME]
     \\  zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME]
-    \\      [--plus DIR] [--on-conflict error|replace|sync]
+    \\      [--plus DIR] [--validation DIR] [--on-conflict error|replace|sync]
     \\  zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
-    \\      [--categories FILE] [--schema NAME] [--plus DIR]
+    \\      [--categories FILE] [--schema NAME] [--plus DIR] [--validation DIR]
     \\      [--on-conflict error|replace|sync]
     \\  zmine import-smiles FILE [--schema NAME]
     \\  zmine import-sifts DIR [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
     \\  zmine sync DIR [--dry-run] [--json] [--jobs N] [--schema NAME]
-    \\      [--categories FILE] [--plus DIR] [--keep-removed] [--allow-many-removals]
+    \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
+    \\      [--allow-many-removals]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -46,6 +47,9 @@ const usage =
     \\                   (chem only: write changed blocks, delete vanished ones)
     \\  --categories F   Load the mmCIF categories selected in F as tables; one
     \\                   +NAME or -NAME per line, +* and -* for all
+    \\  --validation DIR Add the selected pdbx_vrpt_* categories of each entry's
+    \\                   validation report under DIR (a report next to a beta-archive
+    \\                   entry file is found without it)
     \\  --plus DIR       Add the selected categories of DIR/ID-plus.json.gz, a
     \\                   PDBj mmJSON plus file, to each entry
     \\  import-smiles    Replace a chem schema's canonical SMILES with the records
@@ -175,6 +179,7 @@ fn runSync(init: std.process.Init, request: cli.SyncRequest) !u8 {
         .keep_removed = request.keep_removed,
         .allow_many_removals = request.allow_many_removals,
         .plus_directory = request.plus_directory,
+        .validation_directory = request.validation_directory,
     }, &selection) catch |err| {
         try writeDatabaseFailure(init.io, request.root, err, &conn);
         return if (err == error.PG) Exit.database_error else Exit.internal;
@@ -220,7 +225,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
         .exit_code => |code| return code,
     };
     return switch (request.input) {
-        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection, request.schema, request.plus_directory),
+        .path => |path| runLoadPath(init, path, request.profile_name, request.on_conflict, &selection, request.schema, .{ .plus = request.plus_directory, .validation = request.validation_directory }),
         .manifest => |manifest| runLoadBatch(
             init,
             manifest,
@@ -230,7 +235,7 @@ fn runLoad(init: std.process.Init, request: cli.Request) !u8 {
             request.on_conflict,
             &selection,
             request.schema,
-            request.plus_directory,
+            .{ .plus = request.plus_directory, .validation = request.validation_directory },
         ),
     };
 }
@@ -528,6 +533,12 @@ fn ensureProfile(init: std.process.Init, name: []const u8) !bool {
     return true;
 }
 
+/// Directories of files whose categories are added to each entry.
+const Supplements = struct {
+    plus: ?[]const u8,
+    validation: ?[]const u8,
+};
+
 fn runLoadPath(
     init: std.process.Init,
     path: []const u8,
@@ -535,12 +546,13 @@ fn runLoadPath(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
     schema: ?[]const u8,
-    plus_directory: ?[]const u8,
+    supplements: Supplements,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var results = switch (try tryResults(init, path, .{
         .ingest = .{ .categories = selection, .layout = layout },
-        .plus_directory = plus_directory,
+        .plus_directory = supplements.plus,
+        .validation_directory = supplements.validation,
     })) {
         .results => |value| value,
         .exit_code => |code| return code,
@@ -697,7 +709,7 @@ fn runLoadBatch(
     conflict_policy: cli.ConflictPolicy,
     selection: *const Selection,
     schema: ?[]const u8,
-    plus_directory: ?[]const u8,
+    supplements: Supplements,
 ) !u8 {
     const layout = (profile.resolve(profile_name) catch unreachable).layout;
     var cancellation = cancel.Guard.install();
@@ -764,7 +776,8 @@ fn runLoadBatch(
 
     const pipeline = batch.Pipeline.init(init.gpa, init.io, manifest.entries, jobs, .{
         .ingest = .{ .categories = selection, .layout = layout },
-        .plus_directory = plus_directory,
+        .plus_directory = supplements.plus,
+        .validation_directory = supplements.validation,
     }) catch |err| {
         try writeInternalFailure(init.io, err);
         summary.internal_failed = manifest.entries.len;
@@ -1152,12 +1165,13 @@ fn tryResults(init: std.process.Init, path: []const u8, options: input.Options) 
                     try writeInternalFailure(init.io, failure.reason);
                     return .{ .exit_code = Exit.internal };
                 },
-                .open, .read, .decompress, .plus => {
+                .open, .read, .decompress, .plus, .validation => {
                     const stage = switch (failure.stage) {
                         .open => "open",
                         .read => "read",
                         .decompress => "decompress",
                         .plus => "plus",
+                        .validation => "validation",
                         .memory => unreachable,
                     };
                     const message = try std.fmt.allocPrint(
@@ -1268,6 +1282,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .categories_require_load => "error: --categories is only valid with load and profile show\n",
         .schema_requires_load => "error: --schema is only valid with load\n",
         .plus_requires_load => "error: --plus is only valid with load\n",
+        .validation_requires_load => "error: --validation is only valid with load\n",
         .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
     };
     try writeStderr(io, message);
@@ -1300,6 +1315,7 @@ fn writeBatchInputFailure(
         .read => "read",
         .decompress => "decompress",
         .plus => "plus",
+        .validation => "validation",
         .memory => "internal",
     };
     const message = try std.fmt.allocPrint(

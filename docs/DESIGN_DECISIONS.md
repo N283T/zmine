@@ -152,6 +152,14 @@ archives hold an entry; entries loaded from outside the folder are never
 removed; and a run that would remove more than a twentieth of the folder's
 entries stops unless told otherwise.
 
+Validation reports (schema version 25,
+[`VALIDATION_REPORTS.md`](VALIDATION_REPORTS.md)) were added the same night.
+Decided then, open to review: the `pdbx_vrpt_*` categories come from
+`mmcif_pdbx_vrpt.dic` as a catalog extension and are merged into the
+entry's block and schema, not a schema of their own as in Mine; the
+default set gains the 25 per-entry, per-model, and per-entity report
+categories.
+
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. Since schema version 15
 that identity is stored as `pdbid`, the name in lower case, which is the

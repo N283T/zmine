@@ -84,7 +84,7 @@ not include it.
 The default set is the 224 categories that occur in the PDB archive without
 the eight listed in [`CATALOG.md`](CATALOG.md#default-set), which are
 per-atom or per-residue listings and copies of chemical component
-definitions. `zmine profile show` prints it. A category of the eight is
+definitions, and 25 validation-report categories, 249 in all. `zmine profile show` prints it. A category of the eight is
 loaded by adding it, for example `+pdbx_poly_seq_scheme`.
 
 A file that cannot be read is an input error (exit 3). A line without a sign
@@ -147,6 +147,15 @@ does not. A file that
 cannot be read exits 3; a missing or unknown header, a malformed record, or
 a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
 that is not a chem layout exits 5 with `LayoutMismatch`.
+
+## Validation reports
+
+`load --validation DIR` and `sync --validation DIR` add the selected
+`pdbx_vrpt_*` categories of each entry's validation report found under
+`DIR`; a report next to a beta-archive entry file is added without the
+option. Where reports are looked for, which categories are taken, and how
+a failure is reported (stage `validation`) are in
+[`VALIDATION_REPORTS.md`](VALIDATION_REPORTS.md).
 
 ## Plus files
 

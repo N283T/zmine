@@ -26,7 +26,7 @@ const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 24;
+pub const schema_version: i64 = 25;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -189,6 +189,14 @@ const lifecycle_head_sql =
 ;
 
 const summary_schema_sql =
+    \\create table if not exists zmine_import_run_file (
+    \\    run_id bigint not null references zmine_import_run(run_id) on delete cascade,
+    \\    role text not null check (role in ('plus', 'validation')),
+    \\    path text not null check (path like '/%'),
+    \\    size bigint not null check (size >= 0),
+    \\    modified_at timestamptz not null,
+    \\    primary key (run_id, role, path)
+    \\);
     \\create table if not exists zmine_sync_run (
     \\    sync_id bigint generated always as identity primary key,
     \\    root text not null check (root like '/%'),
@@ -476,6 +484,7 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_import_run_block;
     \\drop view if exists zmine_chain_completeness;
     \\drop view if exists zmine_composition_summary;
+    \\drop table if exists zmine_import_run_file;
     \\drop table if exists zmine_sync_change;
     \\drop table if exists zmine_sync_run;
     \\drop table if exists zmine_atom_site_element;
@@ -1031,6 +1040,19 @@ pub fn importResults(
     try pinTargetSchema(conn);
     try requireSchema(conn, layout, categories);
     const run_id = try insertImportRun(conn, options, results.file, resolved_profile_json, results.blocks.len);
+    for (results.extra_files) |extra| {
+        if (layout != .entry) return error.ExtraFilesRequireEntryLayout;
+        _ = try conn.exec(
+            \\insert into zmine_import_run_file (run_id, role, path, size, modified_at)
+            \\values ($1, $2, $3, $4, timestamptz 'epoch' + $5::bigint * interval '1 microsecond')
+        , .{
+            run_id,
+            @as([]const u8, @tagName(extra.role)),
+            @as([]const u8, extra.path),
+            try toI64(extra.size),
+            try microseconds(extra.modified_ns),
+        });
+    }
     const warning_count = try copyImportWarnings(conn, layout, run_id, options.warnings, results);
     var receipt: ImportReceipt = .{ .run_id = run_id, .blocks_loaded = 0, .warnings = warning_count };
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1182,6 +1204,29 @@ pub const StoredSource = struct {
     size: ?i64,
     /// Microseconds since the Unix epoch.
     modified_us: ?i64,
+    /// The files merged into the block, ordered by role and path.
+    extras: []const StoredExtra = &.{},
+};
+
+/// A file merged into a block (`zmine_import_run_file`).
+pub const StoredExtra = struct {
+    role: []const u8,
+    path: []const u8,
+    size: i64,
+    modified_us: i64,
+
+    pub fn eql(a: StoredExtra, b: StoredExtra) bool {
+        return std.mem.eql(u8, a.role, b.role) and std.mem.eql(u8, a.path, b.path) and
+            a.size == b.size and a.modified_us == b.modified_us;
+    }
+
+    pub fn lessThan(_: void, a: StoredExtra, b: StoredExtra) bool {
+        return switch (std.mem.order(u8, a.role, b.role)) {
+            .lt => true,
+            .gt => false,
+            .eq => std.mem.lessThan(u8, a.path, b.path),
+        };
+    }
 };
 
 /// Every live block of the entry layout in the target schema, ordered by
@@ -1204,6 +1249,34 @@ pub fn storedSourcesAlloc(allocator: std.mem.Allocator, conn: *pg.Conn) ![]Store
             .modified_us = try row.get(?i64, 3),
         });
     }
+    // The merged files, in the same key order.
+    var files = try conn.query(
+        \\select b.pdbid, f.role, f.path, f.size,
+        \\    (extract(epoch from f.modified_at) * 1000000)::bigint
+        \\from zmine_block b
+        \\join zmine_import_run_file f on f.run_id = b.current_run_id
+        \\order by b.pdbid collate "C", f.role collate "C", f.path collate "C"
+    , .{});
+    defer files.deinit();
+    var extras: std.ArrayListUnmanaged(StoredExtra) = .empty;
+    var position: usize = 0;
+    var current: ?usize = null;
+    while (try files.next()) |row| {
+        const key = try row.get([]const u8, 0);
+        if (current == null or !std.mem.eql(u8, list.items[current.?].key, key)) {
+            if (current) |index| list.items[index].extras = try extras.toOwnedSlice(allocator);
+            while (position < list.items.len and !std.mem.eql(u8, list.items[position].key, key)) position += 1;
+            if (position == list.items.len) return error.InconsistentSourceOrder;
+            current = position;
+        }
+        try extras.append(allocator, .{
+            .role = try allocator.dupe(u8, try row.get([]const u8, 1)),
+            .path = try allocator.dupe(u8, try row.get([]const u8, 2)),
+            .size = try row.get(i64, 3),
+            .modified_us = try row.get(i64, 4),
+        });
+    }
+    if (current) |index| list.items[index].extras = try extras.toOwnedSlice(allocator);
     return list.toOwnedSlice(allocator);
 }
 
@@ -1333,6 +1406,12 @@ fn copyBlockRecords(
     try copyCategoryTables(conn, layout, block);
 }
 
+/// PostgreSQL keeps microseconds; a modification time is truncated toward
+/// negative infinity to them.
+pub fn microseconds(ns: i96) !i64 {
+    return std.math.cast(i64, @divFloor(ns, std.time.ns_per_us)) orelse error.ValueOutOfRange;
+}
+
 fn insertImportRun(
     conn: *pg.Conn,
     options: ImportOptions,
@@ -1340,12 +1419,7 @@ fn insertImportRun(
     resolved_profile_json: []const u8,
     block_count: usize,
 ) !i64 {
-    // PostgreSQL keeps microseconds; the modification time is truncated
-    // toward negative infinity to them.
-    const modified_us: ?i64 = if (file) |known|
-        std.math.cast(i64, @divFloor(known.modified_ns, std.time.ns_per_us)) orelse return error.ValueOutOfRange
-    else
-        null;
+    const modified_us: ?i64 = if (file) |known| try microseconds(known.modified_ns) else null;
     const size: ?i64 = if (file) |known| try toI64(known.size) else null;
     const path: ?[]const u8 = if (file) |known| known.path else null;
     const input_ordinal: ?i64 = if (options.input_ordinal) |ordinal|
@@ -1454,7 +1528,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_atom_site_summary', 'zmine_chain_summary',
         \\        'zmine_entity_summary', 'zmine_assembly_summary',
         \\        'zmine_assembly_entity', 'zmine_atom_site_element',
-        \\        'zmine_sync_run', 'zmine_sync_change',
+        \\        'zmine_sync_run', 'zmine_sync_change', 'zmine_import_run_file',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
         \\        'zmine_chem_smiles_import', 'zmine_chem_smiles', 'zmine_chem_mol'
@@ -1473,10 +1547,10 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 }
 
 /// Every zmine table of a layout is counted: an entry layout has the five
-/// lifecycle, six summary, and two sync tables, a chem layout the lifecycle
-/// and two SMILES tables.
+/// lifecycle, six summary, two sync tables, and `zmine_import_run_file`, a
+/// chem layout the lifecycle and two SMILES tables.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 7;
+    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 7;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1490,6 +1564,7 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_atom_site_element'),
         \\        to_regclass('zmine_sync_run'),
         \\        to_regclass('zmine_sync_change'),
+        \\        to_regclass('zmine_import_run_file'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
@@ -1507,6 +1582,7 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_atom_site_element'),
         \\        to_regclass('zmine_sync_run'),
         \\        to_regclass('zmine_sync_change'),
+        \\        to_regclass('zmine_import_run_file'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),

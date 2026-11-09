@@ -6,7 +6,8 @@ const zmine = @import("zmine");
 pub const Failure = struct {
     /// `plus` is any failure of the entry's plus file: reading it, a
     /// malformed document, or a category the entry already has.
-    stage: enum { open, read, decompress, memory, plus },
+    /// `validation` is the same for its validation report.
+    stage: enum { open, read, decompress, memory, plus, validation },
     reason: anyerror,
 };
 
@@ -16,6 +17,10 @@ pub const Options = struct {
     /// categories are added to the block of the same key. A block without
     /// such a file is left as it is.
     plus_directory: ?[]const u8 = null,
+    /// Directory of validation reports in the archive's layout, searched as
+    /// `validationPathAlloc` describes. A report next to a beta-archive
+    /// entry file is found without it.
+    validation_directory: ?[]const u8 = null,
 };
 
 /// Largest plus file read, decompressed.
@@ -36,26 +41,174 @@ pub fn ingestPath(
     options: Options,
 ) Result {
     var result = ingestEntry(allocator, io, path, options.ingest);
-    const directory = options.plus_directory orelse return result;
     const selection = options.ingest.categories orelse return result;
+    const wants_validation = selection.hasValidation();
+    if (options.plus_directory == null and !wants_validation) return result;
     switch (result) {
         .outcome => |*outcome| switch (outcome.*) {
             .results => |*results| {
+                var extras: std.ArrayListUnmanaged(zmine.ingest.ExtraFile) = .empty;
                 for (results.blocks) |*block| {
-                    addPlus(allocator, io, directory, selection, block) catch |err| {
+                    var stage: @FieldType(Failure, "stage") = .plus;
+                    addSupplements(allocator, io, path, options, selection, wants_validation, block, &extras, &stage) catch |err| {
+                        for (extras.items) |extra| allocator.free(extra.path);
+                        extras.deinit(allocator);
                         results.deinit();
                         return .{ .failure = .{
-                            .stage = if (err == error.OutOfMemory) .memory else .plus,
+                            .stage = if (err == error.OutOfMemory) .memory else stage,
                             .reason = err,
                         } };
                     };
                 }
+                results.extra_files = extras.toOwnedSlice(allocator) catch |err| {
+                    for (extras.items) |extra| allocator.free(extra.path);
+                    extras.deinit(allocator);
+                    results.deinit();
+                    return .{ .failure = .{ .stage = .memory, .reason = err } };
+                };
             },
             else => {},
         },
         .failure => {},
     }
     return result;
+}
+
+fn addSupplements(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    entry_path: []const u8,
+    options: Options,
+    selection: *const zmine.category.Selection,
+    wants_validation: bool,
+    block: *zmine.ingest.BlockResult,
+    extras: *std.ArrayListUnmanaged(zmine.ingest.ExtraFile),
+    stage: *@FieldType(Failure, "stage"),
+) !void {
+    if (options.plus_directory) |directory| {
+        stage.* = .plus;
+        try addPlus(allocator, io, directory, selection, block, extras);
+    }
+    if (wants_validation) {
+        stage.* = .validation;
+        try addValidation(allocator, io, entry_path, options.validation_directory, selection, block, extras);
+    }
+}
+
+/// Stat an opened supplementary file and record it.
+fn recordExtra(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    file: std.Io.File,
+    path: []const u8,
+    role: zmine.ingest.ExtraFile.Role,
+    extras: *std.ArrayListUnmanaged(zmine.ingest.ExtraFile),
+) !void {
+    const stat = try file.stat(io);
+    const absolute = try absolutePath(allocator, io, path);
+    errdefer allocator.free(absolute);
+    try extras.append(allocator, .{ .role = role, .path = absolute, .size = stat.size, .modified_ns = stat.mtime.nanoseconds });
+}
+
+/// The two characters of a PDB ID before its last one, which name the
+/// archive's subdirectory of the entry (`cr` for `1crn` and `pdb_00001crn`).
+pub fn hashOf(id: []const u8) ?[]const u8 {
+    if (id.len < 4) return null;
+    return id[id.len - 3 .. id.len - 1];
+}
+
+/// The validation report of an entry, if one exists where the archives put
+/// it, else null. Looked for, in this order:
+///
+/// 1. next to a beta-archive entry file, which is in a `structures`
+///    directory: `../validation_reports/EXT_validation.cif.gz`;
+/// 2. in `directory`, laid out as the current archive's validation reports,
+///    `HASH/KEY/KEY_validation.cif.gz`;
+/// 3. in `directory`, laid out as the beta archive's entries,
+///    `HASH/EXT/validation_reports/EXT_validation.cif.gz`.
+///
+/// KEY is the entry key and EXT the extended PDB ID.
+pub fn validationPathAlloc(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    entry_path: []const u8,
+    key: []const u8,
+    extended: ?[]const u8,
+    directory: ?[]const u8,
+) !?[]u8 {
+    var candidates: [3]?[]u8 = .{ null, null, null };
+    defer for (candidates) |candidate| if (candidate) |path| allocator.free(path);
+    if (extended) |ext| {
+        if (std.fs.path.dirname(entry_path)) |parent| {
+            if (std.mem.eql(u8, std.fs.path.basename(parent), "structures")) {
+                const entry_dir = std.fs.path.dirname(parent) orelse ".";
+                candidates[0] = try std.fmt.allocPrint(allocator, "{s}/validation_reports/{s}_validation.cif.gz", .{ entry_dir, ext });
+            }
+        }
+    }
+    if (directory) |dir| {
+        if (hashOf(key)) |hash| {
+            candidates[1] = try std.fmt.allocPrint(allocator, "{s}/{s}/{s}/{s}_validation.cif.gz", .{ dir, hash, key, key });
+        }
+        if (extended) |ext| {
+            if (hashOf(ext)) |hash| {
+                candidates[2] = try std.fmt.allocPrint(allocator, "{s}/{s}/{s}/validation_reports/{s}_validation.cif.gz", .{ dir, hash, ext, ext });
+            }
+        }
+    }
+    for (&candidates) |*candidate| {
+        const path = candidate.* orelse continue;
+        const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound, error.NotDir => continue,
+            else => return err,
+        };
+        if (stat.kind != .file) continue;
+        candidate.* = null;
+        return path;
+    }
+    return null;
+}
+
+/// Merge the validation-report categories of one block's report, if it has
+/// one. Only the selected `pdbx_vrpt_*` categories are taken; the report's
+/// copies of `entry`, `entity`, and `struct_asym` are not.
+fn addValidation(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    entry_path: []const u8,
+    directory: ?[]const u8,
+    selection: *const zmine.category.Selection,
+    block: *zmine.ingest.BlockResult,
+    extras: *std.ArrayListUnmanaged(zmine.ingest.ExtraFile),
+) !void {
+    const path = (try validationPathAlloc(allocator, io, entry_path, block.key, block.extended_pdbid, directory)) orelse return;
+    defer allocator.free(path);
+    const only = selection.validationOnly();
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+    try recordExtra(allocator, io, file, path, .validation, extras);
+    var report = switch (ingestOpened(allocator, io, file, path, .{ .categories = &only, .layout = .entry })) {
+        .failure => |failure| return failure.reason,
+        .outcome => |outcome| switch (outcome) {
+            .results => |results| results,
+            .parser_diagnostic => return error.ValidationInvalidCif,
+            .summary_diagnostic => |diagnostic| {
+                // The report has no `atom_site`; a summary diagnostic can only
+                // come from the categories it shares with the entry.
+                _ = diagnostic;
+                return error.ValidationInvalidCif;
+            },
+        },
+    };
+    defer report.deinit();
+    if (report.blocks.len != 1) return error.ValidationNotOneBlock;
+    const report_block = &report.blocks[0];
+    if (!std.mem.eql(u8, report_block.key, block.key)) return error.ValidationBlockMismatch;
+    block.categories.merge(&report_block.categories) catch |err| return switch (err) {
+        error.CategoryOverlap => error.ValidationCategoryOverlap,
+        else => err,
+    };
+    report_block.categories = zmine.category.rows.BlockRows.empty(allocator);
 }
 
 /// Merge the plus file of one block, if it has one.
@@ -65,6 +218,7 @@ fn addPlus(
     directory: []const u8,
     selection: *const zmine.category.Selection,
     block: *zmine.ingest.BlockResult,
+    extras: *std.ArrayListUnmanaged(zmine.ingest.ExtraFile),
 ) !void {
     const path = try std.fmt.allocPrint(allocator, "{s}/{s}-plus.json.gz", .{ directory, block.key });
     defer allocator.free(path);
@@ -73,6 +227,7 @@ fn addPlus(
         else => return err,
     };
     defer file.close(io);
+    try recordExtra(allocator, io, file, path, .plus, extras);
     var buffer: [64 * 1024]u8 = undefined;
     var file_reader = file.reader(io, &buffer);
     var gzip: zmine.compression.GzipReader = undefined;
@@ -201,6 +356,48 @@ fn ingestError(err: zmine.ingest.Error, gzip_reason: ?anyerror) Result {
         else
             .{ .failure = .{ .stage = .read, .reason = err } },
     };
+}
+
+test "the archive hash of both ID forms" {
+    try std.testing.expectEqualStrings("cr", hashOf("1crn").?);
+    try std.testing.expectEqualStrings("cr", hashOf("pdb_00001crn").?);
+    try std.testing.expect(hashOf("abc") == null);
+}
+
+test "a validation report is found next to a beta entry or in a report tree" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    try tmp.dir.createDirPath(io, "entries/cr/pdb_00001crn/structures");
+    try tmp.dir.createDirPath(io, "entries/cr/pdb_00001crn/validation_reports");
+    try tmp.dir.createDirPath(io, "reports/ub/1ubq");
+    try tmp.dir.writeFile(io, .{ .sub_path = "entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "reports/ub/1ubq/1ubq_validation.cif.gz", .data = "" });
+    const base = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer std.testing.allocator.free(base);
+    const allocator = std.testing.allocator;
+
+    const entry = try std.fmt.allocPrint(allocator, "{s}/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz", .{base});
+    defer allocator.free(entry);
+    const beta = (try validationPathAlloc(allocator, io, entry, "1crn", "pdb_00001crn", null)).?;
+    defer allocator.free(beta);
+    try std.testing.expect(std.mem.endsWith(u8, beta, "/entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz"));
+
+    const reports = try std.fmt.allocPrint(allocator, "{s}/reports", .{base});
+    defer allocator.free(reports);
+    const tree = (try validationPathAlloc(allocator, io, "elsewhere/1ubq.cif.gz", "1ubq", "pdb_00001ubq", reports)).?;
+    defer allocator.free(tree);
+    try std.testing.expect(std.mem.endsWith(u8, tree, "/reports/ub/1ubq/1ubq_validation.cif.gz"));
+
+    // The beta-archive tree given as the directory.
+    const entries = try std.fmt.allocPrint(allocator, "{s}/entries", .{base});
+    defer allocator.free(entries);
+    const as_tree = (try validationPathAlloc(allocator, io, "elsewhere/1crn.cif.gz", "1crn", "pdb_00001crn", entries)).?;
+    defer allocator.free(as_tree);
+    try std.testing.expectEqualStrings(beta, as_tree);
+
+    try std.testing.expect((try validationPathAlloc(allocator, io, "elsewhere/4hhb.cif.gz", "4hhb", "pdb_00004hhb", reports)) == null);
+    try std.testing.expect((try validationPathAlloc(allocator, io, "x/y.cif", "notanid", null, null)) == null);
 }
 
 test "gzip detection preserves bytes" {

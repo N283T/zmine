@@ -85,8 +85,8 @@ pub const BlockRows = struct {
     /// rounded up to its allocator size class; over the CCD's 49,613 blocks
     /// that rounding was about 40% of the retained memory.
     storage: []align(@alignOf(u16)) u8,
-    /// The storage of rows merged in from a supplementary source.
-    supplement_storage: []align(@alignOf(u16)) u8 = &.{},
+    /// The storage of the rows merged in from each supplementary source.
+    supplement_storage: []const []align(@alignOf(u16)) u8 = &.{},
     issues: []Issue,
     /// Data names the catalog does not define, once per scalar item or loop
     /// header that used them. Names of a category that is in the catalog but
@@ -99,6 +99,7 @@ pub const BlockRows = struct {
 
     pub fn deinit(self: *BlockRows) void {
         self.allocator.free(self.storage);
+        for (self.supplement_storage) |storage| self.allocator.free(storage);
         self.allocator.free(self.supplement_storage);
         self.allocator.free(self.tables);
         for (self.issues) |issue| self.allocator.free(issue.example);
@@ -111,9 +112,10 @@ pub const BlockRows = struct {
     /// Take over the tables, issues, and unknown names of `supplement`,
     /// rows of the same block from another source. A category present in
     /// both is refused with `error.CategoryOverlap`, and nothing changes.
-    /// On success `supplement` is consumed and must not be used again.
+    /// On success `supplement` is consumed and must not be used again. A
+    /// block may take several supplements, one at a time.
     pub fn merge(self: *BlockRows, supplement: *BlockRows) !void {
-        std.debug.assert(self.supplement_storage.len == 0 and supplement.supplement_storage.len == 0);
+        std.debug.assert(supplement.supplement_storage.len == 0);
         for (supplement.tables) |added| {
             for (self.tables) |existing| {
                 if (existing.category == added.category) return error.CategoryOverlap;
@@ -125,6 +127,12 @@ pub const BlockRows = struct {
         const issues = try std.mem.concat(allocator, Issue, &.{ self.issues, supplement.issues });
         errdefer allocator.free(issues);
         const unknown_items = try std.mem.concat(allocator, []u8, &.{ self.unknown_items, supplement.unknown_items });
+        errdefer allocator.free(unknown_items);
+        const supplements = try std.mem.concat(
+            allocator,
+            []align(@alignOf(u16)) u8,
+            &.{ self.supplement_storage, &.{supplement.storage} },
+        );
         @memcpy(tables[0..self.tables.len], self.tables);
         @memcpy(tables[self.tables.len..], supplement.tables);
         std.mem.sort(Table, tables, {}, struct {
@@ -139,7 +147,8 @@ pub const BlockRows = struct {
         self.tables = tables;
         self.issues = issues;
         self.unknown_items = unknown_items;
-        self.supplement_storage = supplement.storage;
+        allocator.free(self.supplement_storage);
+        self.supplement_storage = supplements;
         supplement.allocator.free(supplement.tables);
         supplement.allocator.free(supplement.issues);
         supplement.allocator.free(supplement.unknown_items);

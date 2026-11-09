@@ -62,13 +62,26 @@ grep -q '^  updated:   1$' "$work/touched.txt"
 [[ $(q "select pdbid || ':' || action from zmine_sync_change where sync_id = 3") == '1ubq:updated' ]] || fail
 [[ $(q "select extract(year from source_modified_at at time zone 'UTC')::int from zmine_block_source where pdbid = '1ubq'") -ge 2029 ]] || fail
 
-# The beta-archive file of 1crn is preferred to the current-archive one.
-mkdir -p "$mirror/entries/cr/pdb_00001crn/structures"
+# The beta-archive file of 1crn is preferred to the current-archive one,
+# and the validation report next to it is merged into the entry.
+mkdir -p "$mirror/entries/cr/pdb_00001crn/structures" "$mirror/entries/cr/pdb_00001crn/validation_reports"
 cp tests/fixtures/pdb-beta/pdb_00001crn.cif.gz "$mirror/entries/cr/pdb_00001crn/structures/"
+cp tests/fixtures/pdb-beta/pdb_00001crn_validation.cif.gz "$mirror/entries/cr/pdb_00001crn/validation_reports/"
 sync --json >"$work/beta.json"
 grep -q '^{"schema_version":1,"type":"sync_result","result":{"root":"'"$mirror"'","dry_run":false,"sync_id":4,"files":2,"duplicates":1,"new":0,"changed":1,"gone":0,"unchanged":1,"added":0,"updated":1,"removed":0,"failures":\[\],"cancelled":false}}$' "$work/beta.json"
 [[ $(q "select source_path from zmine_block_source where pdbid = '1crn'") == "$mirror/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz" ]] || fail
 [[ $(q "select block_name || '|' || extended_pdbid from zmine_block where pdbid = '1crn'") == 'pdb_00001crn|pdb_00001crn' ]] || fail
+[[ $(q "select pdbid || '|' || entry_id from pdbx_vrpt_summary") == '1crn|1CRN' ]] || fail
+[[ $(q "select f.role || '|' || f.path from zmine_import_run_file f join zmine_block b on b.current_run_id = f.run_id where b.pdbid = '1crn'") == "validation|$mirror/entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz" ]] || fail
+# Only the report's pdbx_vrpt_* categories are taken, not its entry copy.
+[[ $(q "select id from entry where pdbid = '1crn'") == 'pdb_00001crn' ]] || fail
+
+# A new validation report alone makes the entry load again.
+touch -t 203001010000 "$mirror/entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz"
+sync >"$work/report.txt"
+grep -q '^  updated:   1$' "$work/report.txt"
+sync >"$work/report-again.txt"
+grep -q '^  unchanged: 2$' "$work/report-again.txt"
 
 # An entry loaded from somewhere else is left alone.
 "$zmine" load tests/fixtures/pdb/5pti.cif.gz --schema "$schema" >/dev/null
@@ -88,8 +101,8 @@ grep -q "^  $mirror/divided/ub/4hhb.cif.gz: the file is not a complete gzip file
 [[ $(q "select count(*) from zmine_block where pdbid = '1ubq'") == 0 ]] || fail
 [[ $(q "select count(*) from entity where pdbid = '1ubq'") == 0 ]] || fail
 [[ $(q "select count(*) from zmine_block where pdbid = '5pti'") == 1 ]] || fail
-[[ $(q "select string_agg(pdbid || ':' || action, ',' order by pdbid) from zmine_sync_change where sync_id = 5") == '1ubq:removed,4hhb:failed' ]] || fail
-[[ $(q "select removed || '|' || failed from zmine_sync_run where sync_id = 5") == '1|1' ]] || fail
+[[ $(q "select string_agg(pdbid || ':' || action, ',' order by pdbid) from zmine_sync_change where sync_id = 7") == '1ubq:removed,4hhb:failed' ]] || fail
+[[ $(q "select removed || '|' || failed from zmine_sync_run where sync_id = 7") == '1|1' ]] || fail
 
 # --keep-removed keeps an entry whose file is gone.
 rm "$mirror/divided/ub/4hhb.cif.gz"
@@ -109,4 +122,12 @@ set -e
 [[ $status -eq 3 ]] || fail
 grep -q '^No entry files' "$work/empty.txt"
 
+# load --validation finds a report in a tree laid out as the current
+# archive's validation reports.
+PGOPTIONS="-c search_path=zmine_validation_test" "$zmine" load tests/fixtures/pdb/1crn.cif.gz \
+    --schema zmine_validation_test --validation tests/fixtures/validation >/dev/null
+[[ $(PGOPTIONS="-c search_path=zmine_validation_test" q "select pdbid || '|' || pdb_deposition_date from pdbx_vrpt_summary") == '1crn|1981-04-30' ]] || fail
+[[ $(PGOPTIONS="-c search_path=zmine_validation_test" q "select role || '|' || path from zmine_import_run_file") == "validation|$root/tests/fixtures/validation/cr/1crn/1crn_validation.cif.gz" ]] || fail
+
+q "drop schema zmine_validation_test cascade" >/dev/null
 q "drop schema $schema cascade" >/dev/null

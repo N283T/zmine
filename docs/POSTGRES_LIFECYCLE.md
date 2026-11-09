@@ -89,7 +89,9 @@ four-character PDB ID whichever form its block name has, adds
 (`source_path`, `source_size`, `source_modified_at`) and adds the view
 `zmine_block_source`. Version 24 adds `zmine_sync_run` and
 `zmine_sync_change`, the record of `zmine sync` ([`SYNC.md`](SYNC.md)).
-Version 23 and earlier databases are rejected.
+Version 25 adds `zmine_import_run_file`, the validation reports and plus
+files merged into a run's blocks, which `sync` compares as well. Version 24
+and earlier databases are rejected.
 
 ## Layouts
 
@@ -356,6 +358,10 @@ old was that file, and when was it loaded" without a join:
 select source_path, source_modified_at, loaded_at
 from zmine_block_source where pdbid = zmine_pdbid('pdb_00001crn');
 ```
+
+`zmine_import_run_file` (entry layout) lists the other files whose rows
+the run merged into its blocks: `role` (`validation` or `plus`), the
+absolute `path`, `size`, and `modified_at`, recorded the same way.
 
 `zmine_profile` holds each distinct resolved profile once: its name, the
 complete validated JSON, and `profile_digest`. Runs reference it through

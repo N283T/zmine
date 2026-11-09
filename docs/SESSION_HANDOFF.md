@@ -104,9 +104,9 @@ needed, column names are lower case and quote-free, the entry key column is
 dictionary, and the selection is a list of categories in a configuration
 file, a default set plus additions and exclusions.
 
-- A category catalog generated from the mmCIF dictionary (604 categories,
-  6,766 items, with key items and column types) is in `src/catalog/`; see
-  `CATALOG.md`.
+- A category catalog generated from the mmCIF dictionary and the
+  validation-report dictionary (669 categories, 7,319 items, with key items
+  and column types) is in `src/catalog/`; see `CATALOG.md`.
 - With a category selection, ingestion collects the rows of the selected
   categories of each block, typed from the catalog and held as PostgreSQL
   binary COPY tuples (`src/category/`). `atom_site` cannot be selected.
@@ -114,7 +114,8 @@ file, a default set plus additions and exclusions.
   directives. Without the option the default set is loaded: the 224
   categories that occur in the archive minus eight per-atom, per-residue,
   and component-copy listings (`CATALOG.md`), chosen with the owner on
-  2026-10-09 and generated into `src/category/default_set.zig`. The
+  2026-10-09 and generated into `src/category/default_set.zig`, plus 25
+  validation-report categories (2026-11-09). The
   selection is part of the resolved profile and is fixed per schema
   (`zmine_schema_metadata.categories`); a different selection is refused.
 - Each selected category is loaded into a table named after it, created
@@ -166,7 +167,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 24. It fails closed on earlier versions, unversioned,
+- Schema version 25. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -289,8 +290,8 @@ decided.
    (`SYNC.md`): it compares a local mirror kept by `rsync` (current or beta
    layout, `entries/<hash>/<extended ID>/structures/`) with the files the
    entries were loaded from, and records each run; and (c) the validation
-   reports (`*_validation.cif.gz`, next to the structures in the beta
-   archive). The beta archive replaces the current one on 2027-07-21.
+   reports, done in schema version 25 (`VALIDATION_REPORTS.md`): their
+   `pdbx_vrpt_*` categories are merged into each entry. The beta archive replaces the current one on 2027-07-21.
 6. The GUI (goal 4) waits until the database layer is settled.
 
 Deliberately not next, with the reason:

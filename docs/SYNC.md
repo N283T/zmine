@@ -82,8 +82,10 @@ entry file is
 
 - **new** when the database has no entry with its key;
 - **changed** when the entry was last loaded from a different path, or the
-  file's size or modification time differs; it is loaded again and replaces
-  the entry, as `load --on-conflict replace` would;
+  file's size or modification time differs, or the files merged into it (its
+  validation report, its plus file) are not the same files with the same
+  sizes and times; it is loaded again and replaces the entry, as
+  `load --on-conflict replace` would;
 - **unchanged** otherwise, and is not read at all.
 
 *Decided:* the comparison uses the file's size and modification time and
@@ -165,7 +167,7 @@ from zmine_block_source where pdbid = '1crn';
 | `--json` | write one JSON document instead of the text report (below) |
 | `--jobs N` | files parsed at the same time (default 4) |
 | `--schema NAME` | PostgreSQL schema, created if missing |
-| `--categories FILE`, `--profile NAME`, `--plus DIR` | as for `load`; the selection must be the schema's |
+| `--categories FILE`, `--profile NAME`, `--plus DIR`, `--validation DIR` | as for `load`; the selection must be the schema's |
 | `--keep-removed` | do not remove entries whose file is gone |
 | `--allow-many-removals` | lift the removal limit above |
 
@@ -214,7 +216,6 @@ rsync ... && zmine sync /data/pdb-beta/entries --schema pdb
 - zmine does not run `rsync` itself, and does not read the archive's
   holdings files. A local folder is enough to know what changed, and
   `rsync` already decides what to download.
-- Validation reports next to the entries are not loaded by `sync` yet.
 - An entry file whose data block names another entry than its file name
   (which the archive does not do) is loaded under the block's key and
   looks new on every run.
