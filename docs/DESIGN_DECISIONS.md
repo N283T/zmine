@@ -142,6 +142,16 @@ assembly operator expressions. They are stored per chain, entity, assembly,
 and element. The category inventories that a `count(*)` over a category
 table gives are views.
 
+`zmine sync` (schema version 24, [`SYNC.md`](SYNC.md)) was built on
+2026-11-09 while the owner was away, on the owner's request for a sync that
+non-engineers can follow and that records what changed when. Decided then,
+open to review: zmine syncs a database with a local mirror folder and
+leaves downloading to `rsync`; a file is compared by path, size, and
+modification time, not by content; the beta-archive file wins when both
+archives hold an entry; entries loaded from outside the folder are never
+removed; and a run that would remove more than a twentieth of the folder's
+entries stops unless told otherwise.
+
 Initial identity decision: a block is identified by its CIF data block name,
 compared ASCII case-insensitively, and nothing else. Since schema version 15
 that identity is stored as `pdbid`, the name in lower case, which is the

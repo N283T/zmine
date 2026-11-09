@@ -52,6 +52,20 @@ pub const SurveyRequest = struct {
     jobs: usize = batch.default_jobs,
 };
 
+/// `sync DIR`.
+pub const SyncRequest = struct {
+    root: []const u8,
+    jobs: usize = batch.default_jobs,
+    profile_name: []const u8 = profile.default_name,
+    categories_path: ?[]const u8 = null,
+    schema: ?[]const u8 = null,
+    plus_directory: ?[]const u8 = null,
+    dry_run: bool = false,
+    json: bool = false,
+    keep_removed: bool = false,
+    allow_many_removals: bool = false,
+};
+
 pub const Command = union(enum) {
     help,
     version,
@@ -61,6 +75,7 @@ pub const Command = union(enum) {
     import_smiles: ImportRequest,
     import_sifts: ImportRequest,
     survey: SurveyRequest,
+    sync: SyncRequest,
 };
 
 pub const ArgumentFailure = struct {
@@ -164,6 +179,7 @@ pub fn parse(args: []const []const u8) ParseResult {
             .sifts => .{ .import_sifts = request },
         } };
     }
+    if (std.mem.eql(u8, first, "sync")) return parseSync(args[1..]);
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
     }
@@ -396,6 +412,96 @@ fn makeInspectBlocks(
         };
     }
     return blocks;
+}
+
+fn parseSync(args: []const []const u8) ParseResult {
+    var request: SyncRequest = .{ .root = undefined };
+    var root: ?[]const u8 = null;
+    var flags: struct { jobs: bool = false, profile: bool = false } = .{};
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        const argument = args[index];
+        if (!std.mem.startsWith(u8, argument, "-")) {
+            if (root != null) return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+            root = argument;
+            continue;
+        }
+        const switches = [_]struct { name: []const u8, field: *bool }{
+            .{ .name = "--dry-run", .field = &request.dry_run },
+            .{ .name = "--json", .field = &request.json },
+            .{ .name = "--keep-removed", .field = &request.keep_removed },
+            .{ .name = "--allow-many-removals", .field = &request.allow_many_removals },
+        };
+        const matched = for (switches) |known| {
+            if (std.mem.eql(u8, argument, known.name)) {
+                if (known.field.*) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+                known.field.* = true;
+                break true;
+            }
+        } else false;
+        if (matched) continue;
+
+        const valued = std.mem.eql(u8, argument, "--jobs") or std.mem.eql(u8, argument, "--profile") or
+            std.mem.eql(u8, argument, "--categories") or std.mem.eql(u8, argument, "--schema") or
+            std.mem.eql(u8, argument, "--plus");
+        if (!valued) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
+        if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+        index += 1;
+        const value = args[index];
+        if (std.mem.eql(u8, argument, "--jobs")) {
+            if (flags.jobs) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            flags.jobs = true;
+            const jobs = std.fmt.parseInt(usize, value, 10) catch return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
+            if (jobs == 0 or jobs > batch.max_jobs) return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
+            request.jobs = jobs;
+        } else if (std.mem.eql(u8, argument, "--profile")) {
+            if (flags.profile) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            flags.profile = true;
+            request.profile_name = value;
+        } else {
+            const field = if (std.mem.eql(u8, argument, "--categories"))
+                &request.categories_path
+            else if (std.mem.eql(u8, argument, "--schema"))
+                &request.schema
+            else
+                &request.plus_directory;
+            if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            field.* = value;
+        }
+    }
+    request.root = root orelse return .{ .failure = .{ .kind = .missing_path } };
+    return .{ .command = .{ .sync = request } };
+}
+
+test "argument parser accepts sync" {
+    const minimal = [_][]const u8{ "sync", "/mirror" };
+    const plain = parse(&minimal).command.sync;
+    try std.testing.expectEqualStrings("/mirror", plain.root);
+    try std.testing.expectEqual(batch.default_jobs, plain.jobs);
+    try std.testing.expect(!plain.dry_run and !plain.json and !plain.keep_removed and !plain.allow_many_removals);
+
+    const full = [_][]const u8{
+        "sync",      "--dry-run",       "/mirror",               "--jobs",       "8",       "--json", "--keep-removed",
+        "--schema",  "pdb",             "--allow-many-removals", "--categories", "sel.txt", "--plus", "plus",
+        "--profile", "core-summary-v6",
+    };
+    const request = parse(&full).command.sync;
+    try std.testing.expectEqual(@as(usize, 8), request.jobs);
+    try std.testing.expect(request.dry_run and request.json and request.keep_removed and request.allow_many_removals);
+    try std.testing.expectEqualStrings("pdb", request.schema.?);
+    try std.testing.expectEqualStrings("sel.txt", request.categories_path.?);
+    try std.testing.expectEqualStrings("plus", request.plus_directory.?);
+
+    const none = [_][]const u8{"sync"};
+    try std.testing.expectEqual(.missing_path, parse(&none).failure.kind);
+    const twice = [_][]const u8{ "sync", "a", "--dry-run", "--dry-run" };
+    try std.testing.expectEqual(.duplicate_option, parse(&twice).failure.kind);
+    const two_roots = [_][]const u8{ "sync", "a", "b" };
+    try std.testing.expectEqual(.extra_argument, parse(&two_roots).failure.kind);
+    const unknown = [_][]const u8{ "sync", "a", "--manifest", "m" };
+    try std.testing.expectEqual(.unknown_argument, parse(&unknown).failure.kind);
+    const zero_jobs = [_][]const u8{ "sync", "a", "--jobs", "0" };
+    try std.testing.expectEqual(.invalid_jobs, parse(&zero_jobs).failure.kind);
 }
 
 test "argument parser accepts operational commands" {

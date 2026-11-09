@@ -166,7 +166,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 23. It fails closed on earlier versions, unversioned,
+- Schema version 24. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -283,13 +283,12 @@ decided.
    import-sifts DIR --schema sifts` loads all sixteen SIFTS flat files as
    Mine-style tables in 39 seconds. Residue-level SIFTS (the per-entry XML)
    is not loaded.
-5. The owner's next items (2026-11-08), in the proposed order: (a) per-block
-   provenance, done in schema version 23 (`zmine_block_source`); (b) a sync command
-   that a non-engineer can follow ("N added, N updated, N removed"),
-   driven by the holdings files of the beta archive, which list each
-   entry's last modification, and its layout
-   `entries/<hash>/<extended ID>/{structures,validation_reports,assemblies}`
-   (the two characters before the last of the ID); and (c) the validation
+5. The owner's next items (2026-11-08): (a) per-block provenance, done in
+   schema version 23 (`zmine_block_source`); (b) a sync that a
+   non-engineer can follow, done as `zmine sync DIR` in schema version 24
+   (`SYNC.md`): it compares a local mirror kept by `rsync` (current or beta
+   layout, `entries/<hash>/<extended ID>/structures/`) with the files the
+   entries were loaded from, and records each run; and (c) the validation
    reports (`*_validation.cif.gz`, next to the structures in the beta
    archive). The beta archive replaces the current one on 2027-07-21.
 6. The GUI (goal 4) waits until the database layer is settled.

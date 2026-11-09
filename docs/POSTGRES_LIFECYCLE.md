@@ -87,7 +87,9 @@ the category inventories into views. Version 22 keys an entry by its
 four-character PDB ID whichever form its block name has, adds
 `zmine_block.extended_pdbid`, and adds the function `zmine_pdbid`. Version 23 records the input file in `zmine_import_run`
 (`source_path`, `source_size`, `source_modified_at`) and adds the view
-`zmine_block_source`. Version 22 and earlier databases are rejected.
+`zmine_block_source`. Version 24 adds `zmine_sync_run` and
+`zmine_sync_change`, the record of `zmine sync` ([`SYNC.md`](SYNC.md)).
+Version 23 and earlier databases are rejected.
 
 ## Layouts
 
@@ -120,6 +122,7 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 | lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning`, and the view `zmine_block_source` |
 | block identity | `zmine_block` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
+| sync record (entry layout) | `zmine_sync_run`, `zmine_sync_change` ([`SYNC.md`](SYNC.md#the-record-of-what-changed)) |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
 `zmine_block` holds only the entry key `pdbid`, the extended PDB ID
