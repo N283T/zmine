@@ -9,6 +9,7 @@ const cancel = @import("cancel.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
 const survey = @import("survey.zig");
+const sync = @import("sync.zig");
 const profile = zmine.profile;
 const Selection = zmine.category.Selection;
 
@@ -28,6 +29,8 @@ const usage =
     \\  zmine import-sifts DIR [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
+    \\  zmine sync DIR [--dry-run] [--json] [--jobs N] [--schema NAME]
+    \\      [--categories FILE] [--plus DIR] [--keep-removed] [--allow-many-removals]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -51,6 +54,10 @@ const usage =
     \\                   copy of PDBe's sifts/flatfiles/tsv
     \\  profile show     Print one fully resolved profile as compact JSON
     \\  survey           Total the categories, items, and unstorable values of a manifest
+    \\  sync DIR         Make the database match the entry files under DIR, a local
+    \\                   mirror of the current or the beta archive: add new entries,
+    \\                   load changed files again, and remove entries whose file is
+    \\                   gone. --dry-run only reports what would change
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -125,6 +132,52 @@ pub fn main(init: std.process.Init) !u8 {
         .import_smiles => |request| runImportSmiles(init, request),
         .import_sifts => |request| runImportSifts(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
+        .sync => |request| runSync(init, request),
+    };
+}
+
+/// Connect, create the schema like `load` does, and hand over to `sync.zig`.
+fn runSync(init: std.process.Init, request: cli.SyncRequest) !u8 {
+    if (!try ensureProfile(init, request.profile_name)) return Exit.usage_error;
+    const layout = (profile.resolve(request.profile_name) catch unreachable).layout;
+    if (layout != .entry) {
+        try writeStderr(init.io, "error: sync loads PDB entries; use a profile with the entry layout\n");
+        return Exit.usage_error;
+    }
+    const selection = switch (try readSelection(init, request.categories_path, layout)) {
+        .selection => |value| value,
+        .exit_code => |code| return code,
+    };
+    const connection = connectionOptions(init, request.root) catch |err| {
+        try writeDatabaseFailure(init.io, request.root, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
+        try writeDatabaseFailure(init.io, request.root, err, null);
+        return Exit.database_error;
+    };
+    defer conn.deinit();
+    if (request.schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
+        try writeDatabaseFailure(init.io, request.root, err, &conn);
+        return Exit.database_error;
+    };
+    zmine.postgres.createSchema(&conn, layout, &selection) catch |err| {
+        try writeDatabaseFailure(init.io, request.root, err, &conn);
+        return Exit.database_error;
+    };
+    return sync.run(init.gpa, init.io, &conn, .{
+        .root = request.root,
+        .profile_name = request.profile_name,
+        .jobs = request.jobs,
+        .dry_run = request.dry_run,
+        .json = request.json,
+        .keep_removed = request.keep_removed,
+        .allow_many_removals = request.allow_many_removals,
+        .plus_directory = request.plus_directory,
+    }, &selection) catch |err| {
+        try writeDatabaseFailure(init.io, request.root, err, &conn);
+        return if (err == error.PG) Exit.database_error else Exit.internal;
     };
 }
 
@@ -1392,6 +1445,7 @@ test {
     _ = cli;
     _ = input;
     _ = batch;
+    _ = sync;
     _ = profile;
     _ = survey;
 }

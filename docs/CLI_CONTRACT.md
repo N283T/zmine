@@ -19,6 +19,7 @@ zmine import-smiles FILE [--schema NAME]
 zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
+zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -172,6 +173,19 @@ the wrong number of fields, or a value that does not fit its column exits 4
 with `error: sifts: PATH:LINE: REASON[ COLUMN]`; database failures exit 5.
 A failed import leaves the previous one in place.
 
+## Sync
+
+`sync DIR` makes an entry schema match the entry files under the local
+mirror folder `DIR`: it adds entries the database does not have, loads
+again those whose file changed, and removes those loaded from under `DIR`
+whose file is gone. Its default output is a text report written for people;
+`--json` writes one JSON document. The behavior, the safety limits, the
+`zmine_sync_run` and `zmine_sync_change` record, and the JSON document are
+described in [`SYNC.md`](SYNC.md). The exit code is 0 when every file
+loaded, 2 when the removal limit stopped the run, 3 when `DIR` has no entry
+files or cannot be read, and otherwise that of the most severe failed file
+(the order is 1, 5, 4, 3), or 130/143 when it was cancelled.
+
 ## Survey
 
 `survey` parses every input of a manifest with all categories selected except
@@ -238,8 +252,8 @@ loaded.
 | 3 | file input or decompression error |
 | 4 | CIF parse, validation, or typed transformation error |
 | 5 | PostgreSQL connection, schema, COPY, or transaction error |
-| 130 | manifest processing cancelled by `SIGINT` |
-| 143 | manifest processing cancelled by `SIGTERM` |
+| 130 | manifest or sync processing cancelled by `SIGINT` |
+| 143 | manifest or sync processing cancelled by `SIGTERM` |
 
 ## Development examples
 

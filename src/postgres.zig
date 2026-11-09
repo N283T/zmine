@@ -26,7 +26,7 @@ const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 23;
+pub const schema_version: i64 = 24;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -79,6 +79,9 @@ pub const ImportOptions = struct {
     /// The categories the results were collected with. It must equal the
     /// selection the schema was created with.
     categories: *const Selection = &Selection.none,
+    /// When set, the import also records each block it writes as a change
+    /// of this `zmine sync` run, in the same transaction. Entry layout only.
+    sync_id: ?i64 = null,
 };
 
 pub const ImportReceipt = struct {
@@ -186,6 +189,34 @@ const lifecycle_head_sql =
 ;
 
 const summary_schema_sql =
+    \\create table if not exists zmine_sync_run (
+    \\    sync_id bigint generated always as identity primary key,
+    \\    root text not null check (root like '/%'),
+    \\    started_at timestamptz not null default clock_timestamp(),
+    \\    finished_at timestamptz,
+    \\    cancelled boolean not null default false,
+    \\    file_count bigint not null check (file_count >= 0),
+    \\    unchanged bigint not null check (unchanged >= 0),
+    \\    added bigint check (added >= 0),
+    \\    updated bigint check (updated >= 0),
+    \\    removed bigint check (removed >= 0),
+    \\    failed bigint check (failed >= 0),
+    \\    check ((finished_at is null) = (added is null)),
+    \\    check (num_nulls(added, updated, removed, failed) in (0, 4))
+    \\);
+    \\create table if not exists zmine_sync_change (
+    \\    sync_id bigint not null references zmine_sync_run(sync_id) on delete cascade,
+    \\    pdbid text not null,
+    \\    action text not null check (action in ('added', 'updated', 'removed', 'failed')),
+    \\    source_path text,
+    \\    run_id bigint,
+    \\    detail text,
+    \\    recorded_at timestamptz not null default clock_timestamp(),
+    \\    primary key (sync_id, pdbid),
+    \\    check ((run_id is not null) = (action in ('added', 'updated'))),
+    \\    check ((detail is not null) = (action = 'failed'))
+    \\);
+    \\create index if not exists zmine_sync_change_pdbid_idx on zmine_sync_change (pdbid);
     \\create or replace function zmine_pdbid(id text) returns text
     \\language sql immutable strict parallel safe
     \\return case
@@ -445,6 +476,8 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_import_run_block;
     \\drop view if exists zmine_chain_completeness;
     \\drop view if exists zmine_composition_summary;
+    \\drop table if exists zmine_sync_change;
+    \\drop table if exists zmine_sync_run;
     \\drop table if exists zmine_atom_site_element;
     \\drop table if exists zmine_assembly_entity;
     \\drop table if exists zmine_assembly_summary;
@@ -1038,6 +1071,19 @@ pub fn importResults(
             }
         },
     }
+    // A sync log entry says whether the block was new; find out before the
+    // replaced blocks are deleted.
+    var existing: std.StringHashMapUnmanaged(void) = .empty;
+    if (options.sync_id != null) {
+        if (layout != .entry) return error.SyncLogRequiresEntryLayout;
+        const keys = try arena.allocator().alloc([]const u8, results.blocks.len);
+        for (results.blocks, keys) |*block, *key| key.* = block.key;
+        var found = try conn.query("select pdbid from zmine_block where pdbid = any ($1::text[])", .{keys});
+        defer found.deinit();
+        while (try found.next()) |row| {
+            try existing.put(arena.allocator(), try arena.allocator().dupe(u8, try row.get([]const u8, 0)), {});
+        }
+    }
     try deleteBlocks(conn, layout, doomed.items, options.categories);
     for (results.blocks, write, 0..) |*block, wanted, source_block_ordinal| {
         if (!wanted) continue;
@@ -1050,6 +1096,17 @@ pub fn importResults(
         receipt.blocks_loaded += 1;
     }
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
+    if (options.sync_id) |sync_id| {
+        for (results.blocks) |*block| {
+            const existed = existing.contains(block.key);
+            _ = try conn.exec(
+                \\insert into zmine_sync_change (sync_id, pdbid, action, source_path, run_id)
+                \\select $1, $2,
+                \\    case when $3 then 'updated' else 'added' end,
+                \\    $4, $5
+            , .{ sync_id, @as([]const u8, block.key), existed, if (results.file) |file| @as(?[]const u8, file.path) else null, run_id });
+        }
+    }
 
     try conn.commit();
     return receipt;
@@ -1115,6 +1172,115 @@ fn contentDigest(block: *const ingest.BlockResult) [Sha256.digest_length * 2]u8 
     var digest: [Sha256.digest_length]u8 = undefined;
     hasher.final(&digest);
     return std.fmt.bytesToHex(digest, .lower);
+}
+
+/// A live block of an entry layout and the file its current contents were
+/// read from; the file columns are null for results that had no file.
+pub const StoredSource = struct {
+    key: []const u8,
+    path: ?[]const u8,
+    size: ?i64,
+    /// Microseconds since the Unix epoch.
+    modified_us: ?i64,
+};
+
+/// Every live block of the entry layout in the target schema, ordered by
+/// key, allocated with `allocator` (an arena is expected).
+pub fn storedSourcesAlloc(allocator: std.mem.Allocator, conn: *pg.Conn) ![]StoredSource {
+    var list: std.ArrayListUnmanaged(StoredSource) = .empty;
+    var result = try conn.query(
+        \\select pdbid, source_path, source_size,
+        \\    (extract(epoch from source_modified_at) * 1000000)::bigint
+        \\from zmine_block_source
+        \\order by pdbid collate "C"
+    , .{});
+    defer result.deinit();
+    while (try result.next()) |row| {
+        const path = try row.get(?[]const u8, 1);
+        try list.append(allocator, .{
+            .key = try allocator.dupe(u8, try row.get([]const u8, 0)),
+            .path = if (path) |value| try allocator.dupe(u8, value) else null,
+            .size = try row.get(?i64, 2),
+            .modified_us = try row.get(?i64, 3),
+        });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Start a `zmine sync` log entry and return its id. `unchanged` is known
+/// from the plan; the other counts are written by `finishSync`.
+pub fn beginSync(conn: *pg.Conn, root: []const u8, file_count: usize, unchanged: usize) !i64 {
+    var result = try conn.query(
+        "insert into zmine_sync_run (root, file_count, unchanged) values ($1, $2, $3) returning sync_id",
+        .{ root, try toI64(file_count), try toI64(unchanged) },
+    );
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.MissingSyncId;
+    const sync_id = try row.get(i64, 0);
+    if (try result.next() != null) return error.InvalidSyncId;
+    return sync_id;
+}
+
+pub const SyncCounts = struct {
+    added: usize = 0,
+    updated: usize = 0,
+    removed: usize = 0,
+    failed: usize = 0,
+};
+
+pub fn finishSync(conn: *pg.Conn, sync_id: i64, counts: SyncCounts, cancelled: bool) !void {
+    _ = try conn.exec(
+        \\update zmine_sync_run
+        \\set finished_at = clock_timestamp(), cancelled = $2,
+        \\    added = $3, updated = $4, removed = $5, failed = $6
+        \\where sync_id = $1
+    , .{
+        sync_id,
+        cancelled,
+        try toI64(counts.added),
+        try toI64(counts.updated),
+        try toI64(counts.removed),
+        try toI64(counts.failed),
+    });
+}
+
+/// Record a file of a sync that could not be loaded. `key` is the entry key
+/// its file name gives.
+pub fn recordSyncFailure(conn: *pg.Conn, sync_id: i64, key: []const u8, path: []const u8, detail: []const u8) !void {
+    _ = try conn.exec(
+        \\insert into zmine_sync_change (sync_id, pdbid, action, source_path, detail)
+        \\values ($1, $2, 'failed', $3, $4)
+        \\on conflict (sync_id, pdbid) do nothing
+    , .{ sync_id, key, path, detail });
+}
+
+/// Delete the blocks with these keys, as `--on-conflict replace` deletes a
+/// block, and log each as removed by the sync, in one transaction. `paths`
+/// are the files the blocks were last loaded from. Returns the number of
+/// blocks deleted.
+pub fn removeSyncedBlocks(
+    conn: *pg.Conn,
+    sync_id: i64,
+    categories: *const Selection,
+    keys: []const []const u8,
+    paths: []const []const u8,
+) !usize {
+    if (keys.len == 0) return 0;
+    const text = try categories.textAlloc(std.heap.page_allocator);
+    defer std.heap.page_allocator.free(text);
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+    try pinTargetSchema(conn);
+    try requireSchema(conn, .entry, text);
+    const deleted = (try conn.exec(
+        \\insert into zmine_sync_change (sync_id, pdbid, action, source_path)
+        \\select $1, k.pdbid, 'removed', k.source_path
+        \\from unnest($2::text[], $3::text[]) as k(pdbid, source_path)
+        \\join zmine_block b on b.pdbid = k.pdbid
+    , .{ sync_id, keys, paths })) orelse return error.MissingDeleteCount;
+    try deleteBlocks(conn, .entry, keys, categories);
+    try conn.commit();
+    return @intCast(deleted);
 }
 
 /// Delete the live blocks with these keys and everything they own. The
@@ -1288,6 +1454,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_atom_site_summary', 'zmine_chain_summary',
         \\        'zmine_entity_summary', 'zmine_assembly_summary',
         \\        'zmine_assembly_entity', 'zmine_atom_site_element',
+        \\        'zmine_sync_run', 'zmine_sync_change',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
         \\        'zmine_chem_smiles_import', 'zmine_chem_smiles', 'zmine_chem_mol'
@@ -1306,10 +1473,10 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 }
 
 /// Every zmine table of a layout is counted: an entry layout has the five
-/// lifecycle and six summary tables, a chem layout the lifecycle and two
-/// SMILES tables.
+/// lifecycle, six summary, and two sync tables, a chem layout the lifecycle
+/// and two SMILES tables.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 11 else 7;
+    const zmine_table_count: i64 = if (layout.summarizes()) 13 else 7;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1321,6 +1488,8 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_assembly_summary'),
         \\        to_regclass('zmine_assembly_entity'),
         \\        to_regclass('zmine_atom_site_element'),
+        \\        to_regclass('zmine_sync_run'),
+        \\        to_regclass('zmine_sync_change'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
@@ -1336,6 +1505,8 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_assembly_summary'),
         \\        to_regclass('zmine_assembly_entity'),
         \\        to_regclass('zmine_atom_site_element'),
+        \\        to_regclass('zmine_sync_run'),
+        \\        to_regclass('zmine_sync_change'),
         \\        to_regclass('zmine_profile'),
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),

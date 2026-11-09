@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# End-to-end test of `zmine sync` against a small mirror built from the
+# fixtures, in its own PostgreSQL schema.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+source scripts/assert.sh
+: "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/zmine-sync-test.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+# The mirror path as zmine records it: absolute and normalized, symbolic
+# links unresolved (TMPDIR may end in a slash).
+work=$(cd "$work" && pwd -L)
+mirror=$work/mirror
+
+zig build
+zmine=./zig-out/bin/zmine
+schema=zmine_sync_test
+export PGOPTIONS="-c search_path=$schema"
+q() { psql -X -Atqc "$1"; }
+sync() { "$zmine" sync "$mirror" --schema "$schema" --jobs 2 "$@"; }
+
+mkdir -p "$mirror/divided/cr" "$mirror/divided/ub"
+cp tests/fixtures/pdb/1crn.cif.gz "$mirror/divided/cr/"
+cp tests/fixtures/pdb/1ubq.cif.gz "$mirror/divided/ub/"
+# Files that are not entry files are ignored.
+printf 'not an entry\n' >"$mirror/divided/cr/README.txt"
+cp tests/fixtures/pdb/1crn.cif.gz "$mirror/divided/cr/1crn-assembly1.cif.gz"
+
+# A dry run reports and changes nothing but the empty schema.
+sync --dry-run >"$work/dry.txt"
+grep -q '^Found 2 entry files\.$' "$work/dry.txt"
+grep -q '^  new entries to add:      2$' "$work/dry.txt"
+grep -q '^Would add: 1crn 1ubq$' "$work/dry.txt"
+grep -q 'nothing was changed' "$work/dry.txt"
+[[ $(q 'select count(*) from zmine_block') == 0 ]] || fail
+[[ $(q 'select count(*) from zmine_sync_run') == 0 ]] || fail
+
+# The first sync adds both entries and logs them.
+sync >"$work/first.txt"
+grep -q '^  added:     2$' "$work/first.txt"
+grep -q '^This sync is recorded as sync 1\.' "$work/first.txt"
+[[ $(q "select string_agg(pdbid || '=' || source_path, ',' order by pdbid) from zmine_block_source") == "1crn=$mirror/divided/cr/1crn.cif.gz,1ubq=$mirror/divided/ub/1ubq.cif.gz" ]] || fail
+[[ $(q "select string_agg(pdbid || ':' || action, ',' order by pdbid) from zmine_sync_change where sync_id = 1") == '1crn:added,1ubq:added' ]] || fail
+[[ $(q "select file_count || '|' || added || '|' || updated || '|' || removed || '|' || unchanged || '|' || failed || '|' || cancelled || '|' || (finished_at >= started_at) from zmine_sync_run where sync_id = 1") == '2|2|0|0|0|0|false|true' ]] || fail
+[[ $(q "select count(*) from entity where pdbid = '1ubq'") -gt 0 ]] || fail
+
+# Nothing changed: nothing is loaded.
+runs_before=$(q 'select count(*) from zmine_import_run')
+sync >"$work/second.txt"
+grep -q '^  unchanged:               2$' "$work/second.txt"
+[[ $(q 'select count(*) from zmine_import_run') == "$runs_before" ]] || fail
+[[ $(q 'select count(*) from zmine_sync_change where sync_id = 2') == 0 ]] || fail
+
+# A file with a new modification time is loaded again.
+touch -t 203001010000 "$mirror/divided/ub/1ubq.cif.gz"
+sync >"$work/touched.txt"
+grep -q '^  updated:   1$' "$work/touched.txt"
+[[ $(q "select pdbid || ':' || action from zmine_sync_change where sync_id = 3") == '1ubq:updated' ]] || fail
+[[ $(q "select extract(year from source_modified_at at time zone 'UTC')::int from zmine_block_source where pdbid = '1ubq'") -ge 2029 ]] || fail
+
+# The beta-archive file of 1crn is preferred to the current-archive one.
+mkdir -p "$mirror/entries/cr/pdb_00001crn/structures"
+cp tests/fixtures/pdb-beta/pdb_00001crn.cif.gz "$mirror/entries/cr/pdb_00001crn/structures/"
+sync --json >"$work/beta.json"
+grep -q '^{"schema_version":1,"type":"sync_result","result":{"root":"'"$mirror"'","dry_run":false,"sync_id":4,"files":2,"duplicates":1,"new":0,"changed":1,"gone":0,"unchanged":1,"added":0,"updated":1,"removed":0,"failures":\[\],"cancelled":false}}$' "$work/beta.json"
+[[ $(q "select source_path from zmine_block_source where pdbid = '1crn'") == "$mirror/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz" ]] || fail
+[[ $(q "select block_name || '|' || extended_pdbid from zmine_block where pdbid = '1crn'") == 'pdb_00001crn|pdb_00001crn' ]] || fail
+
+# An entry loaded from somewhere else is left alone.
+"$zmine" load tests/fixtures/pdb/5pti.cif.gz --schema "$schema" >/dev/null
+
+# A removed file removes its entry and its category rows; a broken file is
+# reported, logged, and leaves the rest of the sync in place.
+rm "$mirror/divided/ub/1ubq.cif.gz"
+printf 'not gzip' >"$mirror/divided/ub/4hhb.cif.gz"
+set +e
+sync >"$work/broken.txt" 2>"$work/broken.err"
+status=$?
+set -e
+[[ $status -eq 3 ]] || fail
+grep -q '^  removed:   1$' "$work/broken.txt"
+grep -q '^  failed:    1$' "$work/broken.txt"
+grep -q "^  $mirror/divided/ub/4hhb.cif.gz: the file is not a complete gzip file" "$work/broken.txt"
+[[ $(q "select count(*) from zmine_block where pdbid = '1ubq'") == 0 ]] || fail
+[[ $(q "select count(*) from entity where pdbid = '1ubq'") == 0 ]] || fail
+[[ $(q "select count(*) from zmine_block where pdbid = '5pti'") == 1 ]] || fail
+[[ $(q "select string_agg(pdbid || ':' || action, ',' order by pdbid) from zmine_sync_change where sync_id = 5") == '1ubq:removed,4hhb:failed' ]] || fail
+[[ $(q "select removed || '|' || failed from zmine_sync_run where sync_id = 5") == '1|1' ]] || fail
+
+# --keep-removed keeps an entry whose file is gone.
+rm "$mirror/divided/ub/4hhb.cif.gz"
+rm "$mirror/divided/cr/1crn.cif.gz"
+mv "$mirror/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz" "$work/"
+cp tests/fixtures/pdb/1ubq.cif.gz "$mirror/divided/ub/"
+sync --keep-removed >"$work/keep.txt"
+grep -q '^  entries whose file is gone: 1 (kept, --keep-removed)$' "$work/keep.txt"
+[[ $(q "select count(*) from zmine_block where pdbid = '1crn'") == 1 ]] || fail
+
+# A folder without entry files changes nothing.
+mkdir "$work/empty"
+set +e
+"$zmine" sync "$work/empty" --schema "$schema" >"$work/empty.txt"
+status=$?
+set -e
+[[ $status -eq 3 ]] || fail
+grep -q '^No entry files' "$work/empty.txt"
+
+q "drop schema $schema cascade" >/dev/null

@@ -93,6 +93,7 @@ load every category.
 - [Single-file ingest profile](docs/INGEST_PROFILE.md)
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
+- [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
 - [Session handoff](docs/SESSION_HANDOFF.md)
