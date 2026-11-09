@@ -26,7 +26,7 @@ const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 22;
+pub const schema_version: i64 = 23;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -159,6 +159,9 @@ const lifecycle_head_sql =
     \\create table if not exists zmine_import_run (
     \\    run_id bigint generated always as identity primary key,
     \\    source text not null,
+    \\    source_path text check (source_path like '/%'),
+    \\    source_size bigint check (source_size >= 0),
+    \\    source_modified_at timestamptz,
     \\    manifest_source text,
     \\    input_ordinal bigint check (input_ordinal is null or input_ordinal >= 0),
     \\    on_conflict text not null check (on_conflict in ('error', 'replace', 'sync')),
@@ -168,7 +171,8 @@ const lifecycle_head_sql =
     \\    tool_version text not null,
     \\    schema_version bigint not null check (schema_version > 0),
     \\    recorded_at timestamptz not null default transaction_timestamp(),
-    \\    check ((manifest_source is null) = (input_ordinal is null))
+    \\    check ((manifest_source is null) = (input_ordinal is null)),
+    \\    check (num_nulls(source_path, source_size, source_modified_at) in (0, 3))
     \\);
     \\create table if not exists zmine_block (
     \\    @key@ text primary key,
@@ -364,6 +368,12 @@ fn categoryViewsSelected(view: CategoryView, selection: *const Selection) bool {
 }
 
 const lifecycle_tail_sql =
+    \\create or replace view zmine_block_source as
+    \\select b.@key@@block_ids@, b.block_name,
+    \\    r.source_path, r.source_size, r.source_modified_at,
+    \\    r.recorded_at as loaded_at, r.run_id
+    \\from zmine_block b
+    \\join zmine_import_run r on r.run_id = b.current_run_id;
     \\create table if not exists zmine_import_run_block (
     \\    run_id bigint not null references zmine_import_run(run_id) on delete cascade,
     \\    source_block_ordinal bigint not null check (source_block_ordinal >= 0),
@@ -430,6 +440,7 @@ pub const drop_schema_sql =
     \\drop table if exists zmine_chem_mol;
     \\drop table if exists zmine_chem_smiles;
     \\drop table if exists zmine_chem_smiles_import;
+    \\drop view if exists zmine_block_source;
     \\drop table if exists zmine_import_warning;
     \\drop table if exists zmine_import_run_block;
     \\drop view if exists zmine_chain_completeness;
@@ -986,7 +997,7 @@ pub fn importResults(
 
     try pinTargetSchema(conn);
     try requireSchema(conn, layout, categories);
-    const run_id = try insertImportRun(conn, options, resolved_profile_json, results.blocks.len);
+    const run_id = try insertImportRun(conn, options, results.file, resolved_profile_json, results.blocks.len);
     const warning_count = try copyImportWarnings(conn, layout, run_id, options.warnings, results);
     var receipt: ImportReceipt = .{ .run_id = run_id, .blocks_loaded = 0, .warnings = warning_count };
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1159,9 +1170,18 @@ fn copyBlockRecords(
 fn insertImportRun(
     conn: *pg.Conn,
     options: ImportOptions,
+    file: ?ingest.SourceFile,
     resolved_profile_json: []const u8,
     block_count: usize,
 ) !i64 {
+    // PostgreSQL keeps microseconds; the modification time is truncated
+    // toward negative infinity to them.
+    const modified_us: ?i64 = if (file) |known|
+        std.math.cast(i64, @divFloor(known.modified_ns, std.time.ns_per_us)) orelse return error.ValueOutOfRange
+    else
+        null;
+    const size: ?i64 = if (file) |known| try toI64(known.size) else null;
+    const path: ?[]const u8 = if (file) |known| known.path else null;
     const input_ordinal: ?i64 = if (options.input_ordinal) |ordinal|
         try toI64(ordinal)
     else
@@ -1179,14 +1199,16 @@ fn insertImportRun(
         \\)
         \\insert into zmine_import_run (
         \\    source, manifest_source, input_ordinal, on_conflict, block_count,
-        \\    profile_id, tool, tool_version, schema_version
+        \\    profile_id, tool, tool_version, schema_version,
+        \\    source_path, source_size, source_modified_at
         \\) values (
         \\    $1, $2, $3, $4, $5,
         \\    coalesce(
         \\        (select profile_id from new_profile),
         \\        (select profile_id from zmine_profile where profile_digest = $6)
         \\    ),
-        \\    $9, $10, $11
+        \\    $9, $10, $11,
+        \\    $12, $13, timestamptz 'epoch' + $14::bigint * interval '1 microsecond'
         \\)
         \\returning run_id
     , .{
@@ -1201,6 +1223,9 @@ fn insertImportRun(
         options.provenance.tool,
         options.provenance.tool_version,
         schema_version,
+        path,
+        size,
+        modified_us,
     });
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingImportRunId;

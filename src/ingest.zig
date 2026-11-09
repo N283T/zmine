@@ -49,11 +49,25 @@ pub const BlockResult = struct {
     }
 };
 
+/// The file results were read from, as the file adapter found it when it
+/// opened the file.
+pub const SourceFile = struct {
+    /// Absolute and lexically normalized; symbolic links are not resolved.
+    path: []u8,
+    size: u64,
+    /// Modification time, nanoseconds since the Unix epoch.
+    modified_ns: i96,
+};
+
 pub const Results = struct {
     allocator: std.mem.Allocator,
     blocks: []BlockResult,
+    /// Set by a file adapter; null for results read from memory. Owned by
+    /// `allocator`.
+    file: ?SourceFile = null,
 
     pub fn deinit(self: *Results) void {
+        if (self.file) |file| self.allocator.free(file.path);
         for (self.blocks) |*block| block.deinit();
         self.allocator.free(self.blocks);
         self.* = undefined;
