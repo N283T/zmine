@@ -111,7 +111,45 @@ fn ingestEntry(
         return .{ .failure = .{ .stage = .open, .reason = err } };
     };
     defer file.close(io);
+    const stat = file.stat(io) catch |err| {
+        return .{ .failure = .{ .stage = .open, .reason = err } };
+    };
+    const absolute = absolutePath(allocator, io, path) catch |err| {
+        return .{ .failure = .{ .stage = if (err == error.OutOfMemory) .memory else .open, .reason = err } };
+    };
+    var result = ingestOpened(allocator, io, file, path, options);
+    switch (result) {
+        .outcome => |*outcome| switch (outcome.*) {
+            .results => |*results| {
+                results.file = .{ .path = absolute, .size = stat.size, .modified_ns = stat.mtime.nanoseconds };
+                return result;
+            },
+            else => {},
+        },
+        .failure => {},
+    }
+    allocator.free(absolute);
+    return result;
+}
 
+/// `path` made absolute against the working directory and lexically
+/// normalized, without resolving symbolic links, so that a path found by
+/// walking a directory tree and the same path given on the command line
+/// agree.
+pub fn absolutePath(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
+    if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(allocator, &.{path});
+    const cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(cwd);
+    return std.fs.path.resolve(allocator, &.{ cwd, path });
+}
+
+fn ingestOpened(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    file: std.Io.File,
+    path: []const u8,
+    options: zmine.ingest.Options,
+) Result {
     var buffer: [64 * 1024]u8 = undefined;
     var file_reader = file.reader(io, &buffer);
     const suffix_gzip = std.ascii.endsWithIgnoreCase(path, ".gz");

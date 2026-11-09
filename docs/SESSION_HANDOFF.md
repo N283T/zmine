@@ -166,7 +166,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 22. It fails closed on earlier versions, unversioned,
+- Schema version 23. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -284,8 +284,7 @@ decided.
    Mine-style tables in 39 seconds. Residue-level SIFTS (the per-entry XML)
    is not loaded.
 5. The owner's next items (2026-11-08), in the proposed order: (a) per-block
-   provenance, the source path and file modification time beside
-   `loaded_at`, so a loaded entry can be opened at once; (b) a sync command
+   provenance, done in schema version 23 (`zmine_block_source`); (b) a sync command
    that a non-engineer can follow ("N added, N updated, N removed"),
    driven by the holdings files of the beta archive, which list each
    entry's last modification, and its layout

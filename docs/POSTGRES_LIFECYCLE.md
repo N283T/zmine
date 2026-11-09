@@ -85,8 +85,9 @@ policy. Version 21 replaces the summary tables with those of
 [`STRUCTURE_SUMMARY_CONTRACT.md`](STRUCTURE_SUMMARY_CONTRACT.md) and turns
 the category inventories into views. Version 22 keys an entry by its
 four-character PDB ID whichever form its block name has, adds
-`zmine_block.extended_pdbid`, and adds the function `zmine_pdbid`. Version 21
-and earlier databases are rejected.
+`zmine_block.extended_pdbid`, and adds the function `zmine_pdbid`. Version 23 records the input file in `zmine_import_run`
+(`source_path`, `source_size`, `source_modified_at`) and adds the view
+`zmine_block_source`. Version 22 and earlier databases are rejected.
 
 ## Layouts
 
@@ -116,7 +117,7 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 
 | Kind | Tables |
 | --- | --- |
-| lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning` |
+| lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning`, and the view `zmine_block_source` |
 | block identity | `zmine_block` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
@@ -334,6 +335,24 @@ version, and database timestamp. Single-file loads store both manifest fields
 as null; manifest loads store both. A failed transaction leaves no run row;
 run existence is therefore the committed status rather than a caller-supplied
 status string.
+
+The CLI also records the file it read, as it found it when it opened it:
+`source_path`, the absolute path, made absolute against the working
+directory and lexically normalized without resolving symbolic links;
+`source_size` in bytes; and `source_modified_at`, the file's modification
+time truncated to microseconds. The three are null together, for results
+that did not come from a file. `source` keeps the path as given.
+
+`zmine_block_source` shows, for every live block, its key (and in an entry
+layout `extended_pdbid`), `block_name`, the three file columns of the run
+that produced its current contents, that run's `recorded_at` as
+`loaded_at`, and `run_id`. It answers "which file is this entry from, how
+old was that file, and when was it loaded" without a join:
+
+```sql
+select source_path, source_modified_at, loaded_at
+from zmine_block_source where pdbid = zmine_pdbid('pdb_00001crn');
+```
 
 `zmine_profile` holds each distinct resolved profile once: its name, the
 complete validated JSON, and `profile_digest`. Runs reference it through
