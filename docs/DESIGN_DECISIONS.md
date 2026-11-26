@@ -220,8 +220,9 @@ Python step rather than in the Zig path.
 
 ## D8. Supported Zig version and release targets
 
-Initial decision: Zig 0.16.0 is the development baseline, matching the installed
-toolchain and `zsasa`. macOS ARM64 and Linux x86-64 are represented in the Pixi
+Initial decision: Zig 0.16.0 was the development baseline, matching the installed
+toolchain and `zsasa`. On 2026-11-26 the baseline moved to Zig 0.17.1, together
+with the `N283T/pg.zig` fork that zmine depends on. macOS ARM64 and Linux x86-64 are represented in the Pixi
 lock. Public binary release targets remain undecided.
 
 Choose the Zig version deliberately and align it with sibling ZBioKit projects

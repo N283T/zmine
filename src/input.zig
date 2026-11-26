@@ -142,17 +142,17 @@ pub fn validationPathAlloc(
         if (std.fs.path.dirname(entry_path)) |parent| {
             if (std.mem.eql(u8, std.fs.path.basename(parent), "structures")) {
                 const entry_dir = std.fs.path.dirname(parent) orelse ".";
-                candidates[0] = try std.fmt.allocPrint(allocator, "{s}/validation_reports/{s}_validation.cif.gz", .{ entry_dir, ext });
+                candidates[0] = try allocator.print("{s}/validation_reports/{s}_validation.cif.gz", .{ entry_dir, ext });
             }
         }
     }
     if (directory) |dir| {
         if (hashOf(key)) |hash| {
-            candidates[1] = try std.fmt.allocPrint(allocator, "{s}/{s}/{s}/{s}_validation.cif.gz", .{ dir, hash, key, key });
+            candidates[1] = try allocator.print("{s}/{s}/{s}/{s}_validation.cif.gz", .{ dir, hash, key, key });
         }
         if (extended) |ext| {
             if (hashOf(ext)) |hash| {
-                candidates[2] = try std.fmt.allocPrint(allocator, "{s}/{s}/{s}/validation_reports/{s}_validation.cif.gz", .{ dir, hash, ext, ext });
+                candidates[2] = try allocator.print("{s}/{s}/{s}/validation_reports/{s}_validation.cif.gz", .{ dir, hash, ext, ext });
             }
         }
     }
@@ -220,7 +220,7 @@ fn addPlus(
     block: *zmine.ingest.BlockResult,
     extras: *std.ArrayListUnmanaged(zmine.ingest.ExtraFile),
 ) !void {
-    const path = try std.fmt.allocPrint(allocator, "{s}/{s}-plus.json.gz", .{ directory, block.key });
+    const path = try allocator.print("{s}/{s}-plus.json.gz", .{ directory, block.key });
     defer allocator.free(path);
     const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return,
@@ -373,24 +373,24 @@ test "a validation report is found next to a beta entry or in a report tree" {
     try tmp.dir.createDirPath(io, "reports/ub/1ubq");
     try tmp.dir.writeFile(io, .{ .sub_path = "entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz", .data = "" });
     try tmp.dir.writeFile(io, .{ .sub_path = "reports/ub/1ubq/1ubq_validation.cif.gz", .data = "" });
-    const base = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const base = try std.testing.allocator.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer std.testing.allocator.free(base);
     const allocator = std.testing.allocator;
 
-    const entry = try std.fmt.allocPrint(allocator, "{s}/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz", .{base});
+    const entry = try allocator.print("{s}/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz", .{base});
     defer allocator.free(entry);
     const beta = (try validationPathAlloc(allocator, io, entry, "1crn", "pdb_00001crn", null)).?;
     defer allocator.free(beta);
     try std.testing.expect(std.mem.endsWith(u8, beta, "/entries/cr/pdb_00001crn/validation_reports/pdb_00001crn_validation.cif.gz"));
 
-    const reports = try std.fmt.allocPrint(allocator, "{s}/reports", .{base});
+    const reports = try allocator.print("{s}/reports", .{base});
     defer allocator.free(reports);
     const tree = (try validationPathAlloc(allocator, io, "elsewhere/1ubq.cif.gz", "1ubq", "pdb_00001ubq", reports)).?;
     defer allocator.free(tree);
     try std.testing.expect(std.mem.endsWith(u8, tree, "/reports/ub/1ubq/1ubq_validation.cif.gz"));
 
     // The beta-archive tree given as the directory.
-    const entries = try std.fmt.allocPrint(allocator, "{s}/entries", .{base});
+    const entries = try allocator.print("{s}/entries", .{base});
     defer allocator.free(entries);
     const as_tree = (try validationPathAlloc(allocator, io, "elsewhere/1crn.cif.gz", "1crn", "pdb_00001crn", entries)).?;
     defer allocator.free(as_tree);

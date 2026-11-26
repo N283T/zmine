@@ -477,7 +477,7 @@ test "examples are printable ASCII and bounded" {
     defer std.testing.allocator.free(short);
     try std.testing.expectEqualStrings("a\\x5cb\\xe9\\x0a", short);
 
-    const long = try exampleAlloc(std.testing.allocator, "x" ** (max_example_bytes + 10));
+    const long = try exampleAlloc(std.testing.allocator, &@as([max_example_bytes + 10]u8, @splat('x')));
     defer std.testing.allocator.free(long);
     try std.testing.expectEqual(@as(usize, max_example_bytes), long.len);
 }

@@ -264,8 +264,7 @@ fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layo
             try writeInternalFailure(init.io, err);
             return .{ .exit_code = Exit.internal };
         }
-        const message = try std.fmt.allocPrint(
-            init.gpa,
+        const message = try init.gpa.print(
             "error: categories: {s}: read failed ({s})\n",
             .{ file_path, @errorName(err) },
         );
@@ -284,8 +283,7 @@ fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layo
                 .unknown_category => "the category is not in the mmCIF dictionary",
                 .summarized_only => "the category is summarized and cannot be loaded as rows",
             };
-            const message = try std.fmt.allocPrint(
-                init.gpa,
+            const message = try init.gpa.print(
                 "error: categories: {s}:{d}: {s}: {s}\n",
                 .{ file_path, failure.line, reason, failure.text },
             );
@@ -306,7 +304,7 @@ fn runImportSmiles(init: std.process.Init, request: cli.ImportRequest) !u8 {
             try writeInternalFailure(init.io, err);
             return Exit.internal;
         }
-        const message = try std.fmt.allocPrint(init.gpa, "error: smiles: {s}: read failed ({s})\n", .{ path, @errorName(err) });
+        const message = try init.gpa.print("error: smiles: {s}: read failed ({s})\n", .{ path, @errorName(err) });
         defer init.gpa.free(message);
         try writeStderr(init.io, message);
         return Exit.input_error;
@@ -315,8 +313,7 @@ fn runImportSmiles(init: std.process.Init, request: cli.ImportRequest) !u8 {
     var file = switch (try zmine.smiles.parse(init.gpa, text)) {
         .file => |value| value,
         .failure => |failure| {
-            const message = try std.fmt.allocPrint(
-                init.gpa,
+            const message = try init.gpa.print(
                 "error: smiles: {s}:{d}: {s}\n",
                 .{ path, failure.line, @tagName(failure.reason) },
             );
@@ -345,8 +342,7 @@ fn runImportSmiles(init: std.process.Init, request: cli.ImportRequest) !u8 {
         try writeDatabaseFailure(init.io, path, err, &conn);
         return Exit.database_error;
     };
-    const json = try std.fmt.allocPrint(
-        init.gpa,
+    const json = try init.gpa.print(
         "{{\"import_id\":{d},\"source\":{f},\"records\":{d},\"molecules\":{?d}}}\n",
         .{ receipt.import_id, std.json.fmt(path, .{}), receipt.records, receipt.molecules },
     );
@@ -373,11 +369,11 @@ fn runImportSifts(init: std.process.Init, request: cli.ImportRequest) !u8 {
     defer missing.deinit(init.gpa);
     for (&zmine.sifts.tables) |*table| {
         const found = for ([_]bool{ true, false }) |gzip| {
-            const path = try std.fmt.allocPrint(init.gpa, "{s}/{s}{s}", .{ directory, table.name, if (gzip) ".tsv.gz" else ".tsv" });
+            const path = try init.gpa.print("{s}/{s}{s}", .{ directory, table.name, if (gzip) ".tsv.gz" else ".tsv" });
             std.Io.Dir.cwd().access(init.io, path, .{}) catch |err| {
                 init.gpa.free(path);
                 if (err == error.FileNotFound) continue;
-                const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}/{s}: access failed ({s})\n", .{ directory, table.name, @errorName(err) });
+                const message = try init.gpa.print("error: sifts: {s}/{s}: access failed ({s})\n", .{ directory, table.name, @errorName(err) });
                 defer init.gpa.free(message);
                 try writeStderr(init.io, message);
                 return Exit.input_error;
@@ -388,7 +384,7 @@ fn runImportSifts(init: std.process.Init, request: cli.ImportRequest) !u8 {
         if (!found) try missing.append(init.gpa, table.name);
     }
     if (files.items.len == 0) {
-        const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}: no SIFTS flat file found\n", .{directory});
+        const message = try init.gpa.print("error: sifts: {s}: no SIFTS flat file found\n", .{directory});
         defer init.gpa.free(message);
         try writeStderr(init.io, message);
         return Exit.input_error;
@@ -476,7 +472,7 @@ fn importSiftsFile(init: std.process.Init, conn: *pg.Conn, file: SiftsFile) !Sif
     const rows = zmine.postgres.importSiftsTable(conn, file.path, &stream) catch |err| switch (err) {
         error.InvalidSifts => {
             const failure = stream.failure.?;
-            const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}:{d}: {s}{s}{s}\n", .{
+            const message = try init.gpa.print("error: sifts: {s}:{d}: {s}{s}{s}\n", .{
                 file.path,
                 failure.line,
                 @tagName(failure.reason),
@@ -500,7 +496,7 @@ fn importSiftsFile(init: std.process.Init, conn: *pg.Conn, file: SiftsFile) !Sif
 }
 
 fn reportSifts(init: std.process.Init, path: []const u8, what: []const u8, reason: anyerror) !SiftsOutcome {
-    const message = try std.fmt.allocPrint(init.gpa, "error: sifts: {s}: {s} ({s})\n", .{ path, what, @errorName(reason) });
+    const message = try init.gpa.print("error: sifts: {s}: {s} ({s})\n", .{ path, what, @errorName(reason) });
     defer init.gpa.free(message);
     try writeStderr(init.io, message);
     return .{ .exit_code = Exit.input_error };
@@ -593,8 +589,7 @@ fn runLoadPath(
         return Exit.database_error;
     };
 
-    const message = std.fmt.allocPrint(
-        init.gpa,
+    const message = init.gpa.print(
         "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"blocks_unchanged\":{d},\"blocks_deleted\":{d},\"warnings\":{d}}}\n",
         .{
             receipt.run_id,
@@ -1174,8 +1169,7 @@ fn tryResults(init: std.process.Init, path: []const u8, options: input.Options) 
                         .validation => "validation",
                         .memory => unreachable,
                     };
-                    const message = try std.fmt.allocPrint(
-                        init.gpa,
+                    const message = try init.gpa.print(
                         "error: input: {s}: {s} failed ({s})\n",
                         .{ path, stage, @errorName(failure.reason) },
                     );
@@ -1188,8 +1182,7 @@ fn tryResults(init: std.process.Init, path: []const u8, options: input.Options) 
         .outcome => |outcome| switch (outcome) {
             .results => |results| return .{ .results = results },
             .parser_diagnostic => |diagnostic| {
-                const message = try std.fmt.allocPrint(
-                    init.gpa,
+                const message = try init.gpa.print(
                     "error: parse: {s}:{d}:{d}: {s}: {s}\n",
                     .{
                         diagnostic.source,
@@ -1205,14 +1198,12 @@ fn tryResults(init: std.process.Init, path: []const u8, options: input.Options) 
             },
             .summary_diagnostic => |diagnostic| {
                 const message = if (diagnostic.location) |location|
-                    try std.fmt.allocPrint(
-                        init.gpa,
+                    try init.gpa.print(
                         "error: typed: {s}:{d}:{d}: {s}: {s}\n",
                         .{ diagnostic.source, location.line, location.column, @tagName(diagnostic.code), diagnostic.message },
                     )
                 else
-                    try std.fmt.allocPrint(
-                        init.gpa,
+                    try init.gpa.print(
                         "error: typed: {s}: {s}: {s}\n",
                         .{ diagnostic.source, @tagName(diagnostic.code), diagnostic.message },
                     );
@@ -1242,7 +1233,7 @@ fn connectionOptions(init: std.process.Init, path: []const u8) !ConnectionOption
     var allocated_host: ?[]u8 = null;
     errdefer if (allocated_host) |value| init.gpa.free(value);
     const connect_host: []const u8 = if (std.fs.path.isAbsolute(host)) blk: {
-        const socket = try std.fmt.allocPrint(init.gpa, "{s}/.s.PGSQL.{d}", .{ host, port });
+        const socket = try init.gpa.print("{s}/.s.PGSQL.{d}", .{ host, port });
         allocated_host = socket;
         break :blk socket;
     } else host;
@@ -1318,8 +1309,7 @@ fn writeBatchInputFailure(
         .validation => "validation",
         .memory => "internal",
     };
-    const message = try std.fmt.allocPrint(
-        init.gpa,
+    const message = try init.gpa.print(
         "error: batch[{d}]: {s}:{d}: {s}: {s} failed ({s})\n",
         .{ entry.ordinal, manifest, entry.line, entry.path, stage, @errorName(failure.reason) },
     );
@@ -1333,8 +1323,7 @@ fn writeBatchParserDiagnostic(
     entry: batch.Entry,
     diagnostic: zmine.cif.parser.Diagnostic,
 ) !void {
-    const message = try std.fmt.allocPrint(
-        init.gpa,
+    const message = try init.gpa.print(
         "error: batch[{d}]: {s}:{d}: parse: {s}:{d}:{d}: {s}: {s}\n",
         .{
             entry.ordinal,
@@ -1358,8 +1347,7 @@ fn writeBatchTypedDiagnostic(
     diagnostic: zmine.ingest.SummaryDiagnostic,
 ) !void {
     const message = if (diagnostic.location) |location|
-        try std.fmt.allocPrint(
-            init.gpa,
+        try init.gpa.print(
             "error: batch[{d}]: {s}:{d}: typed: {s}:{d}:{d}: {s}: {s}\n",
             .{
                 entry.ordinal,
@@ -1373,8 +1361,7 @@ fn writeBatchTypedDiagnostic(
             },
         )
     else
-        try std.fmt.allocPrint(
-            init.gpa,
+        try init.gpa.print(
             "error: batch[{d}]: {s}:{d}: typed: {s}: {s}: {s}\n",
             .{ entry.ordinal, manifest, entry.line, diagnostic.source, @tagName(diagnostic.code), diagnostic.message },
         );
@@ -1390,8 +1377,7 @@ fn writeBatchDatabaseFailure(
     conn: ?*const pg.Conn,
 ) !void {
     var detail: [server_detail_bytes]u8 = undefined;
-    const message = try std.fmt.allocPrint(
-        init.gpa,
+    const message = try init.gpa.print(
         "error: batch[{d}]: {s}:{d}: database: {s}: operation failed ({s}){s}\n",
         .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err), serverDetail(conn, err, &detail) },
     );
@@ -1419,8 +1405,7 @@ fn writeBatchInternalFailure(
     entry: batch.Entry,
     err: anyerror,
 ) !void {
-    const message = try std.fmt.allocPrint(
-        init.gpa,
+    const message = try init.gpa.print(
         "error: batch[{d}]: {s}:{d}: {s}: internal failure ({s})\n",
         .{ entry.ordinal, manifest, entry.line, entry.path, @errorName(err) },
     );

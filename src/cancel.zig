@@ -50,17 +50,17 @@ pub fn poll() ?Request {
 fn handleSignal(signal: std.posix.SIG) callconv(.c) void {
     _ = requested_signal.cmpxchgStrong(
         0,
-        @intFromEnum(signal),
+        @backingInt(signal),
         .monotonic,
         .monotonic,
     );
 }
 
 fn requestForRaw(raw: u32) ?Request {
-    if (raw == @intFromEnum(std.posix.SIG.INT)) {
+    if (raw == @backingInt(std.posix.SIG.INT)) {
         return .{ .signal_name = "SIGINT", .exit_code = 128 + 2 };
     }
-    if (raw == @intFromEnum(std.posix.SIG.TERM)) {
+    if (raw == @backingInt(std.posix.SIG.TERM)) {
         return .{ .signal_name = "SIGTERM", .exit_code = 128 + 15 };
     }
     return null;
@@ -68,10 +68,10 @@ fn requestForRaw(raw: u32) ?Request {
 
 test "cancellation request maps supported signals to shell exit codes" {
     try std.testing.expectEqual(null, requestForRaw(0));
-    const interrupt = requestForRaw(@intFromEnum(std.posix.SIG.INT)).?;
+    const interrupt = requestForRaw(@backingInt(std.posix.SIG.INT)).?;
     try std.testing.expectEqualStrings("SIGINT", interrupt.signal_name);
     try std.testing.expectEqual(@as(u8, 130), interrupt.exit_code);
-    const terminate = requestForRaw(@intFromEnum(std.posix.SIG.TERM)).?;
+    const terminate = requestForRaw(@backingInt(std.posix.SIG.TERM)).?;
     try std.testing.expectEqualStrings("SIGTERM", terminate.signal_name);
     try std.testing.expectEqual(@as(u8, 143), terminate.exit_code);
 }

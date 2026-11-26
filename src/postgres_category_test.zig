@@ -10,7 +10,7 @@ fn openConnection(allocator: std.mem.Allocator, application_name: []const u8) !p
     defer environment.deinit();
     const host = environment.get("PGHOST") orelse return error.MissingPgHost;
     const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
-    const socket_path = try std.fmt.allocPrint(allocator, "{s}/.s.PGSQL.{s}", .{ host, port_text });
+    const socket_path = try allocator.print("{s}/.s.PGSQL.{s}", .{ host, port_text });
     defer allocator.free(socket_path);
     return pg.Conn.openAndAuth(
         allocator,
