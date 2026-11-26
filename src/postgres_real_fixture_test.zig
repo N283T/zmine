@@ -30,8 +30,7 @@ test "real cif.gz corpus round-trips through PostgreSQL binary COPY" {
     const username = environment.get("PGUSER") orelse return error.MissingPgUser;
     const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
     const port = try std.fmt.parseInt(u16, port_text, 10);
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );
@@ -313,21 +312,21 @@ fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixtur
     const pdbid: []const u8 = try std.ascii.allocLowerString(allocator, golden.data_block);
     defer allocator.free(pdbid);
 
-    inline for (@typeInfo(@TypeOf(golden.records)).@"struct".fields) |category| {
-        const records = @field(golden.records, category.name);
+    inline for (@typeInfo(@TypeOf(golden.records)).@"struct".field_names) |category| {
+        const records = @field(golden.records, category);
         try std.testing.expect(records.len != 0);
         try expectCount(
             conn,
-            "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1",
+            "select count(*)::int8 from \"" ++ category ++ "\" where pdbid = $1",
             .{pdbid},
             records.len,
         );
-        const fields = @typeInfo(@TypeOf(records[0])).@"struct".fields;
+        const fields = @typeInfo(@TypeOf(records[0])).@"struct".field_names;
         for (records) |record| {
-            const key: GoldenField = @field(record, fields[0].name);
+            const key: GoldenField = @field(record, fields[0]);
             try std.testing.expectEqualStrings("present", key.state);
             inline for (fields) |field| {
-                const want: GoldenField = @field(record, field.name);
+                const want: GoldenField = @field(record, field);
                 const is_present = std.mem.eql(u8, want.state, "present");
                 try std.testing.expectEqual(is_present, want.value != null);
                 if (!is_present) {
@@ -337,8 +336,8 @@ fn expectGoldenCategoryRows(allocator: std.mem.Allocator, conn: *pg.Conn, fixtur
                 }
                 try expectCount(
                     conn,
-                    "select count(*)::int8 from \"" ++ category.name ++ "\" where pdbid = $1 and \"" ++
-                        fields[0].name ++ "\" = $2 and \"" ++ field.name ++ "\" is not distinct from $3::text",
+                    "select count(*)::int8 from \"" ++ category ++ "\" where pdbid = $1 and \"" ++
+                        fields[0] ++ "\" = $2 and \"" ++ field ++ "\" is not distinct from $3::text",
                     .{ pdbid, key.value.?, want.value },
                     1,
                 );

@@ -2,11 +2,11 @@
     .name = .zmine,
     .version = "0.1.0",
     .fingerprint = 0x3dac03fca3bb1ffa,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .pg = .{
-            .url = "git+https://github.com/N283T/pg.zig#d7a58a4e1acb48b11a46be413f2eb8d6c7aa2ed9",
-            .hash = "pg-0.2.0-Wp_7gTdpCQAPapysLjwXiBYXh3rc2-EiiiiErfBFmziA",
+            .url = "git+https://github.com/N283T/pg.zig#e41ad975e51ef7d3c24a6b4531e01c0d1d94e705",
+            .hash = "pg-0.2.0-Wp_7gZSiCQDe7fxsfjfr__ZzjIVobxUiEufG25Cy4WM5",
         },
     },
     .paths = .{

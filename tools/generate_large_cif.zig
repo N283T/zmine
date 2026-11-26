@@ -69,7 +69,7 @@ pub const GeneratedReader = struct {
 
     fn stream(reader: *std.Io.Reader, writer: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
         const self: *GeneratedReader = @alignCast(@fieldParentPtr("interface", reader));
-        var remaining: usize = @intFromEnum(limit);
+        var remaining: usize = @backingInt(limit);
         var written: usize = 0;
         while (remaining > 0) {
             var source: []const u8 = undefined;

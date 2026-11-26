@@ -207,7 +207,7 @@ fn expectedExtras(
 ) ![]const zmine.postgres.StoredExtra {
     var extras: std.ArrayListUnmanaged(zmine.postgres.StoredExtra) = .empty;
     if (plus_directory) |directory| {
-        const path = try std.fmt.allocPrint(arena, "{s}/{s}-plus.json.gz", .{ directory, candidate.key });
+        const path = try arena.print("{s}/{s}-plus.json.gz", .{ directory, candidate.key });
         if (try statExtra(arena, io, path, "plus")) |extra| try extras.append(arena, extra);
     }
     if (want_validation) {
@@ -616,7 +616,7 @@ fn loadOne(
             return .{
                 .key = key,
                 .path = path,
-                .reason = try std.fmt.allocPrint(arena, "{s} ({s})", .{ reason, @errorName(failure.reason) }),
+                .reason = try arena.print("{s} ({s})", .{ reason, @errorName(failure.reason) }),
                 .exit_code = if (failure.stage == .memory) Exit.internal else Exit.input_error,
             };
         },
@@ -624,7 +624,7 @@ fn loadOne(
             .parser_diagnostic => |diagnostic| return .{
                 .key = key,
                 .path = path,
-                .reason = try std.fmt.allocPrint(arena, "the file is not valid mmCIF at line {d}: {s}", .{
+                .reason = try arena.print("the file is not valid mmCIF at line {d}: {s}", .{
                     diagnostic.location.line,
                     diagnostic.message,
                 }),
@@ -633,7 +633,7 @@ fn loadOne(
             .summary_diagnostic => |diagnostic| return .{
                 .key = key,
                 .path = path,
-                .reason = try std.fmt.allocPrint(arena, "the file has a value zmine cannot read: {s}", .{diagnostic.message}),
+                .reason = try arena.print("the file has a value zmine cannot read: {s}", .{diagnostic.message}),
                 .exit_code = Exit.data_error,
             },
             .results => |*results| {
@@ -653,7 +653,7 @@ fn loadOne(
                     return .{
                         .key = key,
                         .path = path,
-                        .reason = try std.fmt.allocPrint(arena, "the database refused it: {s}", .{databaseReason(arena, conn, err)}),
+                        .reason = try arena.print("the database refused it: {s}", .{databaseReason(arena, conn, err)}),
                         .exit_code = Exit.database_error,
                     };
                 };
@@ -666,7 +666,7 @@ fn loadOne(
 
 fn databaseReason(arena: std.mem.Allocator, conn: *const pg.Conn, err: anyerror) []const u8 {
     if (err == error.PG) {
-        if (conn.err) |report| return std.fmt.allocPrint(arena, "{s}", .{report.message}) catch report.message;
+        if (conn.err) |report| return arena.print("{s}", .{report.message}) catch report.message;
     }
     return @errorName(err);
 }

@@ -17,7 +17,7 @@ const catalog = zmine.catalog;
 const rows = zmine.category.rows;
 const Failure = zmine.category.value.Failure;
 
-const failure_count = @typeInfo(Failure).@"enum".fields.len;
+const failure_count = @typeInfo(Failure).@"enum".field_names.len;
 const mib = 1024 * 1024;
 
 const FailureStats = struct {
@@ -214,7 +214,7 @@ pub const Survey = struct {
         }
 
         for (block.issues) |issue| {
-            const stats = &self.categories[issue.category].items.?[issue.item].failures[@intFromEnum(issue.failure)];
+            const stats = &self.categories[issue.category].items.?[issue.item].failures[@backingInt(issue.failure)];
             stats.count += issue.count;
             stats.blocks += 1;
             if (stats.example == null) {
@@ -344,7 +344,7 @@ pub const Survey = struct {
                     if (failure.count == 0) continue;
                     failed += failure.count;
                     try failures.append(arena, .{
-                        .reason = @tagName(@as(Failure, @enumFromInt(index))),
+                        .reason = @tagName(@as(Failure, @fromBackingInt(@intCast(index)))),
                         .count = failure.count,
                         .blocks = failure.blocks,
                         .example = failure.example.?,

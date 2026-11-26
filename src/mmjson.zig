@@ -96,7 +96,7 @@ pub fn collect(
             if (row_count) |count| {
                 if (count != values.len) return .{ .failure = .invalid_category };
             } else row_count = values.len;
-            const name = try std.fmt.allocPrint(allocator, "_{s}.{s}", .{ category.key_ptr.*, item.key_ptr.* });
+            const name = try allocator.print("_{s}.{s}", .{ category.key_ptr.*, item.key_ptr.* });
             errdefer allocator.free(name);
             try headers.append(allocator, .{ .name = name, .location = zero_location });
             try columns.append(allocator, values);

@@ -163,12 +163,12 @@ const UnobservedItem = enum {
     occupancy_flag,
 };
 
-const max_slots = @typeInfo(AtomItem).@"enum".fields.len;
+const max_slots = @typeInfo(AtomItem).@"enum".field_names.len;
 
 /// The source category of a data name, compared ASCII case-insensitively.
 fn sourceOf(name: []const u8) ?Source {
-    inline for (@typeInfo(Source).@"enum".fields) |field| {
-        const source: Source = @enumFromInt(field.value);
+    inline for (@typeInfo(Source).@"enum".field_values) |value| {
+        const source: Source = @fromBackingInt(@intCast(value));
         if (std.ascii.startsWithIgnoreCase(name, comptime source.prefix())) return source;
     }
     return null;
@@ -179,8 +179,9 @@ fn slotOf(source: Source, name: []const u8) ?u8 {
     switch (source) {
         inline else => |known| {
             const item = name[comptime known.prefix().len..];
-            inline for (@typeInfo(known.Items()).@"enum".fields) |field| {
-                if (std.ascii.eqlIgnoreCase(item, field.name)) return field.value;
+            const info = @typeInfo(known.Items()).@"enum";
+            inline for (info.field_names, info.field_values) |field_name, value| {
+                if (std.ascii.eqlIgnoreCase(item, field_name)) return value;
             }
             return null;
         },
@@ -233,7 +234,7 @@ const Capture = struct {
     values: [max_slots]ScratchValue = @splat(.{}),
 
     fn get(self: *const Capture, item: anytype) ?structure.Value {
-        return self.values[@intFromEnum(item)].value();
+        return self.values[@backingInt(item)].value();
     }
 
     fn reset(self: *Capture) void {
@@ -359,7 +360,7 @@ const LoopContext = struct {
     }
 };
 
-const source_count = @typeInfo(Source).@"enum".fields.len;
+const source_count = @typeInfo(Source).@"enum".field_names.len;
 
 const BlockBuilder = struct {
     allocator: std.mem.Allocator,
@@ -370,7 +371,7 @@ const BlockBuilder = struct {
     /// Scalar items form one row per source category, handed over when the
     /// block ends.
     scalar_rows: [source_count]Capture = @splat(.{}),
-    scalar_sources: std.EnumSet(Source) = .initEmpty(),
+    scalar_sources: std.EnumSet(Source) = .empty,
     categories: ?category_rows.Collector,
 
     fn init(allocator: std.mem.Allocator, name: []const u8, options: Options) !BlockBuilder {
@@ -412,7 +413,7 @@ const BlockBuilder = struct {
         markSource(accumulator, source);
         self.scalar_sources.insert(source);
         const slot = slotOf(source, item.name) orelse return;
-        try self.scalar_rows[@intFromEnum(source)].values[slot].set(self.allocator, item.value);
+        try self.scalar_rows[@backingInt(source)].values[slot].set(self.allocator, item.value);
     }
 
     fn configureLoop(self: *BlockBuilder, loop: *LoopContext, headers: []const cif.Header) ![]bool {
@@ -435,7 +436,7 @@ const BlockBuilder = struct {
     fn finishScalars(self: *BlockBuilder) structure.Error!void {
         const accumulator = &(self.accumulator orelse return);
         var sources = self.scalar_sources.iterator();
-        while (sources.next()) |source| try dispatch(accumulator, source, &self.scalar_rows[@intFromEnum(source)]);
+        while (sources.next()) |source| try dispatch(accumulator, source, &self.scalar_rows[@backingInt(source)]);
     }
 
     fn finish(self: *BlockBuilder) !BlockResult {

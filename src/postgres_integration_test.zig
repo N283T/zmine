@@ -18,8 +18,7 @@ test "synthetic ingest results round-trip through binary COPY" {
     const port = try std.fmt.parseInt(u16, port_text, 10);
     // libpq treats PGHOST as a socket directory. pg.zig accepts a complete
     // Unix-domain socket path, so construct PostgreSQL's conventional name.
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );
@@ -277,8 +276,7 @@ test "the previous PostgreSQL schema version fails closed" {
     const username = environment.get("PGUSER") orelse return error.MissingPgUser;
     const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
     const port = try std.fmt.parseInt(u16, port_text, 10);
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );
@@ -407,8 +405,7 @@ fn openTestConnection(
     const port_text = environment.get("PGPORT") orelse return error.MissingPgPort;
     const username = environment.get("PGUSER") orelse return error.MissingPgUser;
     const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );
@@ -440,8 +437,7 @@ test "unversioned PostgreSQL layout fails closed" {
     const username = environment.get("PGUSER") orelse return error.MissingPgUser;
     const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
     const port = try std.fmt.parseInt(u16, port_text, 10);
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );
@@ -515,8 +511,7 @@ test "schema setup does not mix search-path or temporary namespaces" {
     const username = environment.get("PGUSER") orelse return error.MissingPgUser;
     const database = environment.get("PGDATABASE") orelse return error.MissingPgDatabase;
     const port = try std.fmt.parseInt(u16, port_text, 10);
-    const socket_path = try std.fmt.allocPrint(
-        allocator,
+    const socket_path = try allocator.print(
         "{s}/.s.PGSQL.{s}",
         .{ host, port_text },
     );

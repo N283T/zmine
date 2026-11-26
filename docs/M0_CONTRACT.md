@@ -191,9 +191,9 @@ dependency.
 
 ## 8. Toolchain baseline
 
-The working baseline is Zig `0.16.0`, matching the currently installed
-toolchain and the minimum version declared by `zsasa`. This remains revisable
-until the first source scaffold is committed.
+The working baseline was Zig `0.16.0`, matching the then-installed toolchain
+and the minimum version declared by `zsasa`. It is now Zig `0.17.1` (see
+`DESIGN_DECISIONS.md` D8).
 
 ## 9. M0 exit criteria
 

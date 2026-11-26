@@ -245,7 +245,7 @@ pub const Accumulator = struct {
     gpa: Allocator,
     /// Holds every retained identifier and map until `finish`.
     arena: std.heap.ArenaAllocator,
-    saw: std.EnumSet(Category) = .initEmpty(),
+    saw: std.EnumSet(Category) = .empty,
     row_count: u64 = 0,
     model_numbers: std.AutoHashMapUnmanaged(i64, void) = .empty,
     altloc_ids: std.StringHashMapUnmanaged(void) = .empty,

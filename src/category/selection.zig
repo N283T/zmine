@@ -9,16 +9,16 @@ const default_set = @import("default_set.zig");
 pub const summarized_only = [_][]const u8{"atom_site"};
 
 pub const Selection = struct {
-    included: Set = Set.initEmpty(),
+    included: Set = .empty,
 
-    pub const Set = std.StaticBitSet(catalog.categories.len);
+    pub const Set = std.bit_set.Static(catalog.categories.len);
     pub const Error = error{ UnknownCategory, SummarizedOnly };
 
     pub const none: Selection = .{};
 
     /// Every category of the catalog that can be kept as rows.
     pub fn everything() Selection {
-        var selection: Selection = .{ .included = Set.initFull() };
+        var selection: Selection = .{ .included = .full };
         for (summarized_only) |name| {
             selection.included.unset(catalog.findCategoryIndex(name).?);
         }

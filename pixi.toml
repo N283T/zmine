@@ -4,7 +4,7 @@ channels = ["conda-forge"]
 platforms = ["osx-arm64", "linux-64"]
 
 [dependencies]
-zig = "==0.16.0"
+zig = "==0.17.1"
 postgresql = ">=18,<19"
 
 [tasks]

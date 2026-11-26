@@ -70,7 +70,7 @@ contract is in that contract, and the history of the schema in
 
 ### Toolchain and tests
 
-- Zig 0.16.0 and PostgreSQL 18 through a committed Pixi lock file.
+- Zig 0.17.1 and PostgreSQL 18 through a committed Pixi lock file.
   `pixi run check` runs formatting, compilation, unit, and CLI tests;
   `pixi run test-integration` runs them against an ephemeral PostgreSQL.
 - M0 correctness and parser contracts are documented.
