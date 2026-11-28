@@ -167,7 +167,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 25. It fails closed on earlier versions, unversioned,
+- Schema version 26. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
@@ -215,8 +215,9 @@ decided.
 - `SIGINT`/`SIGTERM` stop cooperatively at input boundaries, keep any
   in-flight input transaction atomic, emit a cancellation summary, and
   return 130/143 respectively.
-- `import-smiles FILE` and `import-sifts DIR` each replace their tables in
-  one transaction (`CHEM_DOMAIN.md`, `SIFTS.md`).
+- `import-sifts DIR` replaces its tables in one transaction (`SIFTS.md`).
+- A chem load computes each component's SMILES with zchem and, with the
+  zchem extension, keeps `zmine_chem_mol` (`CHEM_DOMAIN.md`).
 
 ### Observations
 
@@ -266,13 +267,15 @@ decided.
    decided with the owner on 2026-10-28). `zmine load --profile chem-v1
    --schema chem` loads the CCD, PRDCC, PRD, family, and component-model
    files in 35 seconds into 1.1 GB; `zmine_prd_component` maps every PRD to
-   its definitions; `tools/chem/ccd_smiles.py` and `zmine import-smiles`
-   add `ccd2rdmol` canonical SMILES identical to `pdb-mine-builder`'s; and
-   the view `zmine_compound` lists every CCD component and PRD once with
-   its SMILES; and with the RDKit cartridge installed, `import-smiles`
-   builds `zmine_chem_mol` for substructure and similarity search;
-   `--on-conflict sync` updates a source incrementally. The standalone
-   ZBioKit SMILES tool is the owner's, outside this repository.
+   its definitions; the load computes each component's canonical SMILES
+   with zchem, the owner's Zig cheminformatics library, which replaced the
+   Python `ccd2rdmol` step and `zmine import-smiles` on 2026-11-29 (schema
+   version 26); the view `zmine_compound` lists every CCD component and PRD
+   once with its SMILES; with the zchem PostgreSQL extension installed,
+   every chem load keeps `zmine_chem_mol` for substructure and similarity
+   search; and `--on-conflict sync` updates a source incrementally. zchem
+   is a private repository, so `build.zig.zon` names it by path
+   (`../zchem`) until it is published.
    The CCD is one input held until its transaction commits: 829 MB at its
    peak for 608 MiB of tuples.
 4. SIFTS is done (`SIFTS.md`, decided with the owner on 2026-10-29). The

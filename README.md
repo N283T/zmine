@@ -15,7 +15,7 @@ is a standalone-first member of the
 > a file a default set of 249 categories is loaded. A full PDB mirror loads
 > with that default set in about 23 minutes. The chemistry reference data
 > (CCD, BIRD, component models) loads into its own schema with canonical
-> SMILES from `ccd2rdmol` (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
+> SMILES from zchem (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
 > files load into tables of their own (`docs/SIFTS.md`). The CLI and database
 > schema are not a stable release surface.
 

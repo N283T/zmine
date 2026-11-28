@@ -9,6 +9,7 @@ const std = @import("std");
 const cif = @import("cif/parser.zig");
 const structure = @import("summary/structure.zig");
 const category_rows = @import("category/rows.zig");
+const molecule = @import("chem/molecule.zig");
 const Selection = @import("category/selection.zig").Selection;
 const Layout = @import("profile.zig").Layout;
 const pdb_id = @import("pdb_id.zig");
@@ -38,8 +39,12 @@ pub const BlockResult = struct {
     summary: ?structure.Result,
     /// Rows of the selected categories; empty without a selection.
     categories: category_rows.BlockRows,
+    /// The molecule of a chemical component block in the chem layout; null
+    /// in the entry layout and for a block that is not a component.
+    molecule: ?molecule.Molecule = null,
 
     pub fn deinit(self: *BlockResult) void {
+        if (self.molecule) |*owned| owned.deinit(self.allocator);
         self.categories.deinit();
         if (self.summary) |*summary| summary.deinit();
         if (self.extended_pdbid) |extended| self.allocator.free(extended);
@@ -503,6 +508,8 @@ pub fn ingestReaderWithOptions(
     defer if (current) |*block| block.deinit();
     var loop: LoopContext = .{ .allocator = allocator };
     defer loop.deinit();
+    var components: ?molecule.Collector = if (options.layout == .chem) .init(allocator) else null;
+    defer if (components) |*collector| collector.deinit();
 
     while (true) {
         const maybe_event = parser.next() catch |err| switch (err) {
@@ -515,14 +522,19 @@ pub fn ingestReaderWithOptions(
             .block_start => |block| {
                 std.debug.assert(current == null);
                 current = try BlockBuilder.init(allocator, block.bytes, options);
+                if (components) |*collector| collector.reset();
             },
-            .scalar_item => |item| try current.?.acceptScalar(item),
+            .scalar_item => |item| {
+                try current.?.acceptScalar(item);
+                if (components) |*collector| try collector.acceptScalar(item);
+            },
             .loop_start => |start| {
                 const projection = try current.?.configureLoop(&loop, start.headers);
                 defer allocator.free(projection);
                 if (current.?.categories) |*categories| {
                     try categories.configureLoop(start.headers, projection);
                 }
+                if (components) |*collector| try collector.configureLoop(start.headers, projection);
                 parser.setProjection(projection) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.InvalidProjectionWidth, error.ProjectionLocked => unreachable,
@@ -531,6 +543,7 @@ pub fn ingestReaderWithOptions(
             .loop_value => |value| {
                 if (loop.source != null) try loop.acceptValue(value);
                 if (current.?.categories) |*categories| try categories.acceptLoopValue(value);
+                if (components) |*collector| try collector.acceptLoopValue(value);
             },
             .loop_row_end => current.?.finishRow(&loop) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
@@ -549,11 +562,9 @@ pub fn ingestReaderWithOptions(
                 var block = current orelse unreachable;
                 current = null;
                 defer block.deinit();
-                const result = try block.finish();
-                errdefer {
-                    var owned = result;
-                    owned.deinit();
-                }
+                var result = try block.finish();
+                errdefer result.deinit();
+                if (components) |*collector| result.molecule = try collector.finish(allocator);
                 try completed.append(allocator, result);
             },
             .document_end => break,
@@ -890,6 +901,8 @@ test "the chem layout collects categories without summarizing" {
     defer chem.deinit();
     const block = &chem.blocks[0];
     try std.testing.expectEqual(null, block.summary);
+    // The molecule is built whether or not its categories are selected.
+    try std.testing.expectEqualStrings("no chem_comp_atom.type_symbol", block.molecule.?.failure.?);
     try std.testing.expectEqual(@as(usize, 1), block.categories.tables.len);
     try std.testing.expectEqual(@as(u64, 2), block.categories.tables[0].row_count);
 }

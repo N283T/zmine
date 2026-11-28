@@ -1,7 +1,8 @@
 # Chemistry reference data
 
 Status: **direction decided with the owner on 2026-10-28; minimal version
-implemented**.
+implemented**. On 2026-11-29 the owner moved the SMILES and the search from
+`ccd2rdmol`, RDKit, and the RDKit cartridge to zchem (decisions 7 and 8).
 
 zmine loads PDB entries only. The chemistry reference data that Mine keeps
 in its `cc`, `ccmodel`, `prd`, and `prd_family` schemas (the Chemical
@@ -166,23 +167,27 @@ Decided with the owner on 2026-10-28.
 6. **Entries link by id, without foreign keys.** An entry's `chem_comp.id`
    names a component and its `pdbx_molecule.prd_id` names a PRD; queries
    join the entry schema to `chem` on those.
-7. **SMILES come from ccd2rdmol, outside the Zig path.** RDKit cannot read
-   many CCD SMILES, which is why `pdb-mine-builder` builds molecules from
-   atoms and bonds with `ccd2rdmol`. zmine keeps doing that, as a separate
-   Python step: it reads the CCD and PRDCC files with gemmi, converts each
-   component with `ccd2rdmol`, and writes one record per component with the
-   canonical SMILES, whether it sanitized, and the RDKit and `ccd2rdmol`
-   versions. zmine imports those records with their provenance. The Zig
-   ingestion path does not depend on Python or RDKit.
-8. **The longer-term home of the SMILES step is a standalone ZBioKit tool**
-   (option (c) before), keeping the record format. The owner builds it
-   separately (2026-10-28). A PostgreSQL extension
-   that reimplements `ccd2rdmol` was considered and not chosen: it would
-   need a C++ port of the stereochemistry and valence handling, a custom
-   extension in every database, and a second implementation to keep equal
-   to `ccd2rdmol`. If similarity or substructure search is wanted, the
-   stock RDKit cartridge can build its `mol` column from the imported
-   SMILES.
+7. **SMILES come from zchem, inside the load** (2026-11-29). The SMILES in
+   the files are not used, because toolkits cannot read many of them; a
+   molecule is built from the component's atoms and bonds, as
+   `pdb-mine-builder` does with `ccd2rdmol`. zmine depends on zchem, the
+   owner's Zig cheminformatics library, and builds each component's
+   molecule while it loads the block. Until 2026-11-29 this was a separate
+   Python step (gemmi, `ccd2rdmol`, RDKit) whose records `zmine
+   import-smiles` loaded; that step, its Pixi environment, and the command
+   are gone, and nothing in zmine depends on Python or RDKit for chemistry.
+   The SMILES are therefore zchem's, not `pdb-mine-builder`'s: the owner
+   does not ask for the two to be equal.
+8. **Search is the zchem PostgreSQL extension, and optional**
+   (2026-11-29). Before zchem existed this decision chose a standalone
+   SMILES tool and rejected an extension that would reimplement
+   `ccd2rdmol`, because that needed a C++ port of the stereochemistry and
+   valence handling; search was left to the stock RDKit cartridge. zchem
+   is that implementation in Zig and has an extension of its own
+   (`pg/README.md` in zchem). A database without the extension has every
+   SMILES all the same, because zmine computes them itself; with the
+   extension zmine also keeps `zmine_chem_mol` for substructure and
+   similarity search.
 
 9. **The record key column is `block_id`.** A `chem` table needs a column
    naming the data block its row came from, because some dictionary keys
@@ -230,7 +235,9 @@ Each step is one pull request and ends with the tests passing.
    source as fixtures.
 3. **Views.** Done. `zmine_prd_component (prd_id, comp_id, via)` maps PRDs
    to their component definitions as in decision 4; see "Querying" below.
-4. **The SMILES step.** Done in schema version 17; see "SMILES" below.
+4. **The SMILES step.** Done in schema version 17 as an import of Python
+   records, and since schema version 26 as part of the load; see "SMILES"
+   below.
 5. **A full load and a record.** Done; see "Full load" below.
 
 ### Full load
@@ -255,6 +262,11 @@ With schema version 17 the same load into `--schema chem` took 35.4
 seconds, and importing the SMILES 0.25 seconds; the database is 1.1 GB.
 Every `chem_comp` block and every component that `zmine_prd_component`
 names has a SMILES row.
+
+With schema version 26, where the load computes the SMILES itself, the same
+load on 2026-11-29 took 35.6 seconds with a peak RSS of 995 MB: building
+50,415 molecules costs about 2 s of user CPU (10.2 s against 7.7 s) and no
+wall time worth measuring.
 
 ## Querying
 
@@ -305,21 +317,47 @@ its PRDCC component.
 
 ## SMILES
 
-`tools/chem/ccd_smiles.py` runs in the Pixi environment `chem` (Python
-3.12, RDKit 2025.09, gemmi 0.7, `ccd2rdmol` 0.2.2; `ccd2rdmol` 0.2.2
-requires RDKit below 2026). For every block of the CCD-format files it is
-given, it builds the molecule from the atoms and bonds with `ccd2rdmol`
-(sanitized, no conformers) and writes RDKit's canonical SMILES, keeping the
-SMILES when sanitization fails, exactly as `pdb-mine-builder` does. It
-writes JSON Lines: a header with the tool and library versions and the
-inputs with their SHA-256, then one record per block. `zmine import-smiles`
-replaces the SMILES of a chem schema with one file's records in one
-transaction:
+A chem load computes the canonical SMILES of every component block as it
+reads it (`src/chem/molecule.zig`); there is no separate step. A block is a
+component when it has a `chem_comp.id` or `chem_comp_atom` rows, which the
+CCD and PRDCC blocks do and the PRD, family, and model blocks do not. The
+molecule is built by zchem from `chem_comp_atom` (`atom_id`, `type_symbol`,
+`charge`, and the ideal and model coordinates) and `chem_comp_bond`
+(`atom_id_1`, `atom_id_2`, `value_order`), whether or not those categories
+are selected as tables, exactly as `zchem ccd --lenient` builds it:
 
-```sh
-pixi run -e chem chem-smiles components.cif.gz prdcc-all.cif.gz > smiles.jsonl
-zmine import-smiles smiles.jsonl --schema chem
-```
+- Hydrogens are those the component lists; none are added.
+- Stereo is read from the ideal coordinates, or from the model coordinates
+  when the ideal set is incomplete. A component without coordinates has no
+  stereo.
+- What the valence and aromaticity checks reject is kept as written and
+  named in `warnings`, with zchem's names (`over_valence`, `not_kekulized`,
+  `aromatic_outside_ring`), which are also what the extension's
+  `mol_warnings` returns.
+- A component whose tables give no molecule at all keeps its row, with a
+  NULL SMILES and the reason in `error`.
+
+The rows go to `zmine_chem_smiles (block_id, comp_id, canonical_smiles,
+warnings, error)`. A row is written with its block and deleted with it, in
+the block's transaction, so `replace` and `sync` keep the SMILES equal to
+the loaded blocks. They join to `chem_comp` on `block_id` and to
+`zmine_prd_component` on `comp_id`. The table does not say which zchem
+built a row; `zmine_import_run.tool_version` names the zmine build, and
+`build.zig.zon` the zchem it was built with. Because `sync` leaves a block
+whose rows are unchanged alone, SMILES written by an older zchem stay until
+the block is loaded with `--on-conflict replace`.
+
+On the mirror files of 2026-02-28 (2026-11-29) there are 50,415 rows, 49,613
+CCD and 802 PRDCC. 50,413 have a SMILES; 219 of them carry `over_valence`
+and none another warning. The two without are `UNL`, which has no atoms,
+and `PRDCC_000921`, whose bond table joins one pair of atoms twice. The
+49,613 CCD rows are identical to the output of `zchem ccd --lenient` on
+`components.cif`, which reads the file with zchem's own CIF reader.
+
+Compared with the `ccd2rdmol` records the earlier Python step wrote, the
+SMILES now carry stereo (that step built molecules without conformers, so
+`ALA` was `CC(N)C(=O)O` and is now `C[C@H](N)C(=O)O`), and atom order and
+aromaticity follow zchem's canonical form rather than RDKit's.
 
 ### One compound list
 
@@ -330,10 +368,10 @@ but over every compound rather than only those with a SMILES. `comp_ids`
 are the component definitions, the PRDCC one first, and a PRD's SMILES is
 that of its first definition that has one, so a single-molecule PRD gets
 the SMILES of its CCD component. A CCD component that defines a PRD keeps
-its own row. It is a view, so it follows every `load` and `import-smiles`
-with no refresh; the owner chose that on 2026-10-28 over a materialized
-view. On the full data it has 49,613 `ccd` and 1,175 `prd` rows, all with a
-SMILES, and counting it takes about 10 ms.
+its own row. It is a view, so it follows every `load` with no refresh; the
+owner chose that on 2026-10-28 over a materialized view. On the full data
+it has 49,613 `ccd` and 1,175 `prd` rows, all with a SMILES but `UNL` and
+`PRD_000921`, and counting it takes about 10 ms.
 
 ```sql
 select compound_id, source, name, canonical_smiles
@@ -341,44 +379,46 @@ from chem.zmine_compound
 where name ilike '%heme%';
 ```
 
-The SMILES records go to `zmine_chem_smiles (block_id, comp_id, canonical_smiles,
-sanitized, error, import_id)` and each import's header to
-`zmine_chem_smiles_import`. They join to `chem_comp` on `block_id` and to
-`zmine_prd_component` on `comp_id`.
+### Search with the zchem extension
 
-On the mirror files of 2026-02-28 the tool took 11.5 seconds for 50,415
-components (49,613 CCD and 802 PRDCC). Every component has a SMILES; 266
-did not sanitize, and one sanitized with an error message. All 50,415
-SMILES are identical to those of `pdb-mine-builder`'s
-`generate_canonical_smiles` with the same library versions on the same
-blocks. The import took 0.25 seconds.
+When the database has the zchem extension (`create extension zchem`, done
+by a superuser; building and installing it is in zchem's `pg/README.md`),
+every chem load ends by bringing `zmine_chem_mol (block_id, comp_id,
+canonical_smiles, mol, morgan_fp)` up to date in a transaction of its own:
+one `mol` per SMILES and its Morgan fingerprint, each with a GiST index.
+Rows whose block or SMILES is gone are deleted and missing ones added, so
+the step costs what the load changed, and the first load after the
+extension is installed builds the whole table. Without the extension the
+table is not created. A single-path load reports the table's row count as
+`"molecules"`, a manifest load in a `chem_molecules` record before its
+summary; both are `null` without the extension
+([`CLI_CONTRACT.md`](CLI_CONTRACT.md)).
 
-### Search with the RDKit cartridge
+`pixi run test-chem-search` builds the extension from the zchem checkout
+against Pixi's PostgreSQL and tests the search on the fixtures.
 
-When the database has the RDKit cartridge (`create extension rdkit`, done
-by a superuser), `zmine import-smiles` also rebuilds `zmine_chem_mol
-(block_id, comp_id, mol, morgan_fp)` in the same transaction: one RDKit
-molecule per SMILES the cartridge reads and its Morgan fingerprint, each
-with a GiST index. Without the cartridge the table is not created and the
-import reports `"molecules":null`. The Pixi environment `search` has
-PostgreSQL with the cartridge, and `pixi run -e search test-chem-search`
-tests it.
-
-On the full data the cartridge reads 50,179 of the 50,415 SMILES; the
-import, which builds the molecules and indexes, takes 32 seconds, and the
-table is 57 MB. A naphthalene substructure search finds 1,263 molecules in
-0.64 s, and a Tanimoto search for aspirin returns `AIN` in 2 ms.
+On the full data (2026-11-29) the extension reads all 50,413 SMILES, each
+back to the same canonical SMILES; the RDKit cartridge read 50,179 of the
+`ccd2rdmol` ones. Building the table and its indexes takes about 7 seconds
+and the table is 89 MB. A naphthalene substructure search finds 1,263
+molecules in 17 ms, the number the RDKit cartridge found, and the nearest
+neighbours of aspirin, `AIN` first, come back in 7 ms.
 
 ```sql
--- Substructure search.
+-- Substructure search, by molecule or by SMARTS.
 select comp_id from chem.zmine_chem_mol where mol @> 'c1ccc2ccccc2c1'::mol;
+select comp_id from chem.zmine_chem_mol where mol @> '[SX4](=O)(=O)[OH]'::qmol;
 
--- Similarity search; `%` uses the index and rdkit.tanimoto_threshold.
-set rdkit.tanimoto_threshold = 0.7;
+-- Similarity search; `%` uses the index and zchem.tanimoto_threshold.
+set zchem.tanimoto_threshold = 0.7;
 select comp_id, tanimoto_sml(morgan_fp, morganbv_fp('CC(=O)Oc1ccccc1C(=O)O'::mol)) as similarity
 from chem.zmine_chem_mol
 where morgan_fp % morganbv_fp('CC(=O)Oc1ccccc1C(=O)O'::mol)
 order by similarity desc;
+
+-- The ten nearest neighbours, through the index.
+select comp_id from chem.zmine_chem_mol
+order by morgan_fp <%> morganbv_fp('CC(=O)Oc1ccccc1C(=O)O'::mol) limit 10;
 
 -- PRDs with a naphthalene in one of their definitions.
 select distinct c.compound_id, c.name
@@ -392,8 +432,15 @@ where c.source = 'prd' and m.mol @> 'c1ccc2ccccc2c1'::mol;
 `zmine load FILE --profile chem-v1 --schema chem --on-conflict sync` brings
 the blocks from `FILE` up to date: unchanged blocks are left alone,
 changed and new ones written, vanished ones deleted. On the CCD a sync with
-no change takes 6.5 s, against 48 s for `replace`. Rerun `ccd_smiles.py`
-and `import-smiles` afterwards; the SMILES import replaces all rows.
+no change takes 6.5 s, against 48 s for `replace`. The SMILES and
+`zmine_chem_mol` follow in the same command; nothing has to be rerun.
 
-The standalone ZBioKit tool for the SMILES step is the owner's, outside
-this repository.
+## Dependencies
+
+The chemistry needs zchem and nothing else: as a Zig package for the
+SMILES (`build.zig.zon`), and as a PostgreSQL extension for the search,
+which is optional. zchem is a private repository, so `build.zig.zon` names
+it by path, `../zchem`, a checkout next to this one; it becomes a pinned
+URL once zchem is published. The Python tools that remain under `tools/`
+generate the catalog, the fixtures, and the golden files, and have nothing
+to do with chemistry.

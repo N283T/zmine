@@ -21,12 +21,13 @@ const catalog = @import("catalog.zig");
 const category_rows = @import("category/rows.zig");
 const Selection = @import("category/selection.zig").Selection;
 const Layout = profile.Layout;
-const smiles = @import("smiles.zig");
+const molecule = @import("chem/molecule.zig");
+const category_value = @import("category/value.zig");
 const sifts = @import("sifts.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 25;
+pub const schema_version: i64 = 26;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -440,24 +441,19 @@ const lifecycle_tail_sql =
     \\);
 ;
 
-/// Canonical SMILES imported from `tools/chem/ccd_smiles.py`, one row per
-/// component block, and the imports that wrote them. An import replaces
-/// every row; the import table keeps each import's header.
+/// The molecule of every component block, written with the block and
+/// deleted with it: the canonical SMILES zchem builds from the block's
+/// atoms and bonds (`chem/molecule.zig`), what its lenient reading accepted
+/// in `warnings`, named as zchem's `mol_warnings` names them, and in `error`
+/// why there is no SMILES.
 const chem_schema_sql =
-    \\create table if not exists zmine_chem_smiles_import (
-    \\    import_id bigint generated always as identity primary key,
-    \\    source text not null,
-    \\    header jsonb not null check (jsonb_typeof(header) = 'object'),
-    \\    record_count bigint not null check (record_count >= 0),
-    \\    recorded_at timestamptz not null default transaction_timestamp()
-    \\);
     \\create table if not exists zmine_chem_smiles (
     \\    block_id text primary key,
     \\    comp_id text,
     \\    canonical_smiles text,
-    \\    sanitized boolean not null,
+    \\    warnings text[] not null,
     \\    error text,
-    \\    import_id bigint not null references zmine_chem_smiles_import(import_id)
+    \\    check ((canonical_smiles is null) = (error is not null))
     \\);
     \\create index if not exists zmine_chem_smiles_comp_id_idx on zmine_chem_smiles (comp_id);
 ;
@@ -478,7 +474,6 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
 pub const drop_schema_sql =
     \\drop table if exists zmine_chem_mol;
     \\drop table if exists zmine_chem_smiles;
-    \\drop table if exists zmine_chem_smiles_import;
     \\drop view if exists zmine_block_source;
     \\drop table if exists zmine_import_warning;
     \\drop table if exists zmine_import_run_block;
@@ -633,58 +628,6 @@ pub fn useSchema(conn: *pg.Conn, name: []const u8) !void {
     for (statements) |statement| _ = try conn.exec(statement, .{});
 }
 
-pub const SmilesReceipt = struct {
-    import_id: i64,
-    records: usize,
-    /// Rows of `zmine_chem_mol`; null when the database has no RDKit
-    /// cartridge.
-    molecules: ?usize,
-};
-
-/// Replace every canonical SMILES row of a chem schema with the records of
-/// one file, in one transaction, and record the import with the file's
-/// header.
-pub fn importSmiles(conn: *pg.Conn, source: []const u8, file: *const smiles.File) !SmilesReceipt {
-    try conn.begin();
-    errdefer conn.rollback() catch {};
-
-    try pinTargetSchema(conn);
-    try requireSchema(conn, .chem, null);
-    const import_id = blk: {
-        var result = try conn.query(
-            \\insert into zmine_chem_smiles_import (source, header, record_count)
-            \\values ($1, $2::jsonb, $3)
-            \\returning import_id
-        , .{ source, file.header_json, try toI64(file.records.len) });
-        defer result.deinit();
-        const row = (try result.next()) orelse return error.MissingImportRunId;
-        const id = try row.get(i64, 0);
-        if (try result.next() != null) return error.InvalidImportRunId;
-        break :blk id;
-    };
-    _ = try conn.exec("delete from zmine_chem_smiles", .{});
-    var copy = try conn.copyIn(
-        \\copy zmine_chem_smiles (
-        \\    block_id, comp_id, canonical_smiles, sanitized, error, import_id
-        \\) from stdin binary
-    , .{ []const u8, ?[]const u8, ?[]const u8, bool, ?[]const u8, i64 });
-    defer copy.deinit();
-    for (file.records) |record| {
-        try copy.writeRow(.{
-            record.block_id,
-            record.comp_id,
-            record.canonical_smiles,
-            record.sanitized,
-            record.@"error",
-            import_id,
-        });
-    }
-    try expectCopied(file.records.len, try copy.finish());
-    const molecules = try rebuildMolecules(conn);
-    try conn.commit();
-    return .{ .import_id = import_id, .records = file.records.len, .molecules = molecules };
-}
-
 /// Start replacing the SIFTS tables of the target schema: drop every table
 /// a SIFTS flat file can fill, and the record of the files they came from,
 /// so that only the files of this import remain. The transaction stays open
@@ -757,24 +700,31 @@ pub fn commitSiftsImport(conn: *pg.Conn) !void {
 /// Encoded rows sent to the database at a time.
 const sifts_batch_bytes = 1024 * 1024;
 
-/// Rebuild `zmine_chem_mol` from the SMILES when the RDKit cartridge is
-/// installed in the database: one RDKit molecule and Morgan fingerprint per
-/// SMILES the cartridge reads, each with a GiST index for substructure and
-/// similarity search. The cartridge's schema is named explicitly because the
-/// sink's search path holds only the target schema. Returns the row count,
-/// or null without the cartridge.
-fn rebuildMolecules(conn: *pg.Conn) !?usize {
-    _ = try conn.exec("drop table if exists zmine_chem_mol", .{});
+/// Make `zmine_chem_mol` equal to the SMILES of a chem schema when the
+/// zchem extension is installed in the database, in one transaction: one
+/// `mol` and Morgan fingerprint per SMILES, each with a GiST index for
+/// substructure and similarity search. Rows whose block or SMILES is gone
+/// are deleted and missing ones added, so a call after a load touches only
+/// what the load changed, and the first call after the extension is
+/// installed builds everything. The extension's schema is named explicitly
+/// because the sink's search path holds only the target schema. Returns the
+/// row count, or null without the extension.
+pub fn refreshMolecules(conn: *pg.Conn) !?usize {
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+    try pinTargetSchema(conn);
+    try requireSchema(conn, .chem, null);
+
     const allocator = std.heap.page_allocator;
-    const sql = blk: {
+    const maybe_sql: ?[]u8 = blk: {
         var result = try conn.query(
             \\select pg_catalog.format($1, pg_catalog.quote_ident(n.nspname))
             \\from pg_catalog.pg_extension e
             \\join pg_catalog.pg_namespace n on n.oid = e.extnamespace
-            \\where e.extname = 'rdkit'
+            \\where e.extname = 'zchem'
         , .{@as([]const u8, molecule_table_sql)});
         defer result.deinit();
-        const row = (try result.next()) orelse return null;
+        const row = (try result.next()) orelse break :blk null;
         const text = try allocator.dupe(u8, try row.get([]const u8, 0));
         if (try result.next() != null) {
             allocator.free(text);
@@ -782,36 +732,53 @@ fn rebuildMolecules(conn: *pg.Conn) !?usize {
         }
         break :blk text;
     };
+    const sql = maybe_sql orelse {
+        try conn.commit();
+        return null;
+    };
     defer allocator.free(sql);
     _ = try conn.exec(sql, .{});
-    var count = try conn.query("select count(*)::int8 from zmine_chem_mol", .{});
-    defer count.deinit();
-    const row = (try count.next()) orelse return error.MissingSchemaState;
-    const molecules: usize = @intCast(try row.get(i64, 0));
-    if (try count.next() != null) return error.InvalidSchemaState;
+    const molecules: usize = blk: {
+        var count = try conn.query("select count(*)::int8 from zmine_chem_mol", .{});
+        defer count.deinit();
+        const row = (try count.next()) orelse return error.MissingSchemaState;
+        const value: usize = @intCast(try row.get(i64, 0));
+        if (try count.next() != null) return error.InvalidSchemaState;
+        break :blk value;
+    };
+    try conn.commit();
     return molecules;
 }
 
-/// `%1$s` is the cartridge's quoted schema name.
+/// `%1$s` is the extension's quoted schema name.
 const molecule_table_sql =
-    \\create table zmine_chem_mol (
+    \\create table if not exists zmine_chem_mol (
     \\    block_id text primary key,
     \\    comp_id text,
+    \\    canonical_smiles text not null,
     \\    mol %1$s.mol not null,
     \\    morgan_fp %1$s.bfp not null
     \\);
-    \\insert into zmine_chem_mol (block_id, comp_id, mol, morgan_fp)
-    \\select block_id, comp_id, mol, %1$s.morganbv_fp(mol)
+    \\create index if not exists zmine_chem_mol_mol_idx on zmine_chem_mol using gist (mol);
+    \\create index if not exists zmine_chem_mol_morgan_fp_idx on zmine_chem_mol using gist (morgan_fp);
+    \\create index if not exists zmine_chem_mol_comp_id_idx on zmine_chem_mol (comp_id);
+    \\delete from zmine_chem_mol m
+    \\where not exists (
+    \\    select 1 from zmine_chem_smiles s
+    \\    where s.block_id = m.block_id
+    \\        and s.canonical_smiles = m.canonical_smiles
+    \\        and s.comp_id is not distinct from m.comp_id
+    \\);
+    \\insert into zmine_chem_mol (block_id, comp_id, canonical_smiles, mol, morgan_fp)
+    \\select block_id, comp_id, canonical_smiles, mol, %1$s.morganbv_fp(mol)
     \\from (
-    \\    select block_id, comp_id,
-    \\        %1$s.mol_from_smiles(canonical_smiles::cstring) as mol
-    \\    from zmine_chem_smiles
-    \\    where canonical_smiles is not null
+    \\    select s.block_id, s.comp_id, s.canonical_smiles,
+    \\        %1$s.try_mol_from_smiles(s.canonical_smiles) as mol
+    \\    from zmine_chem_smiles s
+    \\    where s.canonical_smiles is not null
+    \\        and not exists (select 1 from zmine_chem_mol m where m.block_id = s.block_id)
     \\) as parsed
     \\where mol is not null;
-    \\create index zmine_chem_mol_mol_idx on zmine_chem_mol using gist (mol);
-    \\create index zmine_chem_mol_morgan_fp_idx on zmine_chem_mol using gist (morgan_fp);
-    \\create index zmine_chem_mol_comp_id_idx on zmine_chem_mol (comp_id);
 ;
 
 /// Drop the zmine tables and the category tables the schema was created with.
@@ -1117,6 +1084,7 @@ pub fn importResults(
         try copyBlockRecords(conn, layout, block, block_ordinal, run_id);
         receipt.blocks_loaded += 1;
     }
+    if (layout == .chem) try copyMolecules(conn, results.blocks, write);
     try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
     if (options.sync_id) |sync_id| {
         for (results.blocks) |*block| {
@@ -1363,7 +1331,9 @@ fn deleteBlocks(conn: *pg.Conn, layout: Layout, keys: []const []const u8, catego
     if (keys.len == 0) return;
     const deleted = (try conn.exec(keyedFor(layout, "delete from zmine_block where @key@ = any ($1::text[])"), .{keys})) orelse
         return error.MissingDeleteCount;
-    if (deleted == 0 or categories.count() == 0) return;
+    if (deleted == 0) return;
+    if (layout == .chem) _ = try conn.exec("delete from zmine_chem_smiles where block_id = any ($1::text[])", .{keys});
+    if (categories.count() == 0) return;
 
     const allocator = std.heap.page_allocator;
     const sql = try deleteCategoryRowsSqlAlloc(allocator, layout, categories);
@@ -1390,6 +1360,73 @@ fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, layout: Layout, sele
     }
     writer.writeAll(" select 1") catch return error.OutOfMemory;
     return sql.toOwnedSlice();
+}
+
+/// One COPY for the molecules of every written block that has one.
+fn copyMolecules(conn: *pg.Conn, blocks: []const ingest.BlockResult, write: []const bool) !void {
+    const allocator = std.heap.page_allocator;
+    var tuples: std.ArrayListUnmanaged(u8) = .empty;
+    defer tuples.deinit(allocator);
+    var count: usize = 0;
+    for (blocks, write) |*block, wanted| {
+        const found = &(block.molecule orelse continue);
+        if (!wanted) continue;
+        try appendMoleculeTuple(allocator, &tuples, block.key, found);
+        count += 1;
+    }
+    if (count == 0) return;
+    try copyTuples(
+        conn,
+        "copy zmine_chem_smiles (block_id, comp_id, canonical_smiles, warnings, error) from stdin binary",
+        tuples.items,
+        count,
+    );
+}
+
+fn appendOptionalText(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), text: ?[]const u8) !void {
+    if (text) |present| try category_value.appendText(allocator, out, present) else try category_value.appendNull(allocator, out);
+}
+
+fn appendInt(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), comptime T: type, value: T) !void {
+    var bytes: [@sizeOf(T)]u8 = undefined;
+    std.mem.writeInt(T, &bytes, value, .big);
+    try out.appendSlice(allocator, &bytes);
+}
+
+/// A `zmine_chem_smiles` row as a binary COPY tuple.
+fn appendMoleculeTuple(
+    allocator: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(u8),
+    key: []const u8,
+    found: *const molecule.Molecule,
+) !void {
+    try appendInt(allocator, out, i16, 5);
+    try category_value.appendText(allocator, out, key);
+    try appendOptionalText(allocator, out, found.comp_id);
+    try appendOptionalText(allocator, out, found.canonical_smiles);
+
+    // A one-dimensional `text[]`: dimensions, null flag, element type, then
+    // the length and lower bound unless it is empty, then the elements.
+    const text_oid = 25;
+    var names: std.ArrayListUnmanaged(u8) = .empty;
+    defer names.deinit(allocator);
+    var name_count: i32 = 0;
+    for (molecule.warning_names, 0..) |name, index| {
+        if (!molecule.hasWarning(found.warnings, index)) continue;
+        try category_value.appendText(allocator, &names, name);
+        name_count += 1;
+    }
+    const header_bytes: i32 = if (name_count == 0) 12 else 20;
+    try appendInt(allocator, out, i32, header_bytes + @as(i32, @intCast(names.items.len)));
+    try appendInt(allocator, out, i32, @intFromBool(name_count != 0));
+    try appendInt(allocator, out, i32, 0);
+    try appendInt(allocator, out, i32, text_oid);
+    if (name_count != 0) {
+        try appendInt(allocator, out, i32, name_count);
+        try appendInt(allocator, out, i32, 1);
+        try out.appendSlice(allocator, names.items);
+    }
+    try appendOptionalText(allocator, out, found.failure);
 }
 
 fn copyBlockRecords(
@@ -1531,7 +1568,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_sync_run', 'zmine_sync_change', 'zmine_import_run_file',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
-        \\        'zmine_chem_smiles_import', 'zmine_chem_smiles', 'zmine_chem_mol'
+        \\        'zmine_chem_smiles', 'zmine_chem_mol'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
@@ -1548,9 +1585,9 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 
 /// Every zmine table of a layout is counted: an entry layout has the five
 /// lifecycle, six summary, two sync tables, and `zmine_import_run_file`, a
-/// chem layout the lifecycle and two SMILES tables.
+/// chem layout the lifecycle tables and `zmine_chem_smiles`.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 7;
+    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 6;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1569,7 +1606,6 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles_import'),
         \\        to_regclass('zmine_chem_smiles')
         \\    ) > 0,
         \\    num_nonnulls(
@@ -1587,7 +1623,6 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles_import'),
         \\        to_regclass('zmine_chem_smiles')
         \\    ) = $3::bigint
         \\    and (

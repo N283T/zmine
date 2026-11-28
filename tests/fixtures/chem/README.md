@@ -2,7 +2,7 @@
 
 Whole data blocks copied byte for byte from the local mirror's reference
 files with `tools/fixtures/extract_cif_blocks.py`. `SHA256SUMS` holds the
-checksums of the extracts and of `smiles.jsonl`.
+checksums of the extracts.
 
 | Fixture | Source file (mirror date, SHA-256) | Blocks |
 | --- | --- | --- |
@@ -28,10 +28,9 @@ Expected counts, from Gemmi 0.7 on these files: 12 blocks, 33 categories,
 `pdbx_chem_comp_model_atom` 14, and `citation` 14. `scripts/test-batch-load.sh`
 checks them.
 
-`smiles.jsonl` is the output of
-`pixi run -e chem chem-smiles tests/fixtures/chem/components.cif tests/fixtures/chem/prdcc.cif`
-(RDKit 2025.09.6, gemmi 0.7.5, `ccd2rdmol` 0.2.2), which the
-`import-smiles` test loads.
+The canonical SMILES the tests expect for the seven components are those of
+`cat components.cif prdcc.cif | zchem ccd --lenient`, zchem's command line
+tool, which reads the files with its own CIF reader.
 
 Regenerate from the mirror with, for example:
 

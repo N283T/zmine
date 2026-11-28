@@ -25,7 +25,6 @@ const usage =
     \\  zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME]
     \\      [--categories FILE] [--schema NAME] [--plus DIR] [--validation DIR]
     \\      [--on-conflict error|replace|sync]
-    \\  zmine import-smiles FILE [--schema NAME]
     \\  zmine import-sifts DIR [--schema NAME]
     \\  zmine profile show [NAME] [--categories FILE]
     \\  zmine survey --manifest FILE [--jobs N]
@@ -52,8 +51,6 @@ const usage =
     \\                   entry file is found without it)
     \\  --plus DIR       Add the selected categories of DIR/ID-plus.json.gz, a
     \\                   PDBj mmJSON plus file, to each entry
-    \\  import-smiles    Replace a chem schema's canonical SMILES with the records
-    \\                   of FILE, written by tools/chem/ccd_smiles.py
     \\  import-sifts     Replace the SIFTS tables with the flat files in DIR, a
     \\                   copy of PDBe's sifts/flatfiles/tsv
     \\  profile show     Print one fully resolved profile as compact JSON
@@ -133,7 +130,6 @@ pub fn main(init: std.process.Init) !u8 {
         .profile_show => |show| runProfileShow(init, show),
         .inspect => |request| runInspect(init, request),
         .load => |request| runLoad(init, request),
-        .import_smiles => |request| runImportSmiles(init, request),
         .import_sifts => |request| runImportSifts(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
         .sync => |request| runSync(init, request),
@@ -295,62 +291,6 @@ fn readSelection(init: std.process.Init, path: ?[]const u8, layout: profile.Layo
 }
 
 const max_selection_bytes = 1024 * 1024;
-const max_smiles_bytes = 1024 * 1024 * 1024;
-
-fn runImportSmiles(init: std.process.Init, request: cli.ImportRequest) !u8 {
-    const path = request.path;
-    const text = std.Io.Dir.cwd().readFileAlloc(init.io, path, init.gpa, .limited(max_smiles_bytes)) catch |err| {
-        if (err == error.OutOfMemory) {
-            try writeInternalFailure(init.io, err);
-            return Exit.internal;
-        }
-        const message = try init.gpa.print("error: smiles: {s}: read failed ({s})\n", .{ path, @errorName(err) });
-        defer init.gpa.free(message);
-        try writeStderr(init.io, message);
-        return Exit.input_error;
-    };
-    defer init.gpa.free(text);
-    var file = switch (try zmine.smiles.parse(init.gpa, text)) {
-        .file => |value| value,
-        .failure => |failure| {
-            const message = try init.gpa.print(
-                "error: smiles: {s}:{d}: {s}\n",
-                .{ path, failure.line, @tagName(failure.reason) },
-            );
-            defer init.gpa.free(message);
-            try writeStderr(init.io, message);
-            return Exit.data_error;
-        },
-    };
-    defer file.deinit();
-
-    const connection = connectionOptions(init, path) catch |err| {
-        try writeDatabaseFailure(init.io, path, err, null);
-        return Exit.database_error;
-    };
-    defer if (connection.allocated_host) |host| init.gpa.free(host);
-    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
-        try writeDatabaseFailure(init.io, path, err, null);
-        return Exit.database_error;
-    };
-    defer conn.deinit();
-    if (request.schema) |name| zmine.postgres.useSchema(&conn, name) catch |err| {
-        try writeDatabaseFailure(init.io, path, err, &conn);
-        return Exit.database_error;
-    };
-    const receipt = zmine.postgres.importSmiles(&conn, path, &file) catch |err| {
-        try writeDatabaseFailure(init.io, path, err, &conn);
-        return Exit.database_error;
-    };
-    const json = try init.gpa.print(
-        "{{\"import_id\":{d},\"source\":{f},\"records\":{d},\"molecules\":{?d}}}\n",
-        .{ receipt.import_id, std.json.fmt(path, .{}), receipt.records, receipt.molecules },
-    );
-    defer init.gpa.free(json);
-    try writeStdout(init.io, json);
-    return Exit.success;
-}
-
 /// A SIFTS flat file found in the import directory.
 const SiftsFile = struct {
     table: *const zmine.sifts.Table,
@@ -589,8 +529,19 @@ fn runLoadPath(
         return Exit.database_error;
     };
 
+    // A chem load ends by bringing the search table up to date.
+    var molecules_json: [48]u8 = undefined;
+    var molecules_field: []const u8 = "";
+    if (layout == .chem) {
+        const molecules = zmine.postgres.refreshMolecules(&conn) catch |err| {
+            try writeDatabaseFailure(init.io, path, err, &conn);
+            return Exit.database_error;
+        };
+        molecules_field = std.fmt.bufPrint(&molecules_json, ",\"molecules\":{?d}", .{molecules}) catch unreachable;
+    }
+
     const message = init.gpa.print(
-        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"blocks_unchanged\":{d},\"blocks_deleted\":{d},\"warnings\":{d}}}\n",
+        "{{\"run_id\":{d},\"source\":{f},\"profile\":{f},\"on_conflict\":{f},\"blocks_loaded\":{d},\"blocks_unchanged\":{d},\"blocks_deleted\":{d},\"warnings\":{d}{s}}}\n",
         .{
             receipt.run_id,
             std.json.fmt(path, .{}),
@@ -600,6 +551,7 @@ fn runLoadPath(
             receipt.blocks_unchanged,
             receipt.blocks_deleted,
             receipt.warnings,
+            molecules_field,
         },
     ) catch |err| {
         try writeInternalFailure(init.io, err);
@@ -900,6 +852,22 @@ fn runLoadBatch(
     }
 
     if (cancel_exit == null) cancel_exit = observeCancellation(&summary);
+    // A chem load ends by bringing the search table up to date with
+    // whatever was committed, also after a failure or a cancellation.
+    if (layout == .chem) {
+        if (zmine.postgres.refreshMolecules(&conn)) |molecules| {
+            const json = try init.gpa.print(
+                "{{\"schema_version\":1,\"type\":\"chem_molecules\",\"molecules\":{?d}}}\n",
+                .{molecules},
+            );
+            defer init.gpa.free(json);
+            try writeStdout(init.io, json);
+        } else |err| {
+            try writeDatabaseFailure(init.io, manifest_path, err, &conn);
+            try writeBatchSummary(init, summary);
+            return cancel_exit orelse Exit.database_error;
+        }
+    }
     try writeBatchSummary(init, summary);
     return cancel_exit orelse batchExitCode(summary);
 }

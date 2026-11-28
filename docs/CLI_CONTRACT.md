@@ -15,7 +15,6 @@ zmine inspect PATH [--profile NAME]
 zmine load PATH [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--on-conflict error|replace|sync]
 zmine inspect --manifest FILE [--jobs N] [--progress] [--profile NAME]
 zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--on-conflict error|replace|sync]
-zmine import-smiles FILE [--schema NAME]
 zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
@@ -134,19 +133,19 @@ bytes. A successful gzip run validates the member footer and physical end of
 the compressed stream so truncation, concatenated members, and trailing bytes
 are not silently accepted. Multi-member gzip support is deferred.
 
-## SMILES import
+## SMILES and molecule search
 
-`import-smiles FILE` reads the JSON Lines that `tools/chem/ccd_smiles.py`
-writes and, in one transaction, replaces every row of `zmine_chem_smiles`
-in the target schema, which must be a chem layout; see
-[`CHEM_DOMAIN.md`](CHEM_DOMAIN.md#smiles). `--schema` works as for `load`.
-Success prints `{"import_id":N,"source":"FILE","records":N,"molecules":M}`,
-where `M` is the row count of `zmine_chem_mol`, rebuilt in the same
-transaction when the database has the RDKit cartridge, and `null` when it
-does not. A file that
-cannot be read exits 3; a missing or unknown header, a malformed record, or
-a repeated block exits 4 with `error: smiles: FILE:LINE: REASON`; a schema
-that is not a chem layout exits 5 with `LayoutMismatch`.
+A chem load writes the canonical SMILES of each component block with the
+block; there is no separate command
+([`CHEM_DOMAIN.md`](CHEM_DOMAIN.md#smiles)). After its inputs it brings
+`zmine_chem_mol` up to date in one more transaction when the database has
+the zchem extension. A single-path chem load adds `"molecules":M` to its
+output object, and a manifest chem load writes
+`{"schema_version":1,"type":"chem_molecules","molecules":M}` before its
+`batch_summary`, also after failed inputs or a cancellation. `M` is the row
+count of `zmine_chem_mol`, or `null` without the extension. Entry loads
+have neither. A failure of that transaction exits 5; the inputs committed
+before it stay loaded, and the next chem load brings the table up to date.
 
 ## Validation reports
 

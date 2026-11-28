@@ -90,8 +90,12 @@ four-character PDB ID whichever form its block name has, adds
 `zmine_block_source`. Version 24 adds `zmine_sync_run` and
 `zmine_sync_change`, the record of `zmine sync` ([`SYNC.md`](SYNC.md)).
 Version 25 adds `zmine_import_run_file`, the validation reports and plus
-files merged into a run's blocks, which `sync` compares as well. Version 24
-and earlier databases are rejected.
+files merged into a run's blocks, which `sync` compares as well. Version 26
+has the chem load compute the SMILES itself with zchem: `zmine_chem_smiles`
+loses `sanitized` and `import_id` and gains `warnings`,
+`zmine_chem_smiles_import` and `import-smiles` are gone, and
+`zmine_chem_mol` is kept by `load` with the zchem extension instead of the
+RDKit cartridge. Version 25 and earlier databases are rejected.
 
 ## Layouts
 
@@ -112,9 +116,9 @@ key with dates the `date` type rejects. A chem schema whose selection has
 `chem_comp` and `pdbx_reference_molecule` also has the view
 `zmine_prd_component` and `zmine_compound`, which `dropSchema` drops first. Instead of the summary
 tables a chem layout has `zmine_chem_smiles`, one canonical SMILES per
-component block, and `zmine_chem_smiles_import`, the header of each
-`zmine import-smiles` run; an import replaces every SMILES row
-(`CHEM_DOMAIN.md#smiles`). Entry and chem schemas are separate
+component block, written and deleted with the block, and, when the
+database has the zchem extension, `zmine_chem_mol`, which every load brings
+up to date after its inputs (`CHEM_DOMAIN.md#smiles`). Entry and chem schemas are separate
 PostgreSQL schemas; nothing links them but the ids queries join on.
 
 ## Tables
