@@ -21,29 +21,7 @@ test-memory = "zig build test-memory"
 test-mirror-smoke = "zig build && ./scripts/run-mirror-smoke.sh"
 test-mirror-batch-smoke = "zig build -Doptimize=ReleaseFast && ./scripts/run-mirror-batch-smoke.sh"
 check = { depends-on = ["format-check", "compile-check", "test", "test-cli"] }
-
-# The SMILES step for the chemistry reference data (docs/CHEM_DOMAIN.md). It
-# is Python because it uses ccd2rdmol and RDKit; the Zig path does not depend
-# on it.
-[feature.chem.dependencies]
-python = "3.12.*"
-rdkit = ">=2025.9,<2026"
-gemmi = ">=0.7"
-
-[feature.chem.pypi-dependencies]
-ccd2rdmol = ">=0.2.2"
-
-[feature.chem.tasks]
-chem-smiles = "python tools/chem/ccd_smiles.py"
-
-# PostgreSQL with the RDKit cartridge, for substructure and similarity
-# search over the imported SMILES (docs/CHEM_DOMAIN.md).
-[feature.search.dependencies]
-rdkit-postgresql = ">=2025.9"
-
-[feature.search.tasks]
-test-chem-search = "./scripts/with-test-postgres.sh ./scripts/test-chem-search.sh"
-
-[environments]
-chem = ["chem"]
-search = ["search"]
+# Search over a chem load with the zchem PostgreSQL extension
+# (docs/CHEM_DOMAIN.md), built from the zchem checkout the Zig build uses.
+build-zchem-pg = { cmd = "zig build pg -Doptimize=ReleaseSafe -Dpg-config=$CONDA_PREFIX/bin/pg_config", cwd = "../zchem" }
+test-chem-search = { cmd = "ZMINE_TEST_EXTENSION_DIR=../zchem/zig-out/pg ./scripts/with-test-postgres.sh ./scripts/test-chem-search.sh", depends-on = ["build-zchem-pg"] }

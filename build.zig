@@ -7,6 +7,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const dependency_options = .{ .target = target, .optimize = optimize };
     const pg_mod = b.dependency("pg", dependency_options).module("pg");
+    const zchem_mod = b.dependency("zchem", dependency_options).module("zchem");
     const large_cif_mod = b.createModule(.{
         .root_source_file = b.path("tools/generate_large_cif.zig"),
         .target = target,
@@ -19,6 +20,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "pg", .module = pg_mod },
+            .{ .name = "zchem", .module = zchem_mod },
         },
     });
 

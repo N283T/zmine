@@ -83,6 +83,17 @@ unix_socket_directories = '$escaped_socket_dir'
 port = $PGPORT
 EOF
 
+# A directory with an extension's lib/ and share/extension/, as `zig build
+# pg` of zchem leaves in zig-out/pg, makes that extension installable.
+if [[ -n ${ZMINE_TEST_EXTENSION_DIR:-} ]]; then
+    extension_dir=$(cd "$ZMINE_TEST_EXTENSION_DIR" && pwd)
+    escaped_extension_dir=${extension_dir//\'/\'\'}
+    cat >>"$pgdata/postgresql.conf" <<EOF
+extension_control_path = '$escaped_extension_dir/share:\$system'
+dynamic_library_path = '$escaped_extension_dir/lib:\$libdir'
+EOF
+fi
+
 pg_ctl -D "$pgdata" -l "$server_log" -w start >>"$server_log" 2>&1
 server_started=1
 

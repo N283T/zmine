@@ -216,7 +216,11 @@ model. Defer RDKit and molecular conversion choices until the core ingestion
 path is stable. `CHEM_DOMAIN.md` surveys the data and records the direction
 decided with the owner on 2026-10-28: one `chem` layout with shared
 CCD/PRDCC component tables, and SMILES from `ccd2rdmol` in a separate
-Python step rather than in the Zig path.
+Python step rather than in the Zig path. On 2026-11-29 the owner replaced
+that step with zchem, their Zig cheminformatics library: the load computes
+the SMILES itself, and search uses the zchem PostgreSQL extension instead
+of the RDKit cartridge. zmine no longer depends on Python or RDKit for
+chemistry.
 
 ## D8. Supported Zig version and release targets
 

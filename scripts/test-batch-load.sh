@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v6".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|25' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|26' ]] || fail
 # The run records the file as zmine found it: an absolute path, its size,
 # and its modification time to the second at least; zmine_block_source
 # shows it per block.
@@ -283,7 +283,7 @@ _pdbx_chem_comp_pcm.comp_id
 1 PRD_000001
 CIF
     ./zig-out/bin/zmine load "$work/chem.cif" --profile chem-v1 >"$work/chem.out"
-    grep -q '"profile":"chem-v1","on_conflict":"error","blocks_loaded":2,"blocks_unchanged":0,"blocks_deleted":0,"warnings":0}' "$work/chem.out" || fail
+    grep -q '"profile":"chem-v1","on_conflict":"error","blocks_loaded":2,"blocks_unchanged":0,"blocks_deleted":0,"warnings":0,"molecules":null}' "$work/chem.out" || fail
     [[ $(psql -X -Atqc "select layout from zmine_schema_metadata") == chem ]] || fail
     [[ $(psql -X -Atqc "select string_agg(block_id, ',' order by block_id) from zmine_block") == '00A,PRDCC_000001' ]] || fail
     [[ $(psql -X -Atqc "select string_agg(block_id || ':' || id, ',' order by block_id) from chem_comp") == '00A:00A,PRDCC_000001:PRD_000001' ]] || fail
@@ -354,32 +354,80 @@ CIF
     grep -q -- '--schema is only valid with load' "$work/schema-inspect.error" || fail
 ) || fail
 
-# import-smiles replaces a chem schema's canonical SMILES with the records of
-# tools/chem/ccd_smiles.py (tests/fixtures/chem/smiles.jsonl).
+# A chem load writes each component's canonical SMILES, which zchem builds
+# from the atoms and bonds. Expected values are those of `zchem ccd
+# --lenient` on the fixtures. Without the zchem extension there is no
+# search table.
 (
     export PGDATABASE=zmine_two_schemas
-    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema 'Chem Ref' >"$work/smiles.out"
-    grep -q '"records":7,"molecules":null}' "$work/smiles.out" || fail
-    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema 'Chem Ref' >/dev/null
     count() { psql -X -Atqc "$1"; }
-    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles") == 7 ]] || fail
-    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles_import") == 2 ]] || fail
-    [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = 'ALA'") == 'CC(N)C(=O)O' ]] || fail
-    [[ $(count "select header ->> 'ccd2rdmol_version' from \"Chem Ref\".zmine_chem_smiles_import order by import_id desc limit 1") == '0.2.2' ]] || fail
+    [[ $(count "select string_agg(block_id, ',' order by block_id) from \"Chem Ref\".zmine_chem_smiles") == '0G6,3PX,ALA,EIZ,PRDCC_000001,PRDCC_002386,TH5' ]] || fail
+    [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = 'ALA'") == 'C[C@H](N)C(=O)O' ]] || fail
+    [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'") == 'NC(=[NH2+])NCCC[C@H](NC(=O)[C@@H]1CCCN1C(=O)[C@H](N)Cc1ccccc1)[C@H](O)CCl' ]] || fail
+    [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'") == 'CCCC[C@H](NC(=O)[C@H](CC(C)C)NC(=O)OCc1ccccc1)[C@@H](O)S(=O)(=O)O' ]] || fail
+    [[ $(count "select comp_id from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'") == PRD_002386 ]] || fail
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles where warnings <> '{}' or error is not null") == 0 ]] || fail
     [[ $(count "select s.canonical_smiles from \"Chem Ref\".zmine_prd_component p join \"Chem Ref\".zmine_chem_smiles s on s.comp_id = p.comp_id where p.prd_id = 'PRD_000020'") == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'")" ]] || fail
+    [[ $(count "select to_regclass('\"Chem Ref\".zmine_chem_mol') is null") == t ]] || fail
+) || fail
 
+# A component whose tables give no molecule keeps a row that says why, and
+# one that breaks a valence is kept as written and marked. A block's SMILES
+# is replaced and deleted with the block, and a single-path load reports the
+# search table as well.
+(
+    createdb zmine_chem_odd
+    export PGDATABASE=zmine_chem_odd
+    count() { psql -X -Atqc "$1"; }
+    cat >"$work/odd.cif" <<'EOF'
+data_ODD1
+_chem_comp.id ODD1
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+ODD1 C1 C
+ODD1 X1 Qq
+data_ODD2
+_chem_comp.id ODD2
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+ODD2 C1 C
+ODD2 F1 F
+ODD2 F2 F
+ODD2 F3 F
+ODD2 F4 F
+ODD2 F5 F
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.value_order
+ODD2 C1 F1 SING
+ODD2 C1 F2 SING
+ODD2 C1 F3 SING
+ODD2 C1 F4 SING
+ODD2 C1 F5 SING
+EOF
+    ./zig-out/bin/zmine load "$work/odd.cif" --profile chem-v1 >"$work/odd.out"
+    grep -q '"blocks_loaded":2,.*"molecules":null}' "$work/odd.out" || fail
+    [[ $(count "select canonical_smiles is null, error from zmine_chem_smiles where block_id = 'ODD1'") == "t|unknown element symbol 'Qq'" ]] || fail
+    [[ $(count "select canonical_smiles, warnings from zmine_chem_smiles where block_id = 'ODD2'") == 'FC(F)(F)(F)F|{over_valence}' ]] || fail
+    sed 's/ODD1 X1 Qq/ODD1 O1 O/' "$work/odd.cif" >"$work/odd-fixed.cif"
+    ./zig-out/bin/zmine load "$work/odd-fixed.cif" --profile chem-v1 --on-conflict replace >/dev/null
+    [[ $(count "select canonical_smiles, error is null from zmine_chem_smiles where block_id = 'ODD1'") == '[C].[O]|t' ]] || fail
+    printf 'data_ODD2\n_chem_comp.id ODD2\n' >"$work/odd.cif"
+    ./zig-out/bin/zmine load "$work/odd.cif" --profile chem-v1 --on-conflict sync >/dev/null
+    [[ $(count "select string_agg(block_id || ':' || coalesce(error, ''), ',' order by block_id) from zmine_chem_smiles") == 'ODD1:,ODD2:chem_comp_atom has no rows' ]] || fail
+
+    # import-smiles is gone.
     set +e
-    ./zig-out/bin/zmine import-smiles "$root/tests/fixtures/chem/smiles.jsonl" --schema pdb >/dev/null 2>"$work/smiles-entry.error"
-    entry_status=$?
-    printf '{"type":"chem_smiles_header","schema_version":1}\n{"type":"chem_smiles"}\n' >"$work/bad.jsonl"
-    ./zig-out/bin/zmine import-smiles "$work/bad.jsonl" --schema 'Chem Ref' >/dev/null 2>"$work/smiles-bad.error"
-    bad_status=$?
+    ./zig-out/bin/zmine import-smiles x.jsonl >/dev/null 2>&1
+    gone_status=$?
     set -e
-    [[ $entry_status -eq 5 ]] || fail
-    grep -q 'LayoutMismatch' "$work/smiles-entry.error" || fail
-    [[ $bad_status -eq 4 ]] || fail
-    grep -q 'bad.jsonl:2: invalid_record' "$work/smiles-bad.error" || fail
-    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles") == 7 ]] || fail
+    [[ $gone_status -ne 0 ]] || fail
 ) || fail
 
 # zmine_compound lists every CCD component and every PRD once, with the
