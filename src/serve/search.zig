@@ -1,0 +1,695 @@
+//! Entry search for `zmine serve`: the searchable attributes, the JSON query
+//! a client sends, and the SQL it becomes.
+//!
+//! The query follows the shape of the RCSB PDB Search API: a tree of `group`
+//! nodes (`and`/`or`) over `terminal` nodes, each naming an attribute, an
+//! operator, and a value. A terminal matches an entry when any of the
+//! entry's values of the attribute satisfies it, as in RCSB's search of
+//! multi-valued attributes.
+//!
+//! Nothing the client sends is spliced into SQL: attribute names select
+//! fixed SQL from the table below, operators select fixed SQL fragments, and
+//! values are bound as text parameters and cast by the server.
+
+const std = @import("std");
+const zmine = @import("zmine");
+const catalog = zmine.catalog;
+const Selection = zmine.category.Selection;
+
+pub const Kind = enum {
+    /// Free text: `contains_phrase`, `exact_match`, `exists`.
+    text,
+    /// A code compared case-insensitively: `exact_match`, `exists`.
+    keyword,
+    /// `equals`, `less`, `less_or_equal`, `greater`, `greater_or_equal`, `exists`.
+    number,
+    /// As `number`, with values written `YYYY-MM-DD`.
+    date,
+};
+
+/// SQL producing the column `v` of an entry's values of an attribute. It
+/// refers to the entry being tested as `b.pdbid`.
+const Source = struct {
+    /// Category the SQL reads; null for zmine's own tables, which every
+    /// entry schema has.
+    category: ?[]const u8,
+    sql: []const u8,
+};
+
+pub const Attribute = struct {
+    /// Name in queries: an mmCIF `category.item`, or `zmine.NAME` for a
+    /// value zmine derives.
+    name: []const u8,
+    description: []const u8,
+    kind: Kind,
+    /// Whether an entry has at most one value, so that the attribute can be
+    /// shown in a result row and sorted by.
+    single: bool,
+    /// One source, or for a combined value several, of which the entry's
+    /// value is the least of those whose category is selected. An attribute
+    /// with none of its categories selected is unavailable.
+    sources: []const Source,
+};
+
+pub const attributes = [_]Attribute{
+    .{
+        .name = "pdbid",
+        .description = "PDB ID, either the four-character or the extended form",
+        .kind = .keyword,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select b.pdbid as v" }},
+    },
+    .{
+        .name = "struct.title",
+        .description = "Title of the entry",
+        .kind = .text,
+        .single = true,
+        .sources = &.{.{ .category = "struct", .sql = "select x.title as v from \"struct\" x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "struct_keywords.pdbx_keywords",
+        .description = "Keywords of the entry, as one terse term",
+        .kind = .text,
+        .single = true,
+        .sources = &.{.{ .category = "struct_keywords", .sql = "select x.pdbx_keywords as v from struct_keywords x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "struct_keywords.text",
+        .description = "Keywords of the entry, as free text",
+        .kind = .text,
+        .single = true,
+        .sources = &.{.{ .category = "struct_keywords", .sql = "select x.\"text\" as v from struct_keywords x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "exptl.method",
+        .description = "Experimental method, such as X-RAY DIFFRACTION or ELECTRON MICROSCOPY",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "exptl", .sql = "select x.method as v from exptl x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.resolution",
+        .description = "Resolution in angstroms: the least of refine.ls_d_res_high and em_3d_reconstruction.resolution",
+        .kind = .number,
+        .single = true,
+        .sources = &.{
+            .{ .category = "refine", .sql = "select min(x.ls_d_res_high) from refine x where x.pdbid = b.pdbid" },
+            .{ .category = "em_3d_reconstruction", .sql = "select min(x.resolution) from em_3d_reconstruction x where x.pdbid = b.pdbid" },
+        },
+    },
+    .{
+        .name = "zmine.initial_release_date",
+        .description = "Date of the first release: the earliest pdbx_audit_revision_history.revision_date",
+        .kind = .date,
+        .single = true,
+        .sources = &.{.{ .category = "pdbx_audit_revision_history", .sql = "select min(x.revision_date) as v from pdbx_audit_revision_history x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "entity_poly.type",
+        .description = "Type of a polymer entity, such as polypeptide(L)",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "entity_poly", .sql = "select x.type as v from entity_poly x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "pdbx_entity_nonpoly.comp_id",
+        .description = "Chemical component of a non-polymer entity, such as HEM",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "pdbx_entity_nonpoly", .sql = "select x.comp_id as v from pdbx_entity_nonpoly x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.entity_count",
+        .description = "Number of entities",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.polymer_entity_count",
+        .description = "Number of polymer entities",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid and x.type = 'polymer'" }},
+    },
+    .{
+        .name = "zmine.chain_count",
+        .description = "Number of chains (struct_asym) in the deposited model",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_chain_summary x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.assembly_count",
+        .description = "Number of assemblies",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_assembly_summary x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.model_count",
+        .description = "Number of models in atom_site",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select x.model_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "zmine.atom_site_count",
+        .description = "Number of atom_site rows",
+        .kind = .number,
+        .single = true,
+        .sources = &.{.{ .category = null, .sql = "select x.row_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }},
+    },
+};
+
+/// Attributes shown in every result row, in this order.
+pub const result_columns = [_][]const u8{
+    "struct.title",
+    "exptl.method",
+    "zmine.resolution",
+    "zmine.initial_release_date",
+};
+
+pub fn findAttribute(name: []const u8) ?*const Attribute {
+    for (&attributes) |*attribute| {
+        if (std.mem.eql(u8, attribute.name, name)) return attribute;
+    }
+    return null;
+}
+
+fn sourceAvailable(source: Source, selection: *const Selection) bool {
+    const name = source.category orelse return true;
+    return selection.contains(catalog.findCategoryIndex(name).?);
+}
+
+pub fn available(attribute: *const Attribute, selection: *const Selection) bool {
+    for (attribute.sources) |source| {
+        if (sourceAvailable(source, selection)) return true;
+    }
+    return false;
+}
+
+/// Write the SQL of an available attribute's values, a subquery with the
+/// column `v`.
+fn writeValues(writer: *std.Io.Writer, attribute: *const Attribute, selection: *const Selection) !void {
+    if (attribute.sources.len == 1) return writer.writeAll(attribute.sources[0].sql);
+    try writer.writeAll("select least(");
+    var first = true;
+    for (attribute.sources) |source| {
+        if (!sourceAvailable(source, selection)) continue;
+        if (!first) try writer.writeAll(", ");
+        first = false;
+        try writer.print("({s})", .{source.sql});
+    }
+    try writer.writeAll(") as v");
+}
+
+pub const Operator = enum {
+    exact_match,
+    contains_phrase,
+    equals,
+    less,
+    less_or_equal,
+    greater,
+    greater_or_equal,
+    exists,
+
+    fn allowed(operator: Operator, kind: Kind) bool {
+        return switch (operator) {
+            .exists => true,
+            .exact_match => kind == .text or kind == .keyword,
+            .contains_phrase => kind == .text,
+            .equals, .less, .less_or_equal, .greater, .greater_or_equal => kind == .number or kind == .date,
+        };
+    }
+
+    fn comparison(operator: Operator) []const u8 {
+        return switch (operator) {
+            .equals => "=",
+            .less => "<",
+            .less_or_equal => "<=",
+            .greater => ">",
+            .greater_or_equal => ">=",
+            else => unreachable,
+        };
+    }
+};
+
+pub const Sort = struct {
+    attribute: *const Attribute,
+    descending: bool = false,
+};
+
+pub const Request = struct {
+    sql: []const u8,
+    params: []const []const u8,
+};
+
+/// Why a query was refused. `detail` is a static description; `subject`, if
+/// any, borrows from the request.
+pub const Refusal = struct {
+    message: []const u8,
+    subject: ?[]const u8 = null,
+};
+
+pub const max_limit = 100;
+pub const default_limit = 25;
+const max_nodes = 64;
+const max_depth = 8;
+const max_value_bytes = 256;
+
+pub const Result = union(enum) {
+    request: Request,
+    refusal: Refusal,
+};
+
+const Builder = struct {
+    allocator: std.mem.Allocator,
+    selection: *const Selection,
+    where: std.Io.Writer.Allocating,
+    params: std.ArrayListUnmanaged([]const u8) = .empty,
+    nodes: usize = 0,
+    refusal: ?Refusal = null,
+
+    fn refuse(self: *Builder, message: []const u8, subject: ?[]const u8) error{Refused} {
+        self.refusal = .{ .message = message, .subject = subject };
+        return error.Refused;
+    }
+
+    fn param(self: *Builder, value: []const u8) !usize {
+        try self.params.append(self.allocator, value);
+        return self.params.items.len;
+    }
+
+    fn node(self: *Builder, value: std.json.Value, depth: usize) anyerror!void {
+        self.nodes += 1;
+        if (self.nodes > max_nodes) return self.refuse("the query has too many nodes", null);
+        if (depth > max_depth) return self.refuse("the query is nested too deeply", null);
+        const object = switch (value) {
+            .object => |object| object,
+            else => return self.refuse("a query node must be an object", null),
+        };
+        const node_type = try self.string(object, "type", true) orelse unreachable;
+        if (std.mem.eql(u8, node_type, "group")) return self.group(object, depth);
+        if (std.mem.eql(u8, node_type, "terminal")) return self.terminal(object);
+        return self.refuse("unknown node type", node_type);
+    }
+
+    fn string(self: *Builder, object: std.json.ObjectMap, key: []const u8, required: bool) !?[]const u8 {
+        const value = object.get(key) orelse {
+            if (required) return self.refuse("a query node lacks a member", key);
+            return null;
+        };
+        return switch (value) {
+            .string => |text| text,
+            else => self.refuse("a query member must be a string", key),
+        };
+    }
+
+    fn group(self: *Builder, object: std.json.ObjectMap, depth: usize) !void {
+        const logical = try self.string(object, "logical_operator", true) orelse unreachable;
+        const joiner = if (std.mem.eql(u8, logical, "and"))
+            " and "
+        else if (std.mem.eql(u8, logical, "or"))
+            " or "
+        else
+            return self.refuse("logical_operator must be and or or", logical);
+        const nodes = switch (object.get("nodes") orelse return self.refuse("a group lacks nodes", null)) {
+            .array => |array| array.items,
+            else => return self.refuse("nodes must be an array", null),
+        };
+        if (nodes.len == 0) return self.refuse("a group must have at least one node", null);
+        const writer = &self.where.writer;
+        try writer.writeByte('(');
+        for (nodes, 0..) |child, index| {
+            if (index != 0) try writer.writeAll(joiner);
+            try self.node(child, depth + 1);
+        }
+        try writer.writeByte(')');
+    }
+
+    fn terminal(self: *Builder, object: std.json.ObjectMap) !void {
+        const name = try self.string(object, "attribute", true) orelse unreachable;
+        const attribute = findAttribute(name) orelse return self.refuse("unknown attribute", name);
+        if (!available(attribute, self.selection))
+            return self.refuse("the categories this attribute reads are not loaded", name);
+        const operator_name = try self.string(object, "operator", true) orelse unreachable;
+        const operator = std.meta.stringToEnum(Operator, operator_name) orelse
+            return self.refuse("unknown operator", operator_name);
+        if (!operator.allowed(attribute.kind))
+            return self.refuse("the operator does not apply to this attribute", operator_name);
+        const negated = switch (object.get("negation") orelse std.json.Value{ .bool = false }) {
+            .bool => |flag| flag,
+            else => return self.refuse("negation must be true or false", null),
+        };
+
+        const writer = &self.where.writer;
+        if (negated) try writer.writeAll("not ");
+        try writer.writeAll("exists (select 1 from (");
+        try writeValues(writer, attribute, self.selection);
+        try writer.writeAll(") q where ");
+        if (operator == .exists) {
+            if (object.get("value") != null) return self.refuse("exists takes no value", null);
+            try writer.writeAll("q.v is not null)");
+            return;
+        }
+        const text = try self.string(object, "value", true) orelse unreachable;
+        if (text.len > max_value_bytes) return self.refuse("the value is too long", null);
+        switch (attribute.kind) {
+            .text => {
+                if (operator == .contains_phrase) {
+                    const index = try self.param(try likePattern(self.allocator, text));
+                    try writer.print("q.v ilike ${d}::text)", .{index});
+                } else {
+                    const index = try self.param(text);
+                    try writer.print("lower(q.v) = lower(${d}::text))", .{index});
+                }
+            },
+            .keyword => {
+                const index = try self.param(text);
+                if (std.mem.eql(u8, attribute.name, "pdbid")) {
+                    try writer.print("q.v = zmine_pdbid(${d}::text))", .{index});
+                } else {
+                    try writer.print("upper(q.v) = upper(${d}::text))", .{index});
+                }
+            },
+            .number => {
+                if (!isDecimal(text)) return self.refuse("the value is not a number", text);
+                const index = try self.param(text);
+                try writer.print("q.v {s} ${d}::text::double precision)", .{ operator.comparison(), index });
+            },
+            .date => {
+                if (!isDate(text)) return self.refuse("the value is not a date written YYYY-MM-DD", text);
+                const index = try self.param(text);
+                try writer.print("q.v {s} ${d}::text::date)", .{ operator.comparison(), index });
+            },
+        }
+    }
+};
+
+/// An ILIKE pattern matching `text` anywhere, with the pattern characters
+/// of `text` escaped.
+fn likePattern(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.append(allocator, '%');
+    for (text) |byte| {
+        if (byte == '\\' or byte == '%' or byte == '_') try out.append(allocator, '\\');
+        try out.append(allocator, byte);
+    }
+    try out.append(allocator, '%');
+    return out.toOwnedSlice(allocator);
+}
+
+/// A decimal number as PostgreSQL's `double precision` input reads it,
+/// without its words for infinity and NaN: `-1`, `2.5`, `1e-3`.
+fn isDecimal(text: []const u8) bool {
+    var index: usize = 0;
+    if (index < text.len and (text[index] == '+' or text[index] == '-')) index += 1;
+    var digits: usize = 0;
+    while (index < text.len and std.ascii.isDigit(text[index])) : (index += 1) digits += 1;
+    if (index < text.len and text[index] == '.') {
+        index += 1;
+        while (index < text.len and std.ascii.isDigit(text[index])) : (index += 1) digits += 1;
+    }
+    if (digits == 0) return false;
+    if (index < text.len and (text[index] == 'e' or text[index] == 'E')) {
+        index += 1;
+        if (index < text.len and (text[index] == '+' or text[index] == '-')) index += 1;
+        const start = index;
+        while (index < text.len and std.ascii.isDigit(text[index])) index += 1;
+        if (index == start) return false;
+    }
+    return index == text.len;
+}
+
+fn isDate(text: []const u8) bool {
+    if (text.len != 10 or text[4] != '-' or text[7] != '-') return false;
+    for (text, 0..) |byte, index| {
+        if (index == 4 or index == 7) continue;
+        if (!std.ascii.isDigit(byte)) return false;
+    }
+    const month = std.fmt.parseInt(u8, text[5..7], 10) catch return false;
+    const day = std.fmt.parseInt(u8, text[8..10], 10) catch return false;
+    return month >= 1 and month <= 12 and day >= 1 and day <= 31;
+}
+
+/// Build the SQL of a search request body:
+///
+/// ```json
+/// {"query": NODE, "sort": {"attribute": NAME, "direction": "asc"|"desc"},
+///  "offset": 0, "limit": 25}
+/// ```
+///
+/// `query` may be omitted to list every entry. The SQL returns one text
+/// column holding `{"total": N, "entries": [...]}`. Everything returned is
+/// allocated with `allocator`, which should be an arena.
+pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const Selection) !Result {
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, body, .{}) catch
+        return .{ .refusal = .{ .message = "the request body is not JSON" } };
+    const root = switch (parsed) {
+        .object => |object| object,
+        else => return .{ .refusal = .{ .message = "the request body must be an object" } },
+    };
+    var builder: Builder = .{
+        .allocator = allocator,
+        .selection = selection,
+        .where = .init(allocator),
+    };
+    var iterator = root.iterator();
+    while (iterator.next()) |member| {
+        const known = [_][]const u8{ "query", "sort", "offset", "limit" };
+        for (known) |name| {
+            if (std.mem.eql(u8, member.key_ptr.*, name)) break;
+        } else return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
+    }
+
+    if (root.get("query")) |query| {
+        builder.node(query, 1) catch |err| switch (err) {
+            error.Refused => return .{ .refusal = builder.refusal.? },
+            else => return err,
+        };
+    } else {
+        try builder.where.writer.writeAll("true");
+    }
+
+    const offset = integerMember(root, "offset", 0, std.math.maxInt(i32)) orelse
+        return .{ .refusal = .{ .message = "offset must be a non-negative integer" } };
+    const limit = integerMember(root, "limit", default_limit, max_limit) orelse
+        return .{ .refusal = .{ .message = "limit must be an integer from 0 to 100" } };
+
+    var sort: Sort = .{ .attribute = findAttribute("pdbid").? };
+    if (root.get("sort")) |value| {
+        const object = switch (value) {
+            .object => |object| object,
+            else => return .{ .refusal = .{ .message = "sort must be an object" } },
+        };
+        const name = switch (object.get("attribute") orelse return .{ .refusal = .{ .message = "sort lacks an attribute" } }) {
+            .string => |text| text,
+            else => return .{ .refusal = .{ .message = "the sort attribute must be a string" } },
+        };
+        const attribute = findAttribute(name) orelse
+            return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+        if (!attribute.single) return .{ .refusal = .{ .message = "an attribute with several values per entry cannot be sorted by", .subject = name } };
+        if (!available(attribute, selection))
+            return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+        sort.attribute = attribute;
+        if (object.get("direction")) |direction| {
+            const text = switch (direction) {
+                .string => |text| text,
+                else => return .{ .refusal = .{ .message = "the sort direction must be asc or desc" } },
+            };
+            if (std.mem.eql(u8, text, "desc")) {
+                sort.descending = true;
+            } else if (!std.mem.eql(u8, text, "asc")) {
+                return .{ .refusal = .{ .message = "the sort direction must be asc or desc", .subject = text } };
+            }
+        }
+    }
+
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &sql.writer;
+    try writer.print(
+        \\with hits as materialized (
+        \\    select b.pdbid from zmine_block b where {s}
+        \\), page as (
+        \\    select b.pdbid from hits b
+        \\    order by
+    , .{builder.where.written()});
+    if (sort.attribute != findAttribute("pdbid").?) {
+        try writer.writeAll(" (");
+        try writeValues(writer, sort.attribute, selection);
+        try writer.print(") {s} nulls last,", .{if (sort.descending) "desc" else "asc"});
+    }
+    try writer.print(" b.pdbid {s}\n    offset {d} limit {d}\n)\n", .{
+        if (sort.descending and sort.attribute == findAttribute("pdbid").?) "desc" else "asc",
+        offset,
+        limit,
+    });
+    try writer.writeAll("select json_build_object('total', (select count(*) from hits), 'entries', coalesce((select json_agg(e) from (\n    select b.pdbid");
+    try writeResultColumns(writer, selection);
+    try writer.writeAll("\n    from page b\n) e), '[]'::json))::text");
+    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
+}
+
+/// The result columns of an entry `b`, each prefixed with a comma, null
+/// where the attribute is unavailable. A multi-valued attribute is an array.
+pub fn writeResultColumns(writer: *std.Io.Writer, selection: *const Selection) !void {
+    for (result_columns) |name| {
+        const attribute = findAttribute(name).?;
+        try writer.writeAll(",\n        ");
+        if (!available(attribute, selection)) {
+            try writer.print("null as \"{s}\"", .{name});
+        } else if (attribute.single) {
+            try writer.writeAll("(");
+            try writeValues(writer, attribute, selection);
+            try writer.print(") as \"{s}\"", .{name});
+        } else {
+            try writer.writeAll("(select coalesce(json_agg(distinct q.v order by q.v), '[]'::json) from (");
+            try writeValues(writer, attribute, selection);
+            try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
+        }
+    }
+}
+
+/// `{"attributes": [...]}` describing every attribute and whether it can be
+/// used with this selection.
+pub fn writeAttributes(writer: *std.Io.Writer, selection: *const Selection) !void {
+    var stringify: std.json.Stringify = .{ .writer = writer };
+    try stringify.beginObject();
+    try stringify.objectField("attributes");
+    try stringify.beginArray();
+    for (&attributes) |*attribute| {
+        try stringify.beginObject();
+        try stringify.objectField("name");
+        try stringify.write(attribute.name);
+        try stringify.objectField("description");
+        try stringify.write(attribute.description);
+        try stringify.objectField("kind");
+        try stringify.write(@tagName(attribute.kind));
+        try stringify.objectField("single");
+        try stringify.write(attribute.single);
+        try stringify.objectField("available");
+        try stringify.write(available(attribute, selection));
+        try stringify.objectField("operators");
+        try stringify.beginArray();
+        for (std.enums.values(Operator)) |operator| {
+            if (operator.allowed(attribute.kind)) try stringify.write(@tagName(operator));
+        }
+        try stringify.endArray();
+        try stringify.endObject();
+    }
+    try stringify.endArray();
+    try stringify.endObject();
+}
+
+fn integerMember(object: std.json.ObjectMap, key: []const u8, default: i64, max: i64) ?i64 {
+    const value = object.get(key) orelse return default;
+    return switch (value) {
+        .integer => |number| if (number >= 0 and number <= max) number else null,
+        else => null,
+    };
+}
+
+test "every attribute source names a catalog category" {
+    for (&attributes) |*attribute| {
+        try std.testing.expect(attribute.sources.len > 0);
+        try std.testing.expect(attribute.sources.len == 1 or attribute.kind == .number);
+        for (attribute.sources) |source| {
+            if (source.category) |name| try std.testing.expect(catalog.findCategoryIndex(name) != null);
+        }
+    }
+    for (result_columns) |name| try std.testing.expect(findAttribute(name) != null);
+}
+
+fn defaultSelection() Selection {
+    var selection: Selection = .none;
+    for ([_][]const u8{ "struct", "struct_keywords", "exptl", "refine", "em_3d_reconstruction", "pdbx_audit_revision_history", "entity_poly", "pdbx_entity_nonpoly" }) |name| {
+        selection.add(name) catch unreachable;
+    }
+    return selection;
+}
+
+test "a query becomes parameterized SQL" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const selection = defaultSelection();
+    const result = try build(arena.allocator(),
+        \\{"query": {"type": "group", "logical_operator": "and", "nodes": [
+        \\  {"type": "terminal", "attribute": "struct.title", "operator": "contains_phrase", "value": "50%_x"},
+        \\  {"type": "terminal", "attribute": "zmine.resolution", "operator": "less_or_equal", "value": "2.0"},
+        \\  {"type": "terminal", "attribute": "pdbx_entity_nonpoly.comp_id", "operator": "exact_match", "value": "hem", "negation": true}
+        \\]}, "sort": {"attribute": "zmine.resolution", "direction": "desc"}, "limit": 10}
+    , &selection);
+    const request = result.request;
+    try std.testing.expectEqual(@as(usize, 3), request.params.len);
+    try std.testing.expectEqualStrings("%50\\%\\_x%", request.params[0]);
+    try std.testing.expectEqualStrings("2.0", request.params[1]);
+    try std.testing.expectEqualStrings("hem", request.params[2]);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v ilike $1::text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v <= $2::text::double precision") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "not exists (select 1 from (select x.comp_id") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "desc nulls last, b.pdbid asc") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "offset 0 limit 10") != null);
+    // No value reaches the SQL text.
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "50") == null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "hem") == null);
+}
+
+test "a combined attribute reads only the selected categories" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var selection: Selection = .none;
+    try selection.add("refine");
+    const result = try build(arena.allocator(),
+        \\{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "3"}}
+    , &selection);
+    try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "em_3d_reconstruction") == null);
+    try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "from refine x") != null);
+    // The title column is null without struct.
+    try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "null as \"struct.title\"") != null);
+}
+
+test "bad queries are refused with a reason" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const selection = defaultSelection();
+    const cases = [_]struct { body: []const u8, message: []const u8 }{
+        .{ .body = "nope", .message = "the request body is not JSON" },
+        .{ .body = "[]", .message = "the request body must be an object" },
+        .{ .body = "{\"bogus\": 1}", .message = "unknown request member" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"x.y\", \"operator\": \"exists\"}}", .message = "unknown attribute" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.resolution\", \"operator\": \"contains_phrase\", \"value\": \"1\"}}", .message = "the operator does not apply to this attribute" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.resolution\", \"operator\": \"less\", \"value\": \"one\"}}", .message = "the value is not a number" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.resolution\", \"operator\": \"less\", \"value\": \"nan\"}}", .message = "the value is not a number" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.resolution\", \"operator\": \"less\", \"value\": \"0x10\"}}", .message = "the value is not a number" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.initial_release_date\", \"operator\": \"less\", \"value\": \"2020-13-01\"}}", .message = "the value is not a date written YYYY-MM-DD" },
+        .{ .body = "{\"query\": {\"type\": \"group\", \"logical_operator\": \"xor\", \"nodes\": []}}", .message = "logical_operator must be and or or" },
+        .{ .body = "{\"query\": {\"type\": \"group\", \"logical_operator\": \"and\", \"nodes\": []}}", .message = "a group must have at least one node" },
+        .{ .body = "{\"limit\": 101}", .message = "limit must be an integer from 0 to 100" },
+        .{ .body = "{\"sort\": {\"attribute\": \"exptl.method\"}}", .message = "an attribute with several values per entry cannot be sorted by" },
+        .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"pdbid\", \"operator\": \"exists\", \"value\": \"1abc\"}}", .message = "exists takes no value" },
+    };
+    for (cases) |case| {
+        const result = try build(allocator, case.body, &selection);
+        try std.testing.expectEqualStrings(case.message, result.refusal.message);
+    }
+    const none: Selection = .none;
+    const missing = try build(allocator, "{\"query\": {\"type\": \"terminal\", \"attribute\": \"struct.title\", \"operator\": \"exists\"}}", &none);
+    try std.testing.expectEqualStrings("the categories this attribute reads are not loaded", missing.refusal.message);
+}
+
+test "deep queries are refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const selection = defaultSelection();
+    var body: std.Io.Writer.Allocating = .init(arena.allocator());
+    try body.writer.writeAll("{\"query\": ");
+    for (0..10) |_| try body.writer.writeAll("{\"type\": \"group\", \"logical_operator\": \"and\", \"nodes\": [");
+    try body.writer.writeAll("{\"type\": \"terminal\", \"attribute\": \"pdbid\", \"operator\": \"exists\"}");
+    for (0..10) |_| try body.writer.writeAll("]}");
+    try body.writer.writeAll("}");
+    const result = try build(arena.allocator(), body.written(), &selection);
+    try std.testing.expectEqualStrings("the query is nested too deeply", result.refusal.message);
+}

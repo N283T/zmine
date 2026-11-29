@@ -346,6 +346,32 @@ pub const Conn = struct {
         };
     }
 
+    /// `query` with parameters known only at run time, every one bound as
+    /// text (`null` binds SQL NULL). The SQL casts each to its type. The
+    /// statement is not cached.
+    pub fn queryText(self: *Conn, sql: []const u8, values: []const ?[]const u8) !*Result {
+        if (self.canQuery() == false) {
+            return error.ConnectionBusy;
+        }
+        self._query_count +%= 1;
+
+        var stmt = try Stmt.init(self, .{});
+        {
+            errdefer stmt.deinit();
+            try stmt.prepare(sql, null);
+            if (values.len != stmt.param_count) {
+                return error.WrongNumberOfParameters;
+            }
+            for (values) |value| {
+                try stmt.bind(value);
+            }
+        }
+        return stmt.execute() catch |err| {
+            stmt.deinit();
+            return err;
+        };
+    }
+
     pub fn row(self: *Conn, sql: []const u8, values: anytype) !?QueryRow {
         return self._row(.safe, sql, values, .{});
     }

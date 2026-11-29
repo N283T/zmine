@@ -70,6 +70,15 @@ pub const SyncRequest = struct {
     allow_many_removals: bool = false,
 };
 
+/// `serve`.
+pub const ServeRequest = struct {
+    address: std.Io.net.IpAddress,
+    jobs: usize = 4,
+    schema: ?[]const u8 = null,
+};
+
+pub const default_serve_address = "127.0.0.1:8080";
+
 pub const Command = union(enum) {
     help,
     version,
@@ -79,6 +88,7 @@ pub const Command = union(enum) {
     import_sifts: ImportRequest,
     survey: SurveyRequest,
     sync: SyncRequest,
+    serve: ServeRequest,
 };
 
 pub const ArgumentFailure = struct {
@@ -101,6 +111,7 @@ pub const ArgumentFailure = struct {
         plus_requires_load,
         validation_requires_load,
         survey_requires_manifest,
+        invalid_listen_address,
     },
     value: ?[]const u8 = null,
 };
@@ -175,6 +186,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         return .{ .command = .{ .import_sifts = request } };
     }
     if (std.mem.eql(u8, first, "sync")) return parseSync(args[1..]);
+    if (std.mem.eql(u8, first, "serve")) return parseServe(args[1..]);
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
     }
@@ -477,6 +489,70 @@ fn parseSync(args: []const []const u8) ParseResult {
     }
     request.root = root orelse return .{ .failure = .{ .kind = .missing_path } };
     return .{ .command = .{ .sync = request } };
+}
+
+/// `ADDRESS:PORT`, with an IPv6 address in brackets: `127.0.0.1:8080`,
+/// `0.0.0.0:80`, `[::1]:8080`. Port 0 asks for any free port.
+pub fn parseListenAddress(text: []const u8) ?std.Io.net.IpAddress {
+    const colon = std.mem.lastIndexOfScalar(u8, text, ':') orelse return null;
+    const port = std.fmt.parseInt(u16, text[colon + 1 ..], 10) catch return null;
+    var host = text[0..colon];
+    if (host.len >= 2 and host[0] == '[' and host[host.len - 1] == ']') {
+        host = host[1 .. host.len - 1];
+        return std.Io.net.IpAddress.parseIp6(host, port) catch null;
+    }
+    return std.Io.net.IpAddress.parseIp4(host, port) catch null;
+}
+
+fn parseServe(args: []const []const u8) ParseResult {
+    var request: ServeRequest = .{ .address = parseListenAddress(default_serve_address).? };
+    var seen: struct { listen: bool = false, jobs: bool = false } = .{};
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        const argument = args[index];
+        const valued = std.mem.eql(u8, argument, "--listen") or std.mem.eql(u8, argument, "--jobs") or
+            std.mem.eql(u8, argument, "--schema");
+        if (!valued) {
+            if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
+            return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+        }
+        if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+        index += 1;
+        const value = args[index];
+        if (std.mem.eql(u8, argument, "--listen")) {
+            if (seen.listen) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            seen.listen = true;
+            request.address = parseListenAddress(value) orelse
+                return .{ .failure = .{ .kind = .invalid_listen_address, .value = value } };
+        } else if (std.mem.eql(u8, argument, "--jobs")) {
+            if (seen.jobs) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            seen.jobs = true;
+            const jobs = std.fmt.parseInt(usize, value, 10) catch return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
+            if (jobs == 0 or jobs > batch.max_jobs) return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
+            request.jobs = jobs;
+        } else {
+            if (request.schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            request.schema = value;
+        }
+    }
+    return .{ .command = .{ .serve = request } };
+}
+
+test "argument parser accepts serve" {
+    const plain = parse(&.{"serve"}).command.serve;
+    try std.testing.expectEqual(@as(u16, 8080), plain.address.getPort());
+    try std.testing.expectEqual(@as(usize, 4), plain.jobs);
+    try std.testing.expectEqual(@as(?[]const u8, null), plain.schema);
+    const full = parse(&.{ "serve", "--listen", "[::1]:0", "--jobs", "8", "--schema", "pdb" }).command.serve;
+    try std.testing.expectEqual(@as(u16, 0), full.address.getPort());
+    try std.testing.expect(full.address == .ip6);
+    try std.testing.expectEqual(@as(usize, 8), full.jobs);
+    try std.testing.expectEqualStrings("pdb", full.schema.?);
+    try std.testing.expectEqual(.invalid_listen_address, parse(&.{ "serve", "--listen", "localhost:80" }).failure.kind);
+    try std.testing.expectEqual(.invalid_listen_address, parse(&.{ "serve", "--listen", "1.2.3.4" }).failure.kind);
+    try std.testing.expectEqual(.duplicate_option, parse(&.{ "serve", "--schema", "a", "--schema", "b" }).failure.kind);
+    try std.testing.expectEqual(.extra_argument, parse(&.{ "serve", "dir" }).failure.kind);
+    try std.testing.expectEqual(.invalid_jobs, parse(&.{ "serve", "--jobs", "0" }).failure.kind);
 }
 
 test "argument parser accepts sync" {

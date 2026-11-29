@@ -1,0 +1,350 @@
+// The zmine browser front end. Plain JavaScript, no build step; every page
+// is built from the JSON API of `zmine serve` (docs/GUI.md).
+"use strict";
+
+const main = document.getElementById("main");
+let attributes = null;
+let info = null;
+
+// Element builder. Strings become text nodes, so nothing from the database
+// is ever parsed as HTML.
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : String(child));
+  }
+  return el;
+}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = (data && data.error) || { message: response.statusText };
+    throw new Error(error.message + (error.subject ? ": " + error.subject : ""));
+  }
+  return data;
+}
+
+function show(...nodes) {
+  main.replaceChildren(...nodes);
+}
+
+function showError(error) {
+  show(h("p", { class: "error" }, String(error.message || error)));
+}
+
+function value(v) {
+  if (v === null || v === undefined) return h("span", { class: "null" }, "—");
+  if (Array.isArray(v)) return v.length ? v.join(", ") : h("span", { class: "null" }, "—");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function entryLink(id) {
+  return h("a", { href: "#/entry/" + encodeURIComponent(id) }, id);
+}
+
+// A table of objects; `columns` is a list of [key, label, numeric?].
+function table(rows, columns, cell) {
+  return h("div", { class: "scroll" }, h("table", {},
+    h("thead", {}, h("tr", {}, columns.map(([, label, num]) => h("th", { class: num ? "num" : null }, label)))),
+    h("tbody", {}, rows.map((row) => h("tr", {}, columns.map(([key, , num]) =>
+      h("td", { class: num ? "num" : null }, cell ? cell(key, row[key], row) : value(row[key]))))))));
+}
+
+// ---- Search ----------------------------------------------------------------
+
+const operatorLabels = {
+  contains_phrase: "contains",
+  exact_match: "is",
+  equals: "=",
+  less: "<",
+  less_or_equal: "≤",
+  greater: ">",
+  greater_or_equal: "≥",
+  exists: "has a value",
+};
+
+const searchState = {
+  logic: "and",
+  rows: [{ attribute: "struct.title", operator: "contains_phrase", value: "" }],
+  sort: "pdbid",
+  direction: "asc",
+  offset: 0,
+  limit: 25,
+};
+
+function usableAttributes() {
+  return attributes.filter((a) => a.available);
+}
+
+function buildQuery() {
+  const nodes = [];
+  for (const row of searchState.rows) {
+    if (row.operator !== "exists" && row.value.trim() === "") continue;
+    const node = { type: "terminal", attribute: row.attribute, operator: row.operator };
+    if (row.operator !== "exists") node.value = row.value.trim();
+    if (row.negation) node.negation = true;
+    nodes.push(node);
+  }
+  const body = {
+    sort: { attribute: searchState.sort, direction: searchState.direction },
+    offset: searchState.offset,
+    limit: searchState.limit,
+  };
+  if (nodes.length) body.query = { type: "group", logical_operator: searchState.logic, nodes };
+  return body;
+}
+
+function placeholder(attribute) {
+  switch (attribute.kind) {
+    case "date": return "YYYY-MM-DD";
+    case "number": return "number";
+    default: return "value";
+  }
+}
+
+function builderRow(row, index, rerender) {
+  const attribute = attributes.find((a) => a.name === row.attribute) || usableAttributes()[0];
+  const attrSelect = h("select", {
+    class: "attr", "aria-label": "Attribute",
+    onchange: (e) => {
+      row.attribute = e.target.value;
+      const next = attributes.find((a) => a.name === row.attribute);
+      if (!next.operators.includes(row.operator)) row.operator = next.operators[0];
+      rerender();
+    },
+  }, usableAttributes().map((a) => h("option", { value: a.name, selected: a.name === attribute.name, title: a.description }, a.name)));
+  const opSelect = h("select", {
+    "aria-label": "Operator",
+    onchange: (e) => { row.operator = e.target.value; rerender(); },
+  }, attribute.operators.map((op) => h("option", { value: op, selected: op === row.operator }, operatorLabels[op] || op)));
+  const notBox = h("label", { class: "muted" },
+    h("input", { type: "checkbox", checked: row.negation, onchange: (e) => { row.negation = e.target.checked; } }), " not");
+  const input = row.operator === "exists" ? null : h("input", {
+    class: "value", value: row.value, placeholder: placeholder(attribute), "aria-label": "Value",
+    type: attribute.kind === "date" ? "date" : "text",
+    oninput: (e) => { row.value = e.target.value; },
+  });
+  const remove = h("button", {
+    type: "button", class: "icon", title: "Remove condition", "aria-label": "Remove condition",
+    disabled: searchState.rows.length === 1,
+    onclick: () => { searchState.rows.splice(index, 1); rerender(); },
+  }, "×");
+  return h("div", { class: "row" }, attrSelect, notBox, opSelect, input, remove);
+}
+
+function renderSearch() {
+  const resultsBox = h("div", {});
+  const form = h("form", { class: "builder panel", onsubmit: (e) => { e.preventDefault(); searchState.offset = 0; run(); } });
+  const sortable = usableAttributes().filter((a) => a.single);
+
+  function rerender() {
+    form.replaceChildren(
+      h("div", { class: "logic" }, "Match",
+        h("select", { "aria-label": "Combine conditions", onchange: (e) => { searchState.logic = e.target.value; } },
+          h("option", { value: "and", selected: searchState.logic === "and" }, "all"),
+          h("option", { value: "or", selected: searchState.logic === "or" }, "any")),
+        "of these conditions"),
+      ...searchState.rows.map((row, i) => builderRow(row, i, rerender)),
+      h("div", { class: "actions" },
+        h("button", {
+          type: "button",
+          onclick: () => { searchState.rows.push({ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }); rerender(); },
+        }, "+ Condition"),
+        h("span", { class: "spacer" }),
+        h("label", { class: "muted" }, "Sort ",
+          h("select", { "aria-label": "Sort by", onchange: (e) => { searchState.sort = e.target.value; } },
+            sortable.map((a) => h("option", { value: a.name, selected: a.name === searchState.sort }, a.name)))),
+        h("select", { "aria-label": "Sort direction", onchange: (e) => { searchState.direction = e.target.value; } },
+          h("option", { value: "asc", selected: searchState.direction === "asc" }, "ascending"),
+          h("option", { value: "desc", selected: searchState.direction === "desc" }, "descending")),
+        h("button", { class: "primary", type: "submit" }, "Search")));
+  }
+
+  async function run() {
+    resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
+    try {
+      const started = performance.now();
+      const data = await api("/api/entries/search", buildQuery());
+      const ms = Math.round(performance.now() - started);
+      resultsBox.replaceChildren(results(data, ms, run));
+    } catch (error) {
+      resultsBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  rerender();
+  show(h("h1", {}, "Search entries"),
+    h("p", { class: "sub" }, "Conditions over the loaded categories and zmine's summaries."),
+    form, resultsBox);
+  run();
+}
+
+function results(data, ms, rerun) {
+  const first = data.total === 0 ? 0 : searchState.offset + 1;
+  const last = searchState.offset + data.entries.length;
+  const pager = h("div", { class: "pager" },
+    `${first}–${last} of ${data.total.toLocaleString()} entries`,
+    h("span", { class: "muted" }, ` (${ms} ms)`),
+    h("span", { class: "spacer" }),
+    h("button", {
+      disabled: searchState.offset === 0,
+      onclick: () => { searchState.offset = Math.max(0, searchState.offset - searchState.limit); rerun(); },
+    }, "Previous"),
+    h("button", {
+      disabled: last >= data.total,
+      onclick: () => { searchState.offset += searchState.limit; rerun(); },
+    }, "Next"));
+  const columns = [
+    ["pdbid", "PDB ID"],
+    ["struct.title", "Title"],
+    ["exptl.method", "Method"],
+    ["zmine.resolution", "Resolution (Å)", true],
+    ["zmine.initial_release_date", "Released"],
+  ];
+  return h("div", {}, pager, table(data.entries, columns, (key, v) => {
+    if (key === "pdbid") return h("span", { class: "id" }, entryLink(v));
+    if (key === "zmine.resolution" && v !== null) return Number(v).toFixed(2);
+    if (key === "zmine.initial_release_date") return h("span", { class: "nowrap" }, value(v));
+    return value(v);
+  }));
+}
+
+// ---- Entry -----------------------------------------------------------------
+
+function stat(label, v) {
+  return h("div", { class: "stat" }, h("div", { class: "k" }, label), h("div", { class: "v" }, value(v)));
+}
+
+async function renderEntry(id) {
+  show(h("p", { class: "muted" }, "Loading " + id + "…"));
+  let entry;
+  try {
+    entry = await api("/api/entries/" + encodeURIComponent(id));
+  } catch (error) {
+    return showError(error);
+  }
+  const o = entry.overview || {};
+  const a = entry.atom_site || {};
+  const s = entry.source || {};
+  const ids = entry.extended_pdbid ? `${entry.pdbid} · ${entry.extended_pdbid}` : entry.pdbid;
+  show(
+    h("h1", {}, h("span", { class: "mono" }, entry.pdbid.toUpperCase()), " ", o["struct.title"] || ""),
+    h("p", { class: "sub" }, ids),
+    h("div", { class: "grid" },
+      stat("Method", o["exptl.method"]),
+      stat("Resolution (Å)", o["zmine.resolution"] === null ? null : Number(o["zmine.resolution"]).toFixed(2)),
+      stat("Released", o["zmine.initial_release_date"]),
+      stat("Models", a.model_count),
+      stat("atom_site rows", a.row_count),
+      stat("Alternate locations", a.altloc_id_count),
+      stat("Entities", entry.entities.length),
+      stat("Chains", entry.chains.length),
+      stat("Assemblies", entry.assemblies.length),
+      stat("Import warnings", entry.warning_count)),
+    h("h2", {}, "Entities"),
+    table(entry.entities, [
+      ["entity_id", "Entity"], ["type", "Type"], ["sequence_length", "Length", true],
+      ["chain_count", "Chains", true], ["observed_chain_count", "Observed", true],
+      ["microheterogeneous_position_count", "Microhet.", true],
+    ]),
+    h("h2", {}, "Chains"),
+    table(entry.chains, [
+      ["label_asym_id", "Chain"], ["auth_asym_id", "Author"], ["entity_id", "Entity"],
+      ["residue_count", "Residues", true], ["atom_count", "Atoms", true],
+      ["unobserved_residue_count", "Unobserved", true], ["incomplete_residue_count", "Incomplete", true],
+      ["altloc_atom_count", "Altloc atoms", true], ["b_iso_mean", "Mean B", true],
+    ], (key, v) => key === "b_iso_mean" && v !== null ? Number(v).toFixed(1) : value(v)),
+    h("h2", {}, "Assemblies"),
+    table(entry.assemblies, [
+      ["assembly_id", "Assembly"], ["oligomeric_count", "Oligomeric", true],
+      ["chain_count", "Chains", true], ["polymer_chain_count", "Polymer chains", true],
+      ["atom_count", "Atoms", true], ["entities", "Entities × copies"],
+    ], (key, v) => key === "entities" ? v.map((e) => `${e.entity_id}×${e.copy_count}`).join(", ") : value(v)),
+    h("h2", {}, "Elements"),
+    h("div", { class: "tags" }, entry.elements.map((e) => h("span", { class: "tag" }, `${e.type_symbol} ${e.atom_count}`))),
+    h("h2", {}, "Categories"),
+    h("div", { class: "tags" }, entry.categories.map((c) =>
+      h("a", { class: "tag", href: `#/entry/${encodeURIComponent(entry.pdbid)}/category/${c.name}` }, `${c.name} (${c.rows})`))),
+    h("h2", {}, "Source"),
+    h("p", { class: "mono muted" }, s.source_path || "unknown",
+      s.loaded_at ? ` · loaded ${s.loaded_at} · run ${s.run_id}` : ""),
+  );
+  document.title = `${entry.pdbid.toUpperCase()} · zmine`;
+}
+
+async function renderCategory(id, name) {
+  show(h("p", { class: "muted" }, "Loading…"));
+  let data;
+  try {
+    data = await api(`/api/entries/${encodeURIComponent(id)}/categories/${encodeURIComponent(name)}`);
+  } catch (error) {
+    return showError(error);
+  }
+  // Columns with no value in any row are hidden unless asked for.
+  const filled = data.columns.filter((c) => data.rows.some((r) => r[c] !== null));
+  let all = false;
+  const box = h("div", {});
+  function draw() {
+    const columns = (all ? data.columns : filled).map((c) => [c, c]);
+    box.replaceChildren(table(data.rows, columns));
+  }
+  draw();
+  show(
+    h("h1", {}, h("a", { href: "#/entry/" + encodeURIComponent(id), class: "mono" }, id.toUpperCase()), " ", h("span", { class: "mono" }, data.category)),
+    h("div", { class: "pager" },
+      `${data.rows.length.toLocaleString()} of ${data.total.toLocaleString()} rows`,
+      h("span", { class: "spacer" }),
+      h("label", { class: "muted" },
+        h("input", { type: "checkbox", onchange: (e) => { all = e.target.checked; draw(); } }),
+        ` show the ${data.columns.length - filled.length} empty columns`)),
+    box);
+  document.title = `${id.toUpperCase()} ${data.category} · zmine`;
+}
+
+// ---- Routing ---------------------------------------------------------------
+
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  document.title = "zmine";
+  if (parts[0] === "entry" && parts[1]) {
+    if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
+    return renderEntry(parts[1]);
+  }
+  return renderSearch();
+}
+
+document.getElementById("quick").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("quick-id");
+  const id = input.value.trim();
+  if (id) location.hash = "#/entry/" + encodeURIComponent(id);
+  input.value = "";
+});
+
+window.addEventListener("hashchange", route);
+
+(async function start() {
+  try {
+    [info, { attributes }] = await Promise.all([api("/api/info"), api("/api/attributes")]);
+    document.getElementById("info").textContent =
+      `${info.schema || "default schema"} · ${info.entries.toLocaleString()} entries · schema v${info.schema_version} · zmine ${info.zmine_version}`;
+    route();
+  } catch (error) {
+    showError(error);
+  }
+})();

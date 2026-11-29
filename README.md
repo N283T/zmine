@@ -16,8 +16,10 @@ is a standalone-first member of the
 > with that default set in about 23 minutes. The chemistry reference data
 > (CCD, BIRD, component models) loads into its own schema with canonical
 > SMILES from zchem (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
-> files load into tables of their own (`docs/SIFTS.md`). The CLI and database
-> schema are not a stable release surface.
+> files load into tables of their own (`docs/SIFTS.md`). `zmine serve` is
+> the first part of the GUI: entry search and entry pages in a browser
+> (`docs/GUI.md`). The CLI, database schema, and HTTP API are not a stable
+> release surface.
 
 ## Goals
 
@@ -29,7 +31,8 @@ is a standalone-first member of the
 3. **More than the metadata.** Mine was built from no-atom metadata. zmine
    reads the whole entry, coordinates included, and adds summaries the
    metadata never had, without having to store every atom row.
-4. **A GUI**, once the database layer is settled.
+4. **A GUI** in the browser, served by `zmine serve`; its first part,
+   entry search and entry pages, is in place.
 
 `pdb-mine-builder` and the original Mine schema definitions remain the
 references for names, types, and behavior. A cross-language performance
@@ -94,7 +97,7 @@ load every category.
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
 - [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
-- [The GUI design (`zmine serve`, not yet implemented)](docs/GUI.md)
+- [The browser front end (`zmine serve`)](docs/GUI.md)
 - [Validation reports](docs/VALIDATION_REPORTS.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)

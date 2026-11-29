@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# End-to-end test of `zmine serve`: load the fixtures into a schema of their
+# own, serve it as a role that may only read, and call the API over HTTP.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+source scripts/assert.sh
+: "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/zmine-serve-test.XXXXXX") || exit 1
+server_pid=
+cleanup() {
+    if [[ -n $server_pid ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+zig build
+zmine=$root/zig-out/bin/zmine
+schema=zmine_serve_test
+q() { psql -X -Atqc "$1"; }
+
+ls tests/fixtures/pdb/*.cif.gz >"$work/manifest.txt"
+sed -i.bak "s|^|$root/|" "$work/manifest.txt"
+"$zmine" load --manifest "$work/manifest.txt" --schema "$schema" >/dev/null
+
+# The role the server runs as reads and nothing else.
+q "drop role if exists zmine_reader"
+q "create role zmine_reader login"
+q "grant usage on schema $schema to zmine_reader"
+q "grant select on all tables in schema $schema to zmine_reader"
+
+PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 \
+    >"$work/stdout.txt" 2>"$work/stderr.txt" &
+server_pid=$!
+for _ in $(seq 100); do
+    if [[ -s $work/stdout.txt ]]; then break; fi
+    kill -0 "$server_pid" 2>/dev/null || { cat "$work/stderr.txt" >&2; fail; }
+    sleep 0.1
+done
+address=$(head -n1 "$work/stdout.txt")
+[[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]] || fail
+base=http://$address
+
+get() { curl -sS -o "$work/body" -w '%{http_code}' "$base$1"; }
+post() { curl -sS -o "$work/body" -w '%{http_code}' -H 'content-type: application/json' --data "$2" "$base$1"; }
+body() { cat "$work/body"; }
+has() { grep -qF -- "$1" "$work/body" || { echo "missing in response: $1" >&2; body >&2; echo >&2; fail; }; }
+
+# The front end.
+[[ $(get /) == 200 ]] || fail
+has '<script src="/app.js"></script>'
+[[ $(get /app.js) == 200 ]] || fail
+[[ $(get /style.css) == 200 ]] || fail
+[[ $(get /nothing) == 404 ]] || fail
+
+# Info and attributes.
+[[ $(get /api/info) == 200 ]] || fail
+has "\"schema\":\"$schema\""
+has '"layout":"entry"'
+has '"entries":5'
+[[ $(get /api/attributes) == 200 ]] || fail
+has '{"name":"zmine.resolution","description":'
+has '"kind":"number","single":true,"available":true,"operators":["equals","less","less_or_equal","greater","greater_or_equal","exists"]}'
+
+# Every entry, in PDB ID order.
+[[ $(post /api/entries/search '{}') == 200 ]] || fail
+has '"total":5'
+[[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | tr '\n' ' ') == '"pdbid":"1crn" "pdbid":"1d3z" "pdbid":"1ubq" "pdbid":"4hhb" "pdbid":"5pti" ' ]] || fail
+
+# Conditions: the fixture values agree with what the database holds.
+crn_resolution=$(q "select min(ls_d_res_high) from $schema.refine where pdbid = '1crn'")
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "pdbid", "operator": "exact_match", "value": "PDB_00001CRN"}}') == 200 ]] || fail
+has '"total":1'
+has "\"zmine.resolution\":$crn_resolution"
+has '"exptl.method":["X-RAY DIFFRACTION"]'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "exptl.method", "operator": "exact_match", "value": "solution nmr"}}') == 200 ]] || fail
+has '"total":1'
+has '"pdbid":"1d3z"'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "pdbx_entity_nonpoly.comp_id", "operator": "exact_match", "value": "hem"}}') == 200 ]] || fail
+has '"total":1'
+has '"pdbid":"4hhb"'
+expected=$(q "select count(*) from $schema.zmine_block b where (select min(ls_d_res_high) from $schema.refine r where r.pdbid = b.pdbid) <= 1.5")
+# A literal percent sign matches only itself; no title has one.
+query='{"query": {"type": "group", "logical_operator": "and", "nodes": [
+    {"type": "terminal", "attribute": "zmine.resolution", "operator": "less_or_equal", "value": "1.5"},
+    {"type": "terminal", "attribute": "struct.title", "operator": "contains_phrase", "value": "%", "negation": true}]}}'
+[[ $(post /api/entries/search "$query") == 200 ]] || fail
+has "\"total\":$expected"
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.chain_count", "operator": "greater_or_equal", "value": "4"}}') == 200 ]] || fail
+expected=$(q "select string_agg(pdbid, ',' order by pdbid) from (select pdbid from $schema.zmine_chain_summary group by pdbid having count(*) >= 4) c")
+[[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
+
+# Sorting by release date, newest first, then paging.
+[[ $(post /api/entries/search '{"sort": {"attribute": "zmine.initial_release_date", "direction": "desc"}, "limit": 2, "offset": 1}') == 200 ]] || fail
+expected=$(q "select string_agg(pdbid, ',') from (select pdbid from $schema.pdbx_audit_revision_history group by pdbid order by min(revision_date) desc, pdbid offset 1 limit 2) d")
+[[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
+has '"total":5'
+
+# Refused queries.
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail
+has '"code":"bad_query"'
+has '"message":"the value is not a number"'
+[[ $(post /api/entries/search 'not json') == 400 ]] || fail
+[[ $(get /api/entries/search) == 405 ]] || fail
+
+# One entry.
+[[ $(get /api/entries/4HHB) == 200 ]] || fail
+has '"pdbid":"4hhb"'
+has '"entities":[{'
+has '"chains":[{'
+has '"assemblies":[{'
+has '{"name":"entity","rows":'
+has "\"source_path\":\"$root/tests/fixtures/pdb/4hhb.cif.gz\""
+chains=$(q "select count(*) from $schema.zmine_chain_summary where pdbid = '4hhb'")
+[[ $(body | grep -o '"label_asym_id":' | wc -l | tr -d ' ') == "$chains" ]] || fail
+[[ $(get /api/entries/9xyz) == 404 ]] || fail
+[[ $(get '/api/entries/1crn%27') == 404 ]] || fail
+
+# One category of one entry, ordered by its key.
+[[ $(get /api/entries/4hhb/categories/entity) == 200 ]] || fail
+has '"category":"entity"'
+has '"keys":["id"],"columns":["id","details","formula_weight",'
+expected=$(q "select string_agg(id, ',' order by id::int) from $schema.entity where pdbid = '4hhb'")
+[[ $(body | grep -o '"id":"[0-9]*"' | sed 's/"id":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
+[[ $(get '/api/entries/4hhb/categories/struct_conn?limit=3') == 200 ]] || fail
+has "\"total\":$(q "select count(*) from $schema.struct_conn where pdbid = '4hhb'")"
+[[ $(body | grep -o '"conn_type_id":' | wc -l | tr -d ' ') == 3 ]] || fail
+[[ $(get /api/entries/4hhb/categories/atom_site) == 404 ]] || fail
+has '"code":"not_loaded"'
+[[ $(get /api/entries/4hhb/categories/no_such_thing) == 404 ]] || fail
+[[ $(get /api/entries/9xyz/categories/entity) == 404 ]] || fail
+
+# Requests in parallel, more than there are workers.
+for i in $(seq 8); do
+    curl -sS -o "$work/parallel.$i" -H 'content-type: application/json' --data '{}' "$base/api/entries/search" &
+done
+wait $(jobs -p | grep -v "^$server_pid$") 2>/dev/null || true
+for i in $(seq 8); do grep -qF '"total":5' "$work/parallel.$i" || fail; done
+
+# The server keeps working after a query PostgreSQL refuses. A missing
+# category table is one: the reader may not drop it, so revoke instead.
+q "revoke select on $schema.\"struct\" from zmine_reader"
+[[ $(post /api/entries/search '{}') == 500 ]] || fail
+has '"code":"database"'
+has 'permission denied'
+q "grant select on $schema.\"struct\" to zmine_reader"
+[[ $(post /api/entries/search '{}') == 200 ]] || fail
+
+# Serving refuses a schema that is not a zmine schema.
+q "create schema if not exists zmine_serve_empty"
+if "$zmine" serve --listen 127.0.0.1:0 --schema zmine_serve_empty >/dev/null 2>"$work/refused.txt"; then fail; else status=$?; fi
+[[ $status == 5 ]] || fail
+grep -qF 'error: zmine_serve_empty is not a zmine schema' "$work/refused.txt" || fail
+if "$zmine" serve --listen nowhere >/dev/null 2>&1; then fail; else status=$?; fi
+[[ $status == 2 ]] || fail
+
+# The refused query is the only failure the server logged.
+if grep -v 'failed: PG$' "$work/stderr.txt" | grep -q .; then
+    cat "$work/stderr.txt" >&2
+    fail
+fi
+echo "serve test passed"
