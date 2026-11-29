@@ -1,6 +1,6 @@
 const std = @import("std");
 const lib = @import("lib.zig");
-const Buffer = @import("buffer").Buffer;
+const Buffer = @import("buffer.zig").Buffer;
 
 const Allocator = std.mem.Allocator;
 const Conn = lib.Conn;

@@ -1,6 +1,6 @@
 const std = @import("std");
 const lib = @import("lib.zig");
-const Buffer = @import("buffer").Buffer;
+const Buffer = @import("buffer.zig").Buffer;
 
 const proto = lib.proto;
 const Reader = lib.Reader;

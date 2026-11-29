@@ -3,7 +3,6 @@ const lib = @import("lib.zig");
 
 pub const Row = lib.Row;
 pub const Conn = lib.Conn;
-pub const Pool = lib.Pool;
 pub const Stmt = lib.Stmt;
 pub const Result = lib.Result;
 pub const Iterator = lib.Iterator;
@@ -13,20 +12,13 @@ pub const Binary = lib.Binary;
 pub const CopyIn = lib.CopyIn;
 pub const CopyOpts = lib.CopyOpts;
 
-pub const Listener = @import("listener.zig").Listener;
-
 pub const types = lib.types;
 pub const Cidr = types.Cidr;
 pub const Numeric = types.Numeric;
 pub const Error = lib.proto.Error;
-pub const printSSLError = lib.printSSLError;
 
 pub fn uuidToHex(uuid: []const u8) ![36]u8 {
     return lib.types.UUID.toString(uuid);
-}
-
-pub fn writeMetrics(writer: anytype) !void {
-    return @import("metrics.zig").write(writer);
 }
 
 const t = lib.testing;

@@ -51,11 +51,9 @@ pub fn setup() !void {
         \\ drop user if exists pgz_user_nopass;
         \\ drop user if exists pgz_user_clear;
         \\ drop user if exists pgz_user_scram_sha256;
-        \\ drop user if exists pgz_user_ssl;
         \\ create user pgz_user_nopass;
         \\ create user pgz_user_clear with password 'pgz_user_clear_pw';
         \\ create user pgz_user_scram_sha256 with password 'pgz_user_scram_sha256_pw';
-        \\ create user pgz_user_ssl with password 'pgz_user_ssl_pw';
     , .{}) catch |err| try fail(c, err);
 
     _ = c.exec(
@@ -201,7 +199,6 @@ pub fn connect(opts: anytype) Conn {
     const T = @TypeOf(opts);
 
     var c = Conn.open(allocator, .{
-        .tls = if (@hasField(T, "tls")) opts.tls else .off,
         .host = if (@hasField(T, "host")) opts.host else "127.0.0.1",
         .read_buffer = if (@hasField(T, "read_buffer")) opts.read_buffer else 2000,
         .stmt_cache_max = if (@hasField(T, "stmt_cache_max")) opts.stmt_cache_max else Conn.default_stmt_cache_max,

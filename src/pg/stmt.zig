@@ -1,6 +1,6 @@
 const std = @import("std");
 const lib = @import("lib.zig");
-const Buffer = @import("buffer").Buffer;
+const Buffer = @import("buffer.zig").Buffer;
 
 const types = lib.types;
 const Conn = lib.Conn;
@@ -195,7 +195,6 @@ pub const Stmt = struct {
                 param_oids = try da.alloc(i32, param_count);
                 self.param_oids = param_oids;
             } else if (param_count > param_oids.len) {
-                lib.metrics.allocParams(param_count);
                 param_oids = try statement_arena.alloc(i32, param_count);
                 self.param_oids = param_oids;
             }
@@ -228,7 +227,6 @@ pub const Stmt = struct {
                         state = try Result.State.init(da, column_count);
                         self.result_state = state;
                     } else if (column_count > state.oids.len) {
-                        lib.metrics.allocColumns(column_count);
                         // we have more columns than our self._result_state can handle, we
                         // need to create a new Result.State specifically for this
                         state = try Result.State.init(statement_arena, column_count);
@@ -356,8 +354,6 @@ pub const Stmt = struct {
         // concerned, we're still doing the query.
         conn._state = .query;
 
-        lib.metrics.query();
-
         const opts = &self.opts;
         const state = self.result_state;
         const column_count = self.column_count;
@@ -371,7 +367,6 @@ pub const Stmt = struct {
         result.* = .{
             ._conn = conn,
             ._arena = self.arena,
-            ._release_conn = opts.release_conn,
             ._oids = state.oids[0..column_count],
             ._values = state.values[0..column_count],
             .column_names = if (opts.column_names) state.names[0..column_count] else &[_][]const u8{},

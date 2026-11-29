@@ -6,7 +6,13 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const dependency_options = .{ .target = target, .optimize = optimize };
-    const pg_mod = b.dependency("pg", dependency_options).module("pg");
+    // PostgreSQL client vendored from pg.zig and trimmed for zmine; see
+    // src/pg/README.md.
+    const pg_mod = b.createModule(.{
+        .root_source_file = b.path("src/pg/pg.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     const zchem_mod = b.dependency("zchem", dependency_options).module("zchem");
     const large_cif_mod = b.createModule(.{
         .root_source_file = b.path("tools/generate_large_cif.zig"),
@@ -88,7 +94,14 @@ pub fn build(b: *std.Build) void {
     );
     test_memory_step.dependOn(&b.addRunArtifact(memory_tests).step);
 
+    // pg's own tests need a PostgreSQL prepared by src/pg/t.zig, so they are
+    // compiled by `check` but not run by `test`.
+    const pg_tests = b.addTest(.{ .root_module = pg_mod });
+    const test_pg_step = b.step("test-pg", "Run the vendored pg client tests (needs PostgreSQL)");
+    test_pg_step.dependOn(&b.addRunArtifact(pg_tests).step);
+
     const check_step = b.step("check", "Compile all targets without installing");
+    check_step.dependOn(&pg_tests.step);
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
     check_step.dependOn(&integration_tests.step);

@@ -1,6 +1,6 @@
 const std = @import("std");
 const lib = @import("lib.zig");
-const buffer = @import("buffer");
+const buffer = @import("buffer.zig");
 
 // These are nested inside the the Types structure so that we can generate an
 // oid => encoding maping. See the oidEncoding function.

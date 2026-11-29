@@ -24,10 +24,6 @@ pub const Result = struct {
     // number_of_columns on each row)
     _values: []State.Value,
 
-    // When true, result.deinit() will call conn.release()
-    // Used when the result came directly from the pool.query() helper.
-    _release_conn: bool,
-
     pub fn deinit(self: *const Result) void {
         // value.data references the buffer of the reader, this buffer is potentially
         // reused and potentially discarded. There are at least a few very good
@@ -42,10 +38,6 @@ pub const Result = struct {
             // recover from this anyways)
             self._conn._state = .fail;
         };
-
-        if (self._release_conn) {
-            self._conn.release();
-        }
 
         const arena = self._arena;
         const allocator = arena.child_allocator;

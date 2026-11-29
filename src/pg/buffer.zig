@@ -3,8 +3,6 @@ const std = @import("std");
 const Endian = std.builtin.Endian;
 const Allocator = std.mem.Allocator;
 
-pub const Pool = @import("pool.zig").Pool;
-
 pub const Buffer = struct {
     // Two allocators! This is largely a feature meant to be used with the Pool.
     // Imagine you have a pool of 100 Buffers. Each one has a static buffer
@@ -36,20 +34,12 @@ pub const Buffer = struct {
 
     pub fn init(allocator: Allocator, size: usize) !Buffer {
         const static = try allocator.alloc(u8, size);
-        return .{
-            ._a = allocator,
-            ._da = null,
-            .pos = 0,
-            .buf = static,
-            .static = static,
-            .dynamic = null,
-            .interface = .{
-                .buffer = &.{},
-                .vtable = &.{
-                    .drain = drain,
-                },
-            }
-        };
+        return .{ ._a = allocator, ._da = null, .pos = 0, .buf = static, .static = static, .dynamic = null, .interface = .{
+            .buffer = &.{},
+            .vtable = &.{
+                .drain = drain,
+            },
+        } };
     }
 
     pub fn deinit(self: Buffer) void {

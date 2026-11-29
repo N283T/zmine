@@ -1,5 +1,5 @@
 const std = @import("std");
-const buffer = @import("buffer");
+const buffer = @import("../buffer.zig");
 const lib = @import("../lib.zig");
 const types = @import("../types.zig");
 

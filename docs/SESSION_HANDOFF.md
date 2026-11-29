@@ -128,9 +128,10 @@ file, a default set plus additions and exclusions.
   doubled the load time; a replacement deletes the old rows explicitly.
 - A value that does not fit its column type is stored as NULL and recorded
   as an import warning, as is each undefined data name.
-- The tuples are sent through pg.zig with `CopyIn.writeTuples`, opened with
+- The tuples are sent through the vendored client (`src/pg/`) with `CopyIn.writeTuples`, opened with
   no column types, because the column types of a catalog table are only
-  known at run time. The method was added to the pg.zig fork for this.
+  known at run time. The method was added to the pg.zig fork for this, before the client was
+  vendored.
 - `zmine survey --manifest FILE` totals categories, items, row bytes,
   rejected values, and category-key violations over a corpus without a
   database. Its counts equal Gemmi's on the fixtures and on a 100-entry

@@ -1,19 +1,16 @@
 const std = @import("std");
 const lib = @import("lib.zig");
-const Buffer = @import("buffer").Buffer;
+const Buffer = @import("buffer.zig").Buffer;
 
 const proto = lib.proto;
 const types = lib.types;
-const Pool = lib.Pool;
 const Stmt = lib.Stmt;
-const SSLCtx = lib.SSLCtx;
 const Reader = lib.Reader;
 const Result = lib.Result;
 const Stream = lib.Stream;
 const Timeout = lib.Timeout;
 const QueryRow = lib.QueryRow;
 const QueryRowUnsafe = lib.QueryRowUnsafe;
-const has_openssl = lib.has_openssl;
 
 const os = std.os;
 const Io = std.Io;
@@ -21,10 +18,6 @@ const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
 
 pub const Conn = struct {
-    // If we own the ssl context (which only happens if the connection is
-    // created directly and NOT through a pool), then we have to free it
-    _ssl_ctx: ?*SSLCtx,
-
     // If we get a postgreSQL error, this will be set.
     err: ?proto.Error,
 
@@ -32,8 +25,6 @@ pub const Conn = struct {
     _err_data: ?[]const u8,
 
     _stream: Stream,
-
-    _pool: ?*Pool = null,
 
     // The current transation state, this is whatever the last ReadyForQuery
     // message told us
@@ -103,15 +94,8 @@ pub const Conn = struct {
         // Oldest entries are evicted (by least-recent use) once the limit is
         // reached. 0 disables the cap (unbounded, matches legacy behavior).
         stmt_cache_max: usize = default_stmt_cache_max,
-        tls: TLS = .off,
         _hostz: ?[:0]const u8 = null,
         io: Io = lib.defaultIo(),
-
-        pub const TLS = union(enum) {
-            off: void,
-            require: void,
-            verify_full: ?[]const u8,
-        };
     };
 
     pub const AuthOpts = struct {
@@ -128,22 +112,11 @@ pub const Conn = struct {
         column_names: bool = lib.default_column_names,
 
         allocator: ?Allocator = null,
-        // Whether a call to result.deinit() should automatically release the
-        // connection back to the pool. Meant to be used internally by pool.query()
-        // and the other pool utility wrappers, but applications might find it useful
-        // to use in their own helpers
-        release_conn: bool = false,
 
         // When not null, the prepared statement will be cached and re-used
         // by subsequent queries using the same name.
         cache_name: ?[]const u8 = null,
     };
-
-    pub fn openAndAuthUri(allocator: Allocator, uri: std.Uri) !Conn {
-        var po = try lib.parseOpts(uri, allocator);
-        defer po.deinit();
-        return try openAndAuth(allocator, po.opts.connect, po.opts.auth);
-    }
 
     pub fn openAndAuth(allocator: Allocator, opts: Opts, ao: AuthOpts) !Conn {
         var conn = try open(allocator, opts);
@@ -154,24 +127,7 @@ pub const Conn = struct {
     }
 
     pub fn open(allocator: Allocator, opts: Opts) !Conn {
-        var ssl_ctx: ?*SSLCtx = null;
-        switch (opts.tls) {
-            .off => {},
-            else => |tls_config| {
-                if (comptime lib.has_openssl == false) {
-                    return error.OpenSSLNotConfigured;
-                }
-                ssl_ctx = try lib.initializeSSLContext(tls_config);
-            },
-        }
-        errdefer lib.freeSSLContext(ssl_ctx);
-        var conn = try openWithContext(allocator, opts, ssl_ctx);
-        conn._ssl_ctx = ssl_ctx;
-        return conn;
-    }
-
-    pub fn openWithContext(allocator: Allocator, opts: Opts, ssl_ctx: ?*SSLCtx) !Conn {
-        var stream = try Stream.connect(allocator, opts, ssl_ctx);
+        var stream = try Stream.connect(opts);
         errdefer stream.close();
 
         const buf = try Buffer.init(allocator, @max(opts.write_buffer orelse 2048, 128));
@@ -189,7 +145,6 @@ pub const Conn = struct {
         return .{
             .err = null,
             ._buf = buf,
-            ._ssl_ctx = null,
             ._reader = reader,
             ._stream = stream,
             ._err_data = null,
@@ -216,7 +171,6 @@ pub const Conn = struct {
 
         // try to send a Terminate to the DB
         self.write(&.{ 'X', 0, 0, 0, 4 }) catch {};
-        lib.freeSSLContext(self._ssl_ctx);
         self._stream.close();
 
         var it = self._prepared_statements.valueIterator();
@@ -280,15 +234,6 @@ pub const Conn = struct {
         }
     }
 
-    pub fn release(self: *Conn) void {
-        var pool = self._pool orelse {
-            self.deinit();
-            return;
-        };
-        self.err = null;
-        pool.release(self);
-    }
-
     pub fn auth(self: *Conn, opts: AuthOpts) !void {
         if (try lib.auth.auth(&self._stream, &self._buf, &self._reader, opts)) |raw_pg_err| {
             return self.setErr(raw_pg_err);
@@ -321,7 +266,6 @@ pub const Conn = struct {
 
     pub fn queryOpts(self: *Conn, sql: []const u8, values: anytype, opts: QueryOpts) !*Result {
         if (self.canQuery() == false) {
-            self.maybeRelease(opts.release_conn);
             return error.ConnectionBusy;
         }
         self._query_count +%= 1;
@@ -350,10 +294,7 @@ pub const Conn = struct {
         if (cached == false) {
             // either this isn't supposed to be cached, or it is, but we don't
             // have it in our cache
-            stmt = Stmt.init(self, opts) catch |err| {
-                self.maybeRelease(opts.release_conn);
-                return err;
-            };
+            stmt = try Stmt.init(self, opts);
 
             errdefer stmt.deinit();
             if (name) |n| {
@@ -401,7 +342,6 @@ pub const Conn = struct {
 
         return stmt.execute() catch |err| {
             stmt.deinit();
-            self.maybeRelease(opts.release_conn);
             return err;
         };
     }
@@ -471,7 +411,6 @@ pub const Conn = struct {
             const simple_query = proto.Query{ .sql = sql };
             try simple_query.write(buf);
             // no longer idle, we're now in a query
-            lib.metrics.query();
             self._state = .query;
             try self.write(buf.string());
         } else {
@@ -710,12 +649,6 @@ pub const Conn = struct {
             return true;
         }
         return false;
-    }
-
-    inline fn maybeRelease(self: *Conn, rel: bool) void {
-        if (rel) {
-            self.release();
-        }
     }
 
     // should not be called directly
@@ -2034,62 +1967,6 @@ test "PG: eager error" {
     }
 }
 
-// https://github.com/karlseguin/pg.zig/issues/44
-test "PG: eager error conn state" {
-    var pool = try lib.Pool.init(t.allocator, .{ .size = 1, .auth = t.authOpts(.{}) });
-    defer pool.deinit();
-
-    {
-        var c = try pool.acquire();
-        defer c.release();
-
-        // duplicate it
-        _ = try c.exec("insert into all_types (id) values ($1)", .{2000});
-        try t.expectError(error.PG, c.exec("insert into all_types (id) values ($1)", .{2000}));
-    }
-
-    {
-        // only 1 connection in our pool, so the fact that the above fails and
-        // this one succeeds, means we're properly handling the failure
-        var c = try pool.acquire();
-        defer c.release();
-        _ = try c.exec("insert into all_types (id) values ($1)", .{2001});
-    }
-}
-
-// https://github.com/karlseguin/pg.zig/issues/45
-test "PG: rollback during error" {
-    var pool = try lib.Pool.init(t.allocator, .{ .size = 1, .auth = t.authOpts(.{}) });
-    defer pool.deinit();
-
-    _ = try pool.exec("truncate table all_types", .{});
-
-    {
-        var c = try pool.acquire();
-        defer c.release();
-
-        try c.begin();
-        // duplicate it
-        _ = try c.exec("insert into all_types (id) values ($1)", .{3000});
-        try t.expectError(error.PG, c.exec("insert into all_types (id) values ($1)", .{3000}));
-        try c.rollback();
-    }
-
-    {
-        // only 1 connection in our pool, so the fact that the above fails and
-        // this one succeeds, means we're properly handling the failure
-        var c = try pool.acquire();
-        defer c.release();
-        _ = try c.exec("insert into all_types (id) values ($1)", .{3001});
-    }
-
-    var result = try pool.query("select id from all_types order by id", .{});
-    defer result.deinit();
-
-    try t.expectEqual(3001, (try result.next()).?.get(i32, 0));
-    try t.expectEqual(null, (try result.next()));
-}
-
 test "PG: error on execute" {
     var holder = t.connect(.{});
     defer holder.deinit();
@@ -2124,35 +2001,6 @@ test "PG: error on execute" {
         try t.expectString("55P03", c.err.?.code);
         try c.rollback();
         try t.expectEqual(5, t.scalar(&c, "select 5"));
-    }
-}
-
-test "open URI" {
-    const uri = try std.Uri.parse("postgresql://postgres:postgres@localhost:5432/postgres?tcp_user_timeout=5000");
-    var conn = try Conn.openAndAuthUri(t.allocator, uri);
-    conn.deinit();
-}
-
-test "Conn: TLS required" {
-    {
-        var conn = try Conn.open(t.allocator, .{ .tls = .off });
-        defer conn.deinit();
-        try t.expectError(error.PG, conn.auth(.{ .username = "pgz_user_ssl" }));
-        try t.expectEqual(true, std.mem.indexOf(u8, conn.err.?.message, "no encryption") != null);
-    }
-
-    {
-        var conn = t.connect(.{ .tls = Conn.Opts.TLS.require, .username = "pgz_user_ssl", .password = "pgz_user_ssl_pw" });
-        defer conn.deinit();
-    }
-}
-
-test "Conn: TLS verify-full" {
-    try t.expectError(error.SSLCertificationVerificationError, Conn.open(t.allocator, .{ .tls = .{ .verify_full = null } }));
-
-    {
-        var conn = t.connect(.{ .tls = Conn.Opts.TLS{ .verify_full = "tests/server.crt" }, .username = "pgz_user_ssl", .password = "pgz_user_ssl_pw" });
-        defer conn.deinit();
     }
 }
 

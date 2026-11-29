@@ -199,7 +199,6 @@ fn ReaderT(comptime T: type) type {
                                 //currently using our static buffer, we need to allocate a larger one
                                 new_buf = try allocator.alloc(u8, message_length);
                                 @memcpy(new_buf[0..current_length], buf[start..pos]);
-                                lib.metrics.allocReader(message_length);
                             } else {
                                 // currently using a dynamically allocated buffer, we'll
                                 // grow or allocate a larger one (which is what realloc does)
@@ -207,7 +206,6 @@ fn ReaderT(comptime T: type) type {
                                 if (start > 0) {
                                     std.mem.copyForwards(u8, new_buf[0..current_length], new_buf[start..pos]);
                                 }
-                                lib.metrics.allocReader(message_length - current_length);
                             }
 
                             self.start = 0;
