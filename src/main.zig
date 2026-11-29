@@ -647,6 +647,33 @@ fn runInspectBatch(
     return cancel_exit orelse batchExitCode(summary);
 }
 
+/// Inputs that one load transaction may hold. The pipeline bounds what is
+/// parsed ahead, so a batch is also never more than it holds.
+const max_batch_inputs = 64;
+
+fn loadImportOptions(
+    entry: batch.Entry,
+    manifest_path: []const u8,
+    profile_name: []const u8,
+    conflict_policy: cli.ConflictPolicy,
+    first_block_ordinal: usize,
+    selection: *const Selection,
+) zmine.postgres.ImportOptions {
+    return .{
+        .provenance = .{
+            .source = entry.path,
+            .manifest_source = manifest_path,
+            .profile_name = profile_name,
+            .tool = "zmine",
+            .tool_version = build_options.version,
+        },
+        .on_conflict = postgresPolicy(conflict_policy),
+        .input_ordinal = entry.ordinal,
+        .first_block_ordinal = first_block_ordinal,
+        .categories = selection,
+    };
+}
+
 fn runLoadBatch(
     init: std.process.Init,
     manifest_path: []const u8,
@@ -735,14 +762,20 @@ fn runLoadBatch(
     defer pipeline.deinit();
 
     var block_ordinal: usize = 0;
-    for (manifest.entries) |entry| {
+    var next_entry: usize = 0;
+    var group: [max_batch_inputs]*input.Result = undefined;
+    var group_ordinals: [max_batch_inputs]?usize = undefined;
+    var batch_inputs: [max_batch_inputs]zmine.postgres.BatchInput = undefined;
+    var receipts: [max_batch_inputs]zmine.postgres.ImportReceipt = undefined;
+    while (next_entry < manifest.entries.len) {
         if (observeCancellation(&summary)) |exit_code| {
             cancel_exit = exit_code;
             pipeline.stop();
             break;
         }
-        const item = pipeline.take().?;
-        defer pipeline.release();
+        group[0] = pipeline.take().?;
+        var count: usize = 1;
+        defer for (0..count) |_| pipeline.release();
         // Waiting for this result may have taken a while; do not open a
         // transaction for it if cancellation arrived in the meantime.
         if (observeCancellation(&summary)) |exit_code| {
@@ -750,105 +783,136 @@ fn runLoadBatch(
             pipeline.stop();
             break;
         }
-        switch (item.*) {
-            .failure => |failure| {
-                try writeBatchInputFailure(init, manifest_path, entry, failure);
-                if (failure.stage == .memory)
-                    summary.internal_failed += 1
-                else
-                    summary.input_failed += 1;
-            },
-            .outcome => |*outcome| switch (outcome.*) {
-                .results => |*results| {
-                    const next_block_ordinal = std.math.add(
-                        usize,
-                        block_ordinal,
-                        results.blocks.len,
-                    ) catch {
-                        try writeBatchInternalFailure(
-                            init,
-                            manifest_path,
-                            entry,
-                            error.ValueOutOfRange,
-                        );
-                        summary.internal_failed += 1;
-                        try finishBatchEntry(init, &summary, emit_progress);
-                        continue;
-                    };
-                    const receipt = zmine.postgres.importResults(&conn, results, .{
-                        .provenance = .{
-                            .source = entry.path,
-                            .manifest_source = manifest_path,
-                            .profile_name = profile_name,
-                            .tool = "zmine",
-                            .tool_version = build_options.version,
-                        },
-                        .on_conflict = postgresPolicy(conflict_policy),
-                        .input_ordinal = entry.ordinal,
-                        .first_block_ordinal = block_ordinal,
-                        .categories = selection,
-                    }) catch |err| {
-                        try writeBatchDatabaseFailure(init, manifest_path, entry, err, &conn);
+        // The input whose turn it is is written now, never held back for
+        // more; the inputs after it that are already parsed share its
+        // transaction. A group is reported as a whole, so cancellation is
+        // observed between groups.
+        if (conflict_policy != .sync) {
+            while (count < max_batch_inputs and next_entry + count < manifest.entries.len) : (count += 1) {
+                group[count] = pipeline.peek(count) orelse break;
+            }
+        }
+        const entries = manifest.entries[next_entry..][0..count];
+        next_entry += count;
+
+        var batch_len: usize = 0;
+        for (group[0..count], entries, group_ordinals[0..count]) |item, entry, *ordinal| {
+            ordinal.* = null;
+            const results = switch (item.*) {
+                .outcome => |*outcome| switch (outcome.*) {
+                    .results => |*results| results,
+                    else => continue,
+                },
+                .failure => continue,
+            };
+            const next_block_ordinal = std.math.add(usize, block_ordinal, results.blocks.len) catch continue;
+            ordinal.* = block_ordinal;
+            batch_inputs[batch_len] = .{
+                .results = results,
+                .options = loadImportOptions(entry, manifest_path, profile_name, conflict_policy, block_ordinal, selection),
+            };
+            batch_len += 1;
+            block_ordinal = next_block_ordinal;
+        }
+        // A failed batch has left nothing behind; its inputs are then
+        // written one by one, which reports each failure as it would be
+        // reported without batching.
+        const batched = batch_len >= 2 and if (zmine.postgres.importBatch(
+            &conn,
+            batch_inputs[0..batch_len],
+            receipts[0..batch_len],
+        )) true else |_| false;
+
+        var batch_index: usize = 0;
+        for (group[0..count], entries, group_ordinals[0..count]) |item, entry, ordinal| {
+            switch (item.*) {
+                .failure => |failure| {
+                    try writeBatchInputFailure(init, manifest_path, entry, failure);
+                    if (failure.stage == .memory)
+                        summary.internal_failed += 1
+                    else
+                        summary.input_failed += 1;
+                },
+                .outcome => |*outcome| switch (outcome.*) {
+                    .results => |*results| {
+                        if (ordinal == null) {
+                            try writeBatchInternalFailure(
+                                init,
+                                manifest_path,
+                                entry,
+                                error.ValueOutOfRange,
+                            );
+                            summary.internal_failed += 1;
+                            try finishBatchEntry(init, &summary, emit_progress);
+                            continue;
+                        }
+                        const position = batch_index;
+                        batch_index += 1;
+                        const receipt = if (batched) receipts[position] else zmine.postgres.importResults(
+                            &conn,
+                            results,
+                            batch_inputs[position].options,
+                        ) catch |err| {
+                            try writeBatchDatabaseFailure(init, manifest_path, entry, err, &conn);
+                            for (results.blocks) |*block_result| {
+                                try writeBatchBlockResult(
+                                    init,
+                                    entry,
+                                    block_result.name,
+                                    "failed",
+                                    null,
+                                    profile_name,
+                                    conflict_name,
+                                );
+                            }
+                            summary.database_failed += 1;
+                            try writeBatchLoadResult(
+                                init,
+                                entry,
+                                null,
+                                .{ .run_id = 0, .blocks_loaded = 0, .warnings = 0 },
+                                results.blocks.len,
+                                profile_name,
+                                conflict_name,
+                            );
+                            try finishBatchEntry(init, &summary, emit_progress);
+                            continue;
+                        };
                         for (results.blocks) |*block_result| {
                             try writeBatchBlockResult(
                                 init,
                                 entry,
                                 block_result.name,
-                                "failed",
-                                null,
+                                if (conflict_policy == .sync) "synced" else "loaded",
+                                receipt.run_id,
                                 profile_name,
                                 conflict_name,
                             );
                         }
-                        summary.database_failed += 1;
+                        summary.blocks_processed += results.blocks.len;
+                        summary.succeeded += 1;
                         try writeBatchLoadResult(
                             init,
                             entry,
-                            null,
-                            .{ .run_id = 0, .blocks_loaded = 0, .warnings = 0 },
-                            results.blocks.len,
-                            profile_name,
-                            conflict_name,
-                        );
-                        block_ordinal = next_block_ordinal;
-                        try finishBatchEntry(init, &summary, emit_progress);
-                        continue;
-                    };
-                    for (results.blocks) |*block_result| {
-                        try writeBatchBlockResult(
-                            init,
-                            entry,
-                            block_result.name,
-                            if (conflict_policy == .sync) "synced" else "loaded",
                             receipt.run_id,
+                            receipt,
+                            0,
                             profile_name,
                             conflict_name,
                         );
-                    }
-                    summary.blocks_processed += results.blocks.len;
-                    summary.succeeded += 1;
-                    try writeBatchLoadResult(
-                        init,
-                        entry,
-                        receipt.run_id,
-                        receipt,
-                        0,
-                        profile_name,
-                        conflict_name,
-                    );
-                    block_ordinal = next_block_ordinal;
+                    },
+                    .parser_diagnostic => |diagnostic| {
+                        try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
+                    .summary_diagnostic => |diagnostic| {
+                        try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
+                        summary.data_failed += 1;
+                    },
                 },
-                .parser_diagnostic => |diagnostic| {
-                    try writeBatchParserDiagnostic(init, manifest_path, entry, diagnostic);
-                    summary.data_failed += 1;
-                },
-                .summary_diagnostic => |diagnostic| {
-                    try writeBatchTypedDiagnostic(init, manifest_path, entry, diagnostic);
-                    summary.data_failed += 1;
-                },
-            },
+            }
+            try finishBatchEntry(init, &summary, emit_progress);
         }
-        try finishBatchEntry(init, &summary, emit_progress);
     }
 
     if (cancel_exit == null) cancel_exit = observeCancellation(&summary);

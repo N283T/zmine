@@ -292,10 +292,16 @@ in manifest order. Workers may parse ahead of the consumer, but no more than
 `16 * jobs` results exist at once, complete or in flight, and no further file
 is started while the parsed, unconsumed results hold 256 MiB or more of
 category rows, so a slow consumer or a run of large entries bounds retained
-results instead of letting every parsed entry accumulate. Load uses one PostgreSQL connection and one serial
-transaction per parsed input. All blocks from one input commit or roll back
-together. Output does not depend on `--jobs` apart from the `jobs` field of
-the summary.
+results instead of letting every parsed entry accumulate. Load uses one PostgreSQL connection and
+writes in manifest order. The input whose turn it is is written as soon as it
+is parsed; the inputs after it that are already parsed, up to 64, share its
+transaction, each still recorded as its own import run. Under `sync` every
+input has its own transaction. If a shared transaction fails, it rolls back
+whole and its inputs are written again one transaction each, so a failure is
+reported for the input that caused it, exactly as without sharing. Either
+way all blocks from one input commit or roll back together. Output does not
+depend on `--jobs` or on how inputs shared transactions, apart from the
+`jobs` field of the summary and the `run_id` values.
 
 Batch standard output is JSON Lines:
 
@@ -318,7 +324,7 @@ manifest-only; the final summary is still emitted exactly once.
 
 Diagnostics are emitted in manifest order even when parsing completes out of
 order. Processing continues after individual input, data, or database errors.
-Each parsed input has its own transaction, so a failed batch can leave prior
+An input commits whole or not at all, so a failed batch can leave prior
 inputs committed but never a partial input; the summary makes that partial
 batch result explicit. The final exit uses the highest-priority observed class:
 internal (1), database (5), data (4), then input (3).
@@ -327,9 +333,10 @@ Committed batch provenance stores the supplied manifest path together with the
 input's zero-based manifest ordinal. Single-file provenance stores neither.
 
 On POSIX systems the manifest commands handle the first `SIGINT` or `SIGTERM`
-cooperatively. The request is observed between inputs, in manifest order. A
-load already inside an input transaction is allowed to commit or roll back and
-emit its terminal rows; no later input is consumed, and workers start no
+cooperatively. The request is observed between inputs, in manifest order; a
+load observes it between the groups of inputs that share a transaction. A
+load already inside a transaction is allowed to commit or roll back and
+emit the terminal rows of its inputs; no later input is consumed, and workers start no
 further parse once the request has been observed. Parses already in flight
 finish, and parsed but unconsumed results are released. The final summary sets `cancelled: true`, names the
 signal, and reports how many inputs reached a terminal state before returning

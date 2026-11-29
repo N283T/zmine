@@ -272,8 +272,23 @@ pub const Pipeline = struct {
         return &slot.result;
     }
 
-    /// Free the result returned by the last `take` and let workers reuse its
-    /// slot.
+    /// The result `offset` entries after the one `take` returned, if it is
+    /// complete. Never waits, so it cannot hold back the workers: null means
+    /// not parsed yet, or beyond the manifest or the ring. Each result stays
+    /// valid until `release` has been called for it and every result before
+    /// it. Without worker threads nothing is parsed ahead, so it is null.
+    pub fn peek(self: *Pipeline, offset: usize) ?*input.Result {
+        const index = self.released + offset;
+        if (offset == 0 or offset >= self.slots.len or index >= self.entries.len) return null;
+        if (self.spawned == 0) return null;
+        const slot = &self.slots[index % self.slots.len];
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return if (slot.done) &slot.result else null;
+    }
+
+    /// Free the oldest result that was taken or peeked and let workers reuse
+    /// its slot.
     pub fn release(self: *Pipeline) void {
         const slot = &self.slots[self.released % self.slots.len];
         std.debug.assert(slot.done);
