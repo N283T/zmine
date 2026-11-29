@@ -662,13 +662,13 @@ pub const Conn = struct {
 
 const t = lib.testing;
 test "Conn: auth trust (no pass)" {
-    var conn = try Conn.open(t.allocator, .{});
+    var conn = try Conn.open(t.allocator, .{ .port = t.port() });
     defer conn.deinit();
     try conn.auth(.{ .username = "pgz_user_nopass", .database = "postgres" });
 }
 
 test "Conn: auth unknown user" {
-    var conn = try Conn.open(t.allocator, .{});
+    var conn = try Conn.open(t.allocator, .{ .port = t.port() });
     defer conn.deinit();
     try t.expectError(error.PG, conn.auth(.{ .username = "does_not_exist" }));
     try t.expectEqual(true, std.mem.indexOf(u8, conn.err.?.message, "user \"does_not_exist\"") != null);
@@ -676,21 +676,21 @@ test "Conn: auth unknown user" {
 
 test "Conn: auth cleartext password" {
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try t.expectError(error.PG, conn.auth(.{ .username = "pgz_user_clear" }));
         try t.expectString("empty password returned by client", conn.err.?.message);
     }
 
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try t.expectError(error.PG, conn.auth(.{ .username = "pgz_user_clear", .password = "wrong" }));
         try t.expectString("password authentication failed for user \"pgz_user_clear\"", conn.err.?.message);
     }
 
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try conn.auth(.{ .username = "pgz_user_clear", .password = "pgz_user_clear_pw", .database = "postgres" });
     }
@@ -698,21 +698,21 @@ test "Conn: auth cleartext password" {
 
 test "Conn: auth scram-sha-256 password" {
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try t.expectError(error.PG, conn.auth(.{ .username = "pgz_user_scram_sha256" }));
         try t.expectString("password authentication failed for user \"pgz_user_scram_sha256\"", conn.err.?.message);
     }
 
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try t.expectError(error.PG, conn.auth(.{ .username = "pgz_user_scram_sha256", .password = "wrong" }));
         try t.expectString("password authentication failed for user \"pgz_user_scram_sha256\"", conn.err.?.message);
     }
 
     {
-        var conn = try Conn.open(t.allocator, .{});
+        var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try conn.auth(.{ .username = "pgz_user_scram_sha256", .password = "pgz_user_scram_sha256_pw", .database = "postgres" });
     }
@@ -1918,7 +1918,7 @@ test "PG: Record" {
 }
 
 test "Conn: application_name" {
-    var conn = try Conn.open(t.allocator, .{});
+    var conn = try Conn.open(t.allocator, .{ .port = t.port() });
     defer conn.deinit();
     try conn.auth(.{
         .username = "pgz_user_clear",

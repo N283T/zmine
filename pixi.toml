@@ -18,6 +18,7 @@ compile-check = "zig build check"
 test-postgres = "./scripts/with-test-postgres.sh psql -X -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'"
 test-integration = "./scripts/with-test-postgres.sh bash -ceu 'zig build test-integration && ./scripts/test-batch-load.sh && ./scripts/test-sync.sh'"
 test-memory = "zig build test-memory"
+test-pg = "./scripts/test-pg.sh"
 test-mirror-smoke = "zig build && ./scripts/run-mirror-smoke.sh"
 test-mirror-batch-smoke = "zig build -Doptimize=ReleaseFast && ./scripts/run-mirror-batch-smoke.sh"
 check = { depends-on = ["format-check", "compile-check", "test", "test-cli"] }

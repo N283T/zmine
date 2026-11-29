@@ -1122,3 +1122,43 @@ test "CopyIn.writeTuples: data larger than the flush threshold is sent in pieces
 
     _ = try conn.exec("drop table copy_test_tuples_big", .{});
 }
+
+test "CopyIn.writeTuples: megabytes of tuples split mid-tuple" {
+    var conn = t.connect(.{});
+    defer conn.deinit();
+
+    _ = try conn.exec("drop table if exists copy_test_tuples_direct", .{});
+    _ = try conn.exec("create table copy_test_tuples_direct (n int4 not null)", .{});
+
+    // 300k rows of 10 bytes is about 3 MiB, many times the flush threshold.
+    var encoded = try Buffer.init(t.allocator, 1024);
+    defer encoded.deinit();
+    var i: i32 = 0;
+    while (i < 300_000) : (i += 1) {
+        try writeRowInto(.{i32}, &encoded, .{i});
+    }
+    const bytes = encoded.string();
+
+    {
+        var copy = try conn.copyIn("copy copy_test_tuples_direct (n) from stdin binary", .{});
+        defer copy.deinit();
+        // The writes split tuples, as zmine's category buffers may.
+        try copy.writeTuples(bytes[0..7]);
+        try copy.writeTuples(bytes[7 .. bytes.len - 3]);
+        try copy.writeTuples(bytes[bytes.len - 3 ..]);
+        try t.expectEqual(@as(i64, 300_000), try copy.finish());
+    }
+
+    var result = try conn.queryOpts(
+        "select count(*)::int4, sum(n)::int8 from copy_test_tuples_direct",
+        .{},
+        .{},
+    );
+    defer result.deinit();
+    const row = (try result.next()).?;
+    try t.expectEqual(@as(i32, 300_000), try row.get(i32, 0));
+    try t.expectEqual(@as(i64, 44_999_850_000), try row.get(i64, 1));
+    try t.expectEqual(null, try result.next());
+
+    _ = try conn.exec("drop table copy_test_tuples_direct", .{});
+}
