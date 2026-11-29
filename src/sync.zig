@@ -345,6 +345,15 @@ pub fn run(
     const started = std.Io.Timestamp.now(io, .awake);
 
     const root = try input.absolutePath(arena, io, request.root);
+
+    // One sync of a schema at a time, whoever starts it: the server's sync
+    // job or the command line. The lock is the session's and ends with it.
+    if (!request.dry_run and !try zmine.postgres.tryLockSync(conn)) {
+        try report.say("Another sync of this schema is running. Nothing was changed; try again when it has finished.\n", .{});
+        if (request.json) try writeJsonError(gpa, io, root, "sync_running", null);
+        return Exit.usage_error;
+    }
+
     try report.say("Looking for entry files in {s} ...\n", .{root});
     var found = scan(gpa, io, root) catch |err| {
         try report.say("Could not read the folder {s} ({s}).\n", .{ root, @errorName(err) });

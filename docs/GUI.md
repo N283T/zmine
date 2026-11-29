@@ -1,8 +1,8 @@
 # GUI
 
-Status: designed with the owner on 2026-11-29. Phases 1 to 3 (the server,
-entry search, entry pages, the SQL console, and compound search) are
-implemented; phases 4 and 5 are not. The HTTP API is not a stable public
+Status: designed with the owner on 2026-11-29. Phases 1 to 4 (the server,
+entry search, entry pages, the SQL console, compound search, and the
+operations page with its sync job) are implemented; phase 5 is not. The HTTP API is not a stable public
 interface.
 
 This is goal 4 of the project. It waited until the database layer was
@@ -42,15 +42,16 @@ and changes what everyone sees. The design therefore keeps writing opt-in:
 - The sync endpoints exist only with `--allow-sync DIR`, which also fixes
   the one mirror directory a sync may read. The browser never sends a path.
 - At most one sync started by the server runs at a time; a second request
-  is refused with 409. Write transactions to one schema are already
-  serialized on the metadata row (`POSTGRES_LIFECYCLE.md`), but a sync is
-  many transactions, so a sync started from the CLI meanwhile can still
-  interleave with it. Whether sync should take a schema-wide advisory lock
-  for its whole run is to be decided with phase 4.
+  is refused with 409. Since phase 4, `zmine sync` itself takes a
+  session-level advisory lock on the schema for its whole run (not for a
+  dry run), so a sync from the command line and one from the page cannot
+  interleave: the second changes nothing and exits with code 2. The
+  operations page reads the lock from `pg_locks` and shows a sync started
+  elsewhere as running.
 
-Open for the owner: whether `--allow-sync` together with a non-loopback
-`--listen` should require a further flag, or whether a warning on start is
-enough.
+`--allow-sync` with a non-loopback `--listen` prints a warning at start
+and is otherwise allowed; a further flag was considered and left out,
+because the server is meant for a lab network.
 
 ## Connections and roles
 
@@ -68,10 +69,11 @@ enough.
   and `PGUSER=zmine_reader zmine serve --schema pdb`. Each connection sets
   `default_transaction_read_only` and a 30-second `statement_timeout`. The
   role, not the transaction mode, is the guard for the SQL console, because
-  a session can change its own transaction settings. The sync job of phase 4
-  will need a second, writing connection; how it is given is decided then.
+  a session can change its own transaction settings.
 - **The sync job** runs `zmine sync` as a child process of the same
-  executable, with the ordinary write connection. A child keeps a long load
+  executable, with the server's environment and, with `--sync-user ROLE`,
+  `PGUSER` set to a role that may write (its password, if any, comes from
+  `PGPASSWORD` or the password file as usual). A child keeps a long load
   out of the server's address space, reuses the CLI's cancellation and exit
   codes unchanged, and its JSON output is already deterministic. Cancelling
   from the page sends the child `SIGINT`, which stops at an input boundary
@@ -244,13 +246,24 @@ is typed as SMILES or SMARTS.
 
 ### Operations
 
-- Runs (`zmine_import_run`, `zmine_sync_run`) with their counts, the changes
-  of a sync (`zmine_sync_change`), and warnings by run and by entry.
-- The schema's profile and category selection (`zmine_profile`,
-  `zmine_schema_metadata`).
-- With `--allow-sync`, a button that starts a sync, its progress, and a
-  cancel button. Progress comes from the child's output; `zmine sync` gains
-  `--progress` snapshots in the form manifest loads already use.
+- The sync panel (see below), the latest syncs, and the load runs, newest
+  first, each opening a page of its own: a run's files, blocks (marked when
+  a later run replaced them), and warnings; a sync's counts and changes,
+  failures first.
+- The import warnings of the current blocks, by code, and the latest 200.
+- The schema: its metadata, size, tables and views with estimated rows and
+  sizes, and the resolved profiles its runs used.
+
+With `--allow-sync DIR` the panel has a button that starts `zmine sync
+DIR`, and one that stops it with `SIGINT`, which ends it at an input
+boundary (`CLI_CONTRACT.md`). The sync loads the schema's own category
+selection, which the server writes to a selection file at start; it uses
+no `--plus` or `--validation` folder, so a beta-archive mirror's reports
+next to the entries are found and others are not. Its output goes to a log
+file the panel shows. Progress is read from the database rather than the
+child: the sync's `zmine_sync_run` row and the `zmine_sync_change` rows it
+has committed, against the files it found to load. The panel polls every
+two seconds while a sync runs.
 
 ## Structure files
 
@@ -289,9 +302,12 @@ later phase are not implemented.
 | `GET /api/compounds/{id}` | one compound, its definitions, descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
 | `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
-| `GET /api/runs`, `GET /api/runs/{id}` (phase 4) | load and sync history |
-| `GET /api/warnings?...` (phase 4) | warnings |
-| `POST /api/sync`, `GET /api/sync`, `DELETE /api/sync` (phase 4) | start, watch, and cancel the sync job (with `--allow-sync`) |
+| `GET /api/runs?offset=&limit=`, `GET /api/runs/{id}` | load runs, newest first, and one run |
+| `GET /api/syncs?offset=&limit=`, `GET /api/syncs/{id}` | syncs, newest first, and one sync's changes |
+| `GET /api/warnings` | warnings of the current blocks, by code, and the latest |
+| `GET /api/schema` | metadata, tables, sizes, and profiles |
+| `GET /api/sync` | the sync lock, the latest sync, and the job |
+| `POST /api/sync`, `DELETE /api/sync` | start and stop the sync job (403 without `--allow-sync`, 409 when busy or idle) |
 
 Server-sent events for sync progress are an option once the polling
 version works.
@@ -323,8 +339,9 @@ become columns of an entry-level table.
    `scripts/test-serve.sh` covers the parts without the extension and
    `scripts/test-chem-search.sh` (`pixi run test-chem-search`) the
    structure searches through the API.
-4. Operations, read-only; then the sync job, `--allow-sync`, and
-   `zmine sync --progress`.
+4. Done: the operations page, the sync job (`--allow-sync`,
+   `--sync-user`), and the sync lock. Progress comes from the database, so
+   `zmine sync` needed no `--progress`.
 5. Mol*.
 
 Each phase ships with integration tests against the ephemeral PostgreSQL

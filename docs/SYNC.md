@@ -113,6 +113,10 @@ places. `--keep-removed` keeps the entries whose file is gone.
   run goes on with the next file and ends with a non-zero exit code
   (`CLI_CONTRACT.md#output-and-exit-behavior`).
 - Removals are one transaction, done before the loading starts.
+- Only one sync of a schema runs at a time. A sync holds an advisory lock
+  on the schema while it runs; a second one, from the command line or from
+  the operations page of `zmine serve` (`GUI.md`), says so, changes
+  nothing, and exits with code 2. A dry run needs no lock.
 
 ## The record of what changed
 

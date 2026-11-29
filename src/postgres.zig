@@ -1429,6 +1429,18 @@ pub fn storedSourcesAlloc(allocator: std.mem.Allocator, conn: *pg.Conn) ![]Store
 
 /// Start a `zmine sync` log entry and return its id. `unchanged` is known
 /// from the plan; the other counts are written by `finishSync`.
+/// Take the session-level advisory lock that lets one sync of the target
+/// schema run at a time. False when another session holds it.
+pub fn tryLockSync(conn: *pg.Conn) !bool {
+    var row = (try conn.row(sync_lock_sql, .{})) orelse return error.UnexpectedDBMessage;
+    defer row.deinit() catch {};
+    return row.get(bool, 0);
+}
+
+/// The lock `tryLockSync` takes; `zmine serve` asks whether it is held.
+pub const sync_lock_key_sql = "hashtext('zmine sync'), hashtext(current_schema())";
+const sync_lock_sql = "select pg_try_advisory_lock(" ++ sync_lock_key_sql ++ ")";
+
 pub fn beginSync(conn: *pg.Conn, root: []const u8, file_count: usize, unchanged: usize) !i64 {
     var result = try conn.query(
         "insert into zmine_sync_run (root, file_count, unchanged) values ($1, $2, $3) returning sync_id",

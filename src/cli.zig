@@ -79,6 +79,10 @@ pub const ServeRequest = struct {
     max_rows: u32 = 10_000,
     /// The chem schema the compound pages search.
     chem_schema: ?[]const u8 = null,
+    /// The mirror folder a sync started from the page reads.
+    allow_sync: ?[]const u8 = null,
+    /// The role that sync connects as.
+    sync_user: ?[]const u8 = null,
 };
 
 pub const max_serve_rows: u32 = 1_000_000;
@@ -119,6 +123,7 @@ pub const ArgumentFailure = struct {
         survey_requires_manifest,
         invalid_listen_address,
         invalid_max_rows,
+        sync_user_requires_allow_sync,
     },
     value: ?[]const u8 = null,
 };
@@ -519,7 +524,8 @@ fn parseServe(args: []const []const u8) ParseResult {
         const argument = args[index];
         const valued = std.mem.eql(u8, argument, "--listen") or std.mem.eql(u8, argument, "--jobs") or
             std.mem.eql(u8, argument, "--schema") or std.mem.eql(u8, argument, "--max-rows") or
-            std.mem.eql(u8, argument, "--chem-schema");
+            std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
+            std.mem.eql(u8, argument, "--sync-user");
         if (!valued) {
             if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
             return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
@@ -544,14 +550,24 @@ fn parseServe(args: []const []const u8) ParseResult {
             const rows = std.fmt.parseInt(u32, value, 10) catch return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
             if (rows == 0 or rows > max_serve_rows) return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
             request.max_rows = rows;
-        } else if (std.mem.eql(u8, argument, "--chem-schema")) {
-            if (request.chem_schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
-            request.chem_schema = value;
+        } else if (std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
+            std.mem.eql(u8, argument, "--sync-user"))
+        {
+            const field = if (std.mem.eql(u8, argument, "--chem-schema"))
+                &request.chem_schema
+            else if (std.mem.eql(u8, argument, "--allow-sync"))
+                &request.allow_sync
+            else
+                &request.sync_user;
+            if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            field.* = value;
         } else {
             if (request.schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
             request.schema = value;
         }
     }
+    if (request.sync_user != null and request.allow_sync == null)
+        return .{ .failure = .{ .kind = .sync_user_requires_allow_sync } };
     return .{ .command = .{ .serve = request } };
 }
 
@@ -573,6 +589,10 @@ test "argument parser accepts serve" {
     try std.testing.expectEqual(@as(u32, 10_000), plain.max_rows);
     try std.testing.expectEqual(@as(?[]const u8, null), plain.chem_schema);
     try std.testing.expectEqualStrings("chem", parse(&.{ "serve", "--chem-schema", "chem" }).command.serve.chem_schema.?);
+    const syncing = parse(&.{ "serve", "--allow-sync", "/mirror", "--sync-user", "writer" }).command.serve;
+    try std.testing.expectEqualStrings("/mirror", syncing.allow_sync.?);
+    try std.testing.expectEqualStrings("writer", syncing.sync_user.?);
+    try std.testing.expectEqual(.sync_user_requires_allow_sync, parse(&.{ "serve", "--sync-user", "writer" }).failure.kind);
     try std.testing.expectEqual(@as(u32, 500), parse(&.{ "serve", "--max-rows", "500" }).command.serve.max_rows);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "0" }).failure.kind);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "1000001" }).failure.kind);

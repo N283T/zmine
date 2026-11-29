@@ -16,6 +16,9 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+# Paths as zmine records them: absolute and normalized (TMPDIR may end in a
+# slash).
+work=$(cd "$work" && pwd -L)
 
 zig build
 zmine=$root/zig-out/bin/zmine
@@ -41,7 +44,14 @@ for name in "$schema" "$chem"; do
     q "grant select on all tables in schema $name to zmine_reader"
 done
 
+# A mirror for the sync job: two of the loaded entries, at new paths.
+mirror=$work/mirror
+mkdir -p "$mirror/cr" "$mirror/ub"
+cp tests/fixtures/pdb/1crn.cif.gz "$mirror/cr/"
+cp tests/fixtures/pdb/1ubq.cif.gz "$mirror/ub/"
+
 PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 --chem-schema "$chem" \
+    --allow-sync "$mirror" --sync-user "$PGUSER" \
     >"$work/stdout.txt" 2>"$work/stderr.txt" &
 server_pid=$!
 for _ in $(seq 100); do
@@ -213,6 +223,50 @@ has '"code":"bad_smiles"'
 # Entry search by component, which the compound page links to.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "chem_comp.id", "operator": "exact_match", "value": "ala"}}') == 200 ]] || fail
 has "\"total\":$ala_entries"
+
+# Operations: load runs, warnings, and the schema.
+runs=$(q "select count(*) from $schema.zmine_import_run")
+[[ $(get '/api/runs?limit=2') == 200 ]] || fail
+has "\"total\":$runs,\"runs\":[{\"run_id\":$runs,"
+[[ $(body | grep -o '"run_id":' | wc -l | tr -d ' ') == 2 ]] || fail
+[[ $(get /api/runs/1) == 200 ]] || fail
+has '"run":{'
+has '"profile_name":"core-summary-v6"'
+has '"block_count":1,"blocks":[{"block_name":"1CRN","current":true}]'
+[[ $(get /api/runs/999) == 404 ]] || fail
+[[ $(get /api/runs/x) == 404 ]] || fail
+[[ $(get /api/warnings) == 200 ]] || fail
+has '"by_code":'
+[[ $(get /api/schema) == 200 ]] || fail
+has "\"schema\":\"$schema\""
+has '"layout":"entry"'
+has '{"name":"zmine_block","view":false,'
+
+# The sync job: the page starts `zmine sync` of the mirror as the writing
+# role, reports it, and records it as the command line does.
+[[ $(get /api/sync) == 200 ]] || fail
+has '"allowed":true'
+has '"lock_held":false,"latest":null'
+has "\"job\":{\"state\":\"idle\",\"root\":\"$mirror\""
+[[ $(curl -sS -o "$work/body" -w '%{http_code}' -X DELETE "$base/api/sync") == 409 ]] || fail
+[[ $(post /api/sync '{}') == 202 ]] || fail
+for _ in $(seq 300); do
+    get /api/sync >/dev/null
+    if grep -qF '"state":"finished"' "$work/body"; then break; fi
+    sleep 0.1
+done
+has '"state":"finished"'
+has '"exit_code":0'
+has 'This sync is recorded as sync 1.'
+has '"logged":2,"removed":0,"sync_id":1,'
+[[ $(get /api/syncs) == 200 ]] || fail
+has '"total":1'
+has "\"root\":\"$mirror\""
+[[ $(get /api/syncs/1) == 200 ]] || fail
+has '"logged":{"updated":2}'
+has "\"source_path\":\"$mirror/cr/1crn.cif.gz\""
+[[ $(get /api/syncs/2) == 404 ]] || fail
+[[ $(q "select source_path from $schema.zmine_block_source where pdbid = '1crn'") == "$mirror/cr/1crn.cif.gz" ]] || fail
 
 # Requests in parallel, more than there are workers.
 for i in $(seq 8); do
