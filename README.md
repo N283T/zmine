@@ -103,7 +103,7 @@ load every category.
 
 - `/Users/nagaet/pdb-mine-builder` — reference Python implementation
 - `/Users/nagaet/ghq/github.com/N283T/zbiokit-projects` — ZBioKit planning
-- `/Users/nagaet/ghq/github.com/N283T/pg.zig` — PostgreSQL client candidate
+- `/Users/nagaet/ghq/github.com/N283T/pg.zig` — upstream of the client vendored in `src/pg/`
 - `/Users/nagaet/ghq/github.com/N283T/zsasa` — mature ZBioKit reference
 
 ## Development quick start

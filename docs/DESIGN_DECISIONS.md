@@ -17,6 +17,14 @@ The focused spike verified:
   input; and
 - reuse of the connection after rollback.
 
+On 2026-11-29 the client was vendored into `src/pg/`, copied from
+`N283T/pg.zig` at `e41ad975e51ef7d3c24a6b4531e01c0d1d94e705`, and trimmed to
+what zmine uses: `Pool`, `Listener`, metrics, URI parsing, and TLS were
+removed, and `buffer.zig` was folded in, so zmine has no package dependency
+for PostgreSQL. The `N283T/pg.zig` fork is left unchanged. Remote servers that
+require TLS are reached through an SSH tunnel; native TLS, if needed later,
+should use `std.crypto.tls.Client`. `src/pg/README.md` lists the changes.
+
 This selects the initial implementation transport, not an irrevocable public
 dependency. TLS/authentication targets and long-term maintenance are reviewed
 again before release targets are stabilized.
@@ -226,7 +234,7 @@ chemistry.
 
 Initial decision: Zig 0.16.0 was the development baseline, matching the installed
 toolchain and `zsasa`. On 2026-11-26 the baseline moved to Zig 0.17.1, together
-with the `N283T/pg.zig` fork that zmine depends on. macOS ARM64 and Linux x86-64 are represented in the Pixi
+with the `N283T/pg.zig` fork that zmine then depended on. macOS ARM64 and Linux x86-64 are represented in the Pixi
 lock. Public binary release targets remain undecided.
 
 Choose the Zig version deliberately and align it with sibling ZBioKit projects

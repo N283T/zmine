@@ -4,10 +4,6 @@
     .fingerprint = 0x3dac03fca3bb1ffa,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
-        .pg = .{
-            .url = "git+https://github.com/N283T/pg.zig#e41ad975e51ef7d3c24a6b4531e01c0d1d94e705",
-            .hash = "pg-0.2.0-Wp_7gZSiCQDe7fxsfjfr__ZzjIVobxUiEufG25Cy4WM5",
-        },
         .zchem = .{
             .path = "../zchem",
         },
