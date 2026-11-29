@@ -226,6 +226,74 @@ function results(data, ms, rerun) {
 
 // ---- Entry -----------------------------------------------------------------
 
+// The vendored Mol* (web/vendor/molstar/README.md), loaded the first time a
+// structure is shown.
+const molstarBase = "/vendor/molstar-5.13.1/";
+let molstarLoading = null;
+let currentViewer = null;
+
+function loadMolstar() {
+  if (!molstarLoading) {
+    molstarLoading = new Promise((resolve, reject) => {
+      document.head.append(h("link", { rel: "stylesheet", href: molstarBase + "molstar.css" }));
+      const script = h("script", { src: molstarBase + "molstar.js" });
+      script.addEventListener("load", () => resolve(window.molstar));
+      script.addEventListener("error", () => { molstarLoading = null; reject(new Error("Mol* could not be loaded")); });
+      document.head.append(script);
+    });
+  }
+  return molstarLoading;
+}
+
+function disposeViewer() {
+  if (currentViewer) {
+    try { currentViewer.plugin.dispose(); } catch { /* already gone */ }
+    currentViewer = null;
+  }
+}
+
+function structureSection(entry) {
+  const box = h("div", {});
+  if (!entry.source || !entry.source.source_path) {
+    box.append(h("p", { class: "muted" }, "The file this entry was loaded from is not recorded."));
+    return box;
+  }
+  const button = h("button", {
+    type: "button",
+    onclick: async () => {
+      button.disabled = true;
+      button.textContent = "Loading Mol*…";
+      const host = h("div", { class: "viewer" });
+      try {
+        const molstar = await loadMolstar();
+        box.replaceChildren(host);
+        disposeViewer();
+        currentViewer = await molstar.Viewer.create(host, {
+          layoutIsExpanded: false,
+          layoutShowControls: false,
+          layoutShowRemoteState: false,
+          layoutShowSequence: true,
+          layoutShowLog: false,
+          layoutShowLeftPanel: false,
+          viewportShowExpand: true,
+          viewportShowSelectionMode: false,
+          viewportShowAnimation: false,
+          collapseLeftPanel: true,
+          pdbProvider: "rcsb",
+          emdbProvider: "rcsb",
+        });
+        await currentViewer.loadStructureFromUrl(
+          `/api/entries/${encodeURIComponent(entry.pdbid)}/file`, "mmcif", false, { label: entry.pdbid.toUpperCase() });
+      } catch (error) {
+        box.replaceChildren(h("p", { class: "error" }, String(error.message || error)));
+      }
+    },
+  }, "Show 3D structure");
+  box.append(h("div", { class: "sql-bar" }, button,
+    h("a", { href: `/api/entries/${encodeURIComponent(entry.pdbid)}/file`, download: "" }, "Download the mmCIF file")));
+  return box;
+}
+
 function stat(label, v) {
   return h("div", { class: "stat" }, h("div", { class: "k" }, label), h("div", { class: "v" }, value(v)));
 }
@@ -256,6 +324,8 @@ async function renderEntry(id) {
       stat("Chains", entry.chains.length),
       stat("Assemblies", entry.assemblies.length),
       stat("Import warnings", entry.warning_count)),
+    h("h2", {}, "Structure"),
+    structureSection(entry),
     h("h2", {}, "Entities"),
     table(entry.entities, [
       ["entity_id", "Entity"], ["type", "Type"], ["sequence_length", "Length", true],
@@ -890,6 +960,7 @@ function isNumeric(type) {
 // ---- Routing ---------------------------------------------------------------
 
 function route() {
+  disposeViewer();
   const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   document.title = "zmine";
   const section = parts[0] === "sql" ? "sql"

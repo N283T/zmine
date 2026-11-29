@@ -268,6 +268,25 @@ has "\"source_path\":\"$mirror/cr/1crn.cif.gz\""
 [[ $(get /api/syncs/2) == 404 ]] || fail
 [[ $(q "select source_path from $schema.zmine_block_source where pdbid = '1crn'") == "$mirror/cr/1crn.cif.gz" ]] || fail
 
+# The file an entry was loaded from, sent as stored: gzip with
+# Content-Encoding, which a browser undoes.
+[[ $(curl -sS -o "$work/raw" -D "$work/headers" -w '%{http_code}' "$base/api/entries/5PTI/file") == 200 ]] || fail
+grep -qi '^content-encoding: gzip' "$work/headers" || fail
+grep -qi '^content-disposition: inline; filename="5pti.cif"' "$work/headers" || fail
+cmp -s "$work/raw" tests/fixtures/pdb/5pti.cif.gz || fail
+[[ $(curl -sS --compressed -o "$work/plain" -w '%{http_code}' "$base/api/entries/5pti/file") == 200 ]] || fail
+gzip -dc tests/fixtures/pdb/5pti.cif.gz | cmp -s - "$work/plain" || fail
+[[ $(get /api/entries/9xyz/file) == 404 ]] || fail
+# After the sync, 1crn was loaded from the mirror; once that file is gone
+# there is nothing to send.
+rm "$mirror/cr/1crn.cif.gz"
+[[ $(get /api/entries/1crn/file) == 404 ]] || fail
+has '"code":"file_gone"'
+# The vendored Mol*, which a browser may keep.
+[[ $(curl -sS -o "$work/molstar.js" -D "$work/headers" -w '%{http_code}' "$base/vendor/molstar-5.13.1/molstar.js") == 200 ]] || fail
+grep -qi '^cache-control: public, max-age=31536000, immutable' "$work/headers" || fail
+cmp -s "$work/molstar.js" web/vendor/molstar/molstar.js || fail
+
 # Requests in parallel, more than there are workers.
 for i in $(seq 8); do
     curl -sS -o "$work/parallel.$i" -H 'content-type: application/json' --data '{}' "$base/api/entries/search" &
