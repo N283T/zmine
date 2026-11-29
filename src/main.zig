@@ -9,6 +9,7 @@ const cancel = @import("cancel.zig");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
 const survey = @import("survey.zig");
+const serve = @import("serve.zig");
 const sync = @import("sync.zig");
 const profile = zmine.profile;
 const Selection = zmine.category.Selection;
@@ -31,6 +32,7 @@ const usage =
     \\  zmine sync DIR [--dry-run] [--json] [--jobs N] [--schema NAME]
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
     \\      [--allow-many-removals]
+    \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -59,6 +61,9 @@ const usage =
     \\                   mirror of the current or the beta archive: add new entries,
     \\                   load changed files again, and remove entries whose file is
     \\                   gone. --dry-run only reports what would change
+    \\  serve            Serve the browser front end and its JSON API over one entry
+    \\                   schema, read only, on --listen (default 127.0.0.1:8080);
+    \\                   --jobs requests at a time, each with its own connection
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -133,7 +138,48 @@ pub fn main(init: std.process.Init) !u8 {
         .import_sifts => |request| runImportSifts(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
         .sync => |request| runSync(init, request),
+        .serve => |request| runServe(init, request),
     };
+}
+
+/// Serve the API and the front end until stopped (docs/GUI.md). The first
+/// line on stdout is the address listened on, once the server accepts
+/// connections.
+fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
+    const what = request.schema orelse "the current schema";
+    const connection = connectionOptions(init, what) catch |err| {
+        try writeDatabaseFailure(init.io, what, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var auth = connection.auth;
+    auth.application_name = "zmine serve";
+    var stdout_buffer: [256]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
+    serve.run(init.gpa, init.io, .{
+        .address = request.address,
+        .schema = request.schema,
+        .workers = request.jobs,
+        .connect = connection.connect,
+        .auth = auth,
+    }, &stdout.interface) catch |err| {
+        const message: ?[]const u8 = switch (err) {
+            error.NotZmineSchema => "is not a zmine schema",
+            error.UnsupportedSchemaVersion => "has a schema version this zmine does not serve; rebuild it",
+            error.NotEntryLayout => "is a chem layout; serve needs an entry schema",
+            error.InvalidSchemaMetadata => "has invalid zmine metadata",
+            error.AddressInUse => "cannot be served: the listen address is in use",
+            else => null,
+        };
+        if (message) |text| {
+            var buffer: [512]u8 = undefined;
+            try writeStderr(init.io, try std.fmt.bufPrint(&buffer, "error: {s} {s}\n", .{ what, text }));
+            return if (err == error.AddressInUse) Exit.usage_error else Exit.database_error;
+        }
+        try writeDatabaseFailure(init.io, what, err, null);
+        return Exit.database_error;
+    };
+    return Exit.success;
 }
 
 /// Connect, create the schema like `load` does, and hand over to `sync.zig`.
@@ -1307,6 +1353,11 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .plus_requires_load => "error: --plus is only valid with load\n",
         .validation_requires_load => "error: --validation is only valid with load\n",
         .survey_requires_manifest => "error: survey requires --manifest FILE and takes no path\n",
+        .invalid_listen_address => try std.fmt.bufPrint(
+            &buffer,
+            "error: invalid --listen value '{s}' (expected ADDRESS:PORT, such as 127.0.0.1:8080 or [::1]:8080)\n",
+            .{failure.value.?},
+        ),
     };
     try writeStderr(io, message);
 }
@@ -1479,6 +1530,7 @@ test {
     _ = input;
     _ = batch;
     _ = sync;
+    _ = serve;
     _ = profile;
     _ = survey;
 }

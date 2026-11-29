@@ -30,6 +30,13 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    // The front end of `zmine serve`, embedded in the executable.
+    const web_mod = b.createModule(.{
+        .root_source_file = b.path("web/assets.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const options = b.addOptions();
     options.addOption([]const u8, "version", version);
 
@@ -42,6 +49,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "zmine", .module = mod },
                 .{ .name = "pg", .module = pg_mod },
+                .{ .name = "web", .module = web_mod },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),

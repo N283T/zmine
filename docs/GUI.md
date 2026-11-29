@@ -1,8 +1,8 @@
 # GUI
 
-Status: design, agreed with the owner on 2026-11-29. Nothing here is
-implemented yet, and the HTTP API below is not a stable public interface
-until the first phase ships.
+Status: designed with the owner on 2026-11-29. Phase 1 (the server, entry
+search, and entry pages) is implemented; the later phases are not. The HTTP
+API is not a stable public interface.
 
 This is goal 4 of the project. It waited until the database layer was
 settled; schema version 26 is the starting point.
@@ -55,13 +55,20 @@ enough.
 
 `zmine serve` holds two kinds of connection.
 
-- **Read connections** (`--read-url`, default the ordinary connection
-  settings) serve every page and the SQL console. They should use a role
-  with `SELECT` only on the zmine schemas; `POSTGRES_LIFECYCLE.md` will give
-  the statements to create it. Every request runs in a `BEGIN READ ONLY`
-  transaction with a `statement_timeout`. The role, not the transaction mode,
-  is the guard for the SQL console, because a session can change its own
-  transaction settings.
+- **Read connections** use the ordinary `PG*` connection variables. They
+  should be a role with `SELECT` only on the schema, for example
+
+  ```sql
+  create role zmine_reader login;
+  grant usage on schema pdb to zmine_reader;
+  grant select on all tables in schema pdb to zmine_reader;
+  ```
+
+  and `PGUSER=zmine_reader zmine serve --schema pdb`. Each connection sets
+  `default_transaction_read_only` and a 30-second `statement_timeout`. The
+  role, not the transaction mode, is the guard for the SQL console, because
+  a session can change its own transaction settings. The sync job of phase 4
+  will need a second, writing connection; how it is given is decided then.
 - **The sync job** runs `zmine sync` as a child process of the same
   executable, with the ordinary write connection. A child keeps a long load
   out of the server's address space, reuses the CLI's cancellation and exit
@@ -69,26 +76,29 @@ enough.
   from the page sends the child `SIGINT`, which stops at an input boundary
   (`CLI_CONTRACT.md`).
 
-The vendored client (`src/pg/`) opens one connection per `Conn`; the server
-keeps a small fixed pool of read connections (`--pool N`, default 4).
+The vendored client (`src/pg/`) opens one connection per `Conn`. The server
+runs `--jobs N` workers (default 4), each with its own connection; a worker
+accepts an HTTP connection, answers one request, and closes it, so that an
+idle browser connection never holds a worker. A worker whose connection
+fails opens a new one for its next request.
 
 ## Schemas
 
 A database can hold several zmine schemas: entry layouts and a chem layout
 (`POSTGRES_LIFECYCLE.md#layouts`). `zmine serve --schema NAME` names the
-entry schema the pages use and `--chem-schema NAME` the chem schema; either
-may be omitted, and the pages that need it are then hidden. The server reads
-`zmine_schema_metadata` at start and refuses a schema whose version it does
-not support, as `load` does.
+entry schema the pages use; phase 3 adds `--chem-schema NAME` for the chem
+schema, and the pages that need it are hidden without it. The server reads
+`zmine_schema_metadata` at start and refuses a schema that is not a zmine
+entry schema of the current version.
 
 ## Pages
 
 ### Entry search and detail
 
-- Search by PDB ID (either form, through `zmine_pdbid`), by title and
-  keyword text, and by filters over the summaries: experimental method,
-  resolution, release date, number of chains, entities, and assemblies,
-  polymer types, and presence of ligands. The result is a paged table.
+- Search modelled on the RCSB PDB advanced search (decided with the owner
+  on 2026-11-29): conditions on attributes, combined with all or any, each
+  negatable; see "Entry search" below. The result is a paged, sortable
+  table of PDB ID, title, method, resolution, and initial release date.
 - The entry page shows the summaries (`zmine_atom_site_summary`,
   `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`,
   and the views over category tables that exist), the block's provenance
@@ -97,9 +107,60 @@ not support, as `load` does.
   table.
 - Mol* shows the source file (see "Structure files").
 
-Which filters come first is to be settled with the owner while building
-phase 1; they decide which indexes the summary tables need, which is the
-reason for building this page before the others.
+A PDB ID typed in the header opens its entry page directly. Each category
+page lists the key columns first and hides columns with no value in any
+row unless asked.
+
+### Entry search
+
+`POST /api/entries/search` takes a query in the shape of the RCSB Search
+API, a tree of `group` nodes over `terminal` nodes:
+
+```json
+{
+  "query": {"type": "group", "logical_operator": "and", "nodes": [
+    {"type": "terminal", "attribute": "exptl.method", "operator": "exact_match", "value": "X-RAY DIFFRACTION"},
+    {"type": "terminal", "attribute": "zmine.resolution", "operator": "less_or_equal", "value": "2.0"},
+    {"type": "terminal", "attribute": "pdbx_entity_nonpoly.comp_id", "operator": "exact_match", "value": "HEM", "negation": true}
+  ]},
+  "sort": {"attribute": "zmine.initial_release_date", "direction": "desc"},
+  "offset": 0,
+  "limit": 25
+}
+```
+
+and answers `{"total": N, "entries": [...]}`. Without `query` every entry
+matches. A terminal matches an entry when any of the entry's values of the
+attribute satisfies it, as RCSB does for multi-valued attributes. Values are
+strings and bound as parameters; nothing the client sends becomes SQL text.
+A query has at most 64 nodes and 8 levels; `limit` is at most 100.
+
+The attributes, listed with their operators by `GET /api/attributes`, are
+mmCIF items named `category.item` and values zmine derives, named `zmine.*`:
+
+| Attribute | Kind | Value |
+| --- | --- | --- |
+| `pdbid` | keyword | either form of the PDB ID |
+| `struct.title` | text | |
+| `struct_keywords.pdbx_keywords`, `struct_keywords.text` | text | |
+| `exptl.method` | keyword | one per method |
+| `zmine.resolution` | number | the least of `refine.ls_d_res_high` and `em_3d_reconstruction.resolution` |
+| `zmine.initial_release_date` | date | the earliest `pdbx_audit_revision_history.revision_date` |
+| `entity_poly.type` | keyword | one per polymer entity |
+| `pdbx_entity_nonpoly.comp_id` | keyword | one per non-polymer entity |
+| `zmine.entity_count`, `zmine.polymer_entity_count`, `zmine.chain_count`, `zmine.assembly_count`, `zmine.model_count`, `zmine.atom_site_count` | number | from the summary tables |
+
+Text operators are `contains_phrase` (case-insensitive, `%` and `_` taken
+literally) and `exact_match` (case-insensitive); keywords take
+`exact_match`; numbers and dates take `equals`, `less`, `less_or_equal`,
+`greater`, and `greater_or_equal`; every attribute takes `exists`. An
+attribute whose categories the schema did not load is listed as unavailable
+and refused in a query. The attribute table is in `src/serve/search.zig`;
+adding an attribute is adding a row.
+
+Each condition is an `exists` subquery on the attribute's table, keyed by
+`pdbid`, so no new index or schema change was needed. The speed on a
+full-mirror database is in "Observations" below.
 
 ### SQL console
 
@@ -147,31 +208,38 @@ needed to build zmine.
 ## HTTP API
 
 JSON throughout, deterministic field order, errors as
-`{"error": {"code": ..., "message": ...}}` with a matching status. A first
-outline:
+`{"error": {"code": ..., "message": ..., "subject": ...}}` with a matching
+status: 400 for a refused query, 404 for an unknown entry, category, or
+path, 405 for a wrong method, 500 when PostgreSQL refuses a statement, and
+503 for a statement timeout or an unreachable database. Rows marked with a
+later phase are not implemented.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /` and static paths | the front end |
-| `GET /api/info` | zmine version, schema names, versions, layouts, features present (zchem, sync) |
-| `GET /api/entries?...` | search, paged |
-| `GET /api/entries/{pdbid}` | summaries and provenance |
-| `GET /api/entries/{pdbid}/categories/{name}` | one category's rows for the entry |
-| `GET /api/entries/{pdbid}/file` | the source file |
-| `POST /api/sql` | run one read-only statement; `Accept: text/csv` streams CSV |
-| `GET /api/compounds?...` | name and ID search; `smiles=`, `smarts=`, `similar=` with zchem |
-| `GET /api/compounds/{id}/entries` | entries containing a component |
-| `GET /api/runs`, `GET /api/runs/{id}` | load and sync history |
-| `GET /api/warnings?...` | warnings |
-| `POST /api/sync`, `GET /api/sync`, `DELETE /api/sync` | start, watch, and cancel the sync job (with `--allow-sync`) |
+| `GET /api/info` | zmine version, schema, schema version, layout, loaded categories, entry count |
+| `GET /api/attributes` | the search attributes, their kinds and operators, and whether they are available |
+| `POST /api/entries/search` | search, paged (see "Entry search") |
+| `GET /api/entries/{pdbid}` | overview, summaries, provenance, warning count, and the categories with rows |
+| `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
+| `GET /api/entries/{pdbid}/file` (phase 5) | the source file |
+| `POST /api/sql` (phase 2) | run one read-only statement; `Accept: text/csv` streams CSV |
+| `GET /api/compounds?...` (phase 3) | name and ID search; `smiles=`, `smarts=`, `similar=` with zchem |
+| `GET /api/compounds/{id}/entries` (phase 3) | entries containing a component |
+| `GET /api/runs`, `GET /api/runs/{id}` (phase 4) | load and sync history |
+| `GET /api/warnings?...` (phase 4) | warnings |
+| `POST /api/sync`, `GET /api/sync`, `DELETE /api/sync` (phase 4) | start, watch, and cancel the sync job (with `--allow-sync`) |
 
 Server-sent events for sync progress are an option once the polling
 version works.
 
 ## Phases
 
-1. `zmine serve` skeleton: HTTP server on `std.http.Server`, read pool,
-   static front end, `/api/info`, entry search and detail without Mol*.
+1. Done: `zmine serve` on `std.http.Server`, the workers, the embedded
+   front end, `/api/info`, entry search, and entry and category pages
+   without Mol*. `scripts/test-serve.sh` (part of `pixi run
+   test-integration`) loads the fixtures, serves them as a read-only role,
+   and checks every endpoint against the database.
 2. SQL console and the read-only role documentation.
 3. Compound search.
 4. Operations, read-only; then the sync job, `--allow-sync`, and

@@ -19,6 +19,7 @@ zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
+zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -193,6 +194,21 @@ described in [`SYNC.md`](SYNC.md). The exit code is 0 when every file
 loaded, 2 when the removal limit stopped the run, 3 when `DIR` has no entry
 files or cannot be read, and otherwise that of the most severe failed file
 (the order is 1, 5, 4, 3), or 130/143 when it was cancelled.
+
+## Serve
+
+`serve` serves the browser front end and its JSON API over one entry
+schema, `--schema NAME` or the connection's current schema, until the
+process is stopped. It listens on `--listen ADDRESS:PORT`, by default
+`127.0.0.1:8080`; an IPv6 address is written in brackets, and port 0 takes
+any free port. `--jobs N` (1 to 32, default 4) requests are answered at a
+time, each by a worker with its own connection. Before listening it checks
+that the schema is a zmine entry schema of the current version; once it
+listens, the first line on standard output is the address, with the port
+resolved. Every connection's transactions are read only and stopped after
+30 seconds. The pages and the API are described in [`GUI.md`](GUI.md).
+The exit code is 2 for an invalid or occupied address and 5 when the
+schema cannot be served.
 
 ## Survey
 

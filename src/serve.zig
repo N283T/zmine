@@ -1,0 +1,614 @@
+//! `zmine serve`: a read-only HTTP/JSON API over one entry schema and the
+//! browser front end that uses it (docs/GUI.md).
+//!
+//! Each of a fixed number of worker threads owns one PostgreSQL connection
+//! and serves one HTTP request at a time: it accepts a connection, answers
+//! one request, and closes it. Every connection's transactions are read
+//! only and bounded by a statement timeout; the database role is what keeps
+//! a client from writing (docs/GUI.md#connections-and-roles).
+//!
+//! Every response body that holds data is built by PostgreSQL as JSON text,
+//! so that column types known only at run time need no handling here.
+
+const std = @import("std");
+const pg = @import("pg");
+const zmine = @import("zmine");
+const web = @import("web");
+const build_options = @import("build_options");
+const search = @import("serve/search.zig");
+const catalog = zmine.catalog;
+const Selection = zmine.category.Selection;
+
+pub const default_port: u16 = 8080;
+pub const default_workers: usize = 4;
+pub const max_workers: usize = 32;
+const statement_timeout = "30s";
+const max_body_bytes = 64 * 1024;
+const default_category_rows = 1000;
+const max_category_rows = 100_000;
+
+pub const Options = struct {
+    address: std.Io.net.IpAddress,
+    schema: ?[]const u8,
+    workers: usize,
+    connect: pg.Conn.Opts,
+    auth: pg.Conn.AuthOpts,
+};
+
+/// What every worker shares, fixed at start.
+const State = struct {
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    options: Options,
+    selection: Selection,
+    /// `/api/info`.
+    info_json: []const u8,
+    /// `/api/attributes`.
+    attributes_json: []const u8,
+    /// The entry detail query; `$1` is the requested ID.
+    entry_sql: []const u8,
+    server: *std.Io.net.Server,
+};
+
+pub const StartError = error{
+    NotZmineSchema,
+    UnsupportedSchemaVersion,
+    NotEntryLayout,
+    InvalidSchemaMetadata,
+};
+
+/// Serve until the process is stopped. Errors before listening are
+/// returned; the caller reports them. `ready` receives the address once the
+/// server listens, with the port resolved when 0 was asked for.
+pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.Writer) !void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var conn = try openConnection(gpa, options);
+    var conn_owned = true;
+    defer if (conn_owned) conn.deinit();
+    const metadata = try readMetadata(arena, &conn);
+
+    var info: std.Io.Writer.Allocating = .init(arena);
+    {
+        var stringify: std.json.Stringify = .{ .writer = &info.writer };
+        try stringify.beginObject();
+        try stringify.objectField("zmine_version");
+        try stringify.write(build_options.version);
+        try stringify.objectField("schema");
+        try stringify.write(options.schema);
+        try stringify.objectField("schema_version");
+        try stringify.write(metadata.version);
+        try stringify.objectField("layout");
+        try stringify.write("entry");
+        try stringify.objectField("categories");
+        try stringify.beginArray();
+        const names = try metadata.selection.namesAlloc(arena);
+        for (names) |name| try stringify.write(name);
+        try stringify.endArray();
+        try stringify.objectField("entries");
+        try stringify.write(metadata.entries);
+        try stringify.endObject();
+    }
+    var attributes: std.Io.Writer.Allocating = .init(arena);
+    try search.writeAttributes(&attributes.writer, &metadata.selection);
+
+    var server = try options.address.listen(io, .{ .reuse_address = true });
+    defer server.deinit(io);
+
+    var state: State = .{
+        .io = io,
+        .gpa = gpa,
+        .options = options,
+        .selection = metadata.selection,
+        .info_json = info.written(),
+        .attributes_json = attributes.written(),
+        .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
+        .server = &server,
+    };
+
+    try ready.print("{f}\n", .{server.socket.address});
+    try ready.flush();
+
+    const threads = try gpa.alloc(std.Thread, options.workers - 1);
+    defer gpa.free(threads);
+    var spawned: usize = 0;
+    defer for (threads[0..spawned]) |thread| thread.join();
+    for (threads) |*thread| {
+        thread.* = try std.Thread.spawn(.{}, workerMain, .{ &state, @as(?pg.Conn, null) });
+        spawned += 1;
+    }
+    // This thread is a worker too, with the connection that checked the schema.
+    conn_owned = false;
+    workerMain(&state, conn);
+}
+
+fn openConnection(gpa: std.mem.Allocator, options: Options) !pg.Conn {
+    var conn = try pg.Conn.openAndAuth(gpa, options.connect, options.auth);
+    errdefer conn.deinit();
+    if (options.schema) |name| {
+        var statement: []u8 = undefined;
+        {
+            var result = try conn.query("select pg_catalog.format('set search_path to %I', $1::text)", .{name});
+            defer result.deinit();
+            const row = (try result.next()) orelse return error.NotZmineSchema;
+            statement = try gpa.dupe(u8, try row.get([]const u8, 0));
+            try result.drain();
+        }
+        defer gpa.free(statement);
+        _ = try conn.exec(statement, .{});
+    }
+    _ = try conn.exec("set default_transaction_read_only = on", .{});
+    _ = try conn.exec("set statement_timeout = '" ++ statement_timeout ++ "'", .{});
+    return conn;
+}
+
+const Metadata = struct {
+    version: i64,
+    selection: Selection,
+    entries: i64,
+};
+
+fn readMetadata(arena: std.mem.Allocator, conn: *pg.Conn) !Metadata {
+    const exists = try conn.row("select to_regclass('zmine_schema_metadata') is not null", .{});
+    if (exists) |found| {
+        var row = found;
+        defer row.deinit() catch {};
+        if (!try row.get(bool, 0)) return error.NotZmineSchema;
+    } else return error.NotZmineSchema;
+
+    var result = try conn.query(
+        "select schema_version, layout, categories from zmine_schema_metadata where schema_key = 'zmine'",
+        .{},
+    );
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.InvalidSchemaMetadata;
+    const version = try row.get(i64, 0);
+    const layout = try arena.dupe(u8, try row.get([]const u8, 1));
+    const categories = try arena.dupe(u8, try row.get([]const u8, 2));
+    try result.drain();
+    if (version != zmine.postgres.schema_version) return error.UnsupportedSchemaVersion;
+    if (!std.mem.eql(u8, layout, "entry")) return error.NotEntryLayout;
+
+    var selection: Selection = .none;
+    if (categories.len != 0) {
+        var names = std.mem.splitScalar(u8, categories, ',');
+        while (names.next()) |name| selection.add(name) catch return error.InvalidSchemaMetadata;
+    }
+
+    var count = (try conn.row("select count(*) from zmine_block", .{})).?;
+    defer count.deinit() catch {};
+    return .{ .version = version, .selection = selection, .entries = try count.get(i64, 0) };
+}
+
+/// The entry detail document: block, source, the overview columns, the
+/// summaries, the current run's warning count, and the selected categories
+/// with rows for the entry.
+fn entrySqlAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const u8 {
+    var sql: std.Io.Writer.Allocating = .init(arena);
+    const writer = &sql.writer;
+    try writer.writeAll(
+        \\select json_build_object(
+        \\    'pdbid', b.pdbid,
+        \\    'block_name', b.block_name,
+        \\    'extended_pdbid', b.extended_pdbid,
+        \\    'source', (select to_jsonb(s) - 'pdbid' - 'extended_pdbid' - 'block_name' from zmine_block_source s where s.pdbid = b.pdbid),
+        \\    'overview', (select row_to_json(o) from (select b.pdbid
+    );
+    try search.writeResultColumns(writer, selection);
+    try writer.writeAll(
+        \\
+        \\    ) o),
+        \\    'atom_site', (select to_jsonb(x) - 'pdbid' from zmine_atom_site_summary x where x.pdbid = b.pdbid),
+        \\    'elements', (select coalesce(json_agg(json_build_object('type_symbol', x.type_symbol, 'atom_count', x.atom_count) order by x.type_symbol), '[]'::json)
+        \\        from zmine_atom_site_element x where x.pdbid = b.pdbid),
+        \\    'entities', (select coalesce(json_agg(to_jsonb(x) - 'pdbid' order by length(x.entity_id), x.entity_id), '[]'::json)
+        \\        from zmine_entity_summary x where x.pdbid = b.pdbid),
+        \\    'chains', (select coalesce(json_agg(to_jsonb(x) - 'pdbid' order by length(x.label_asym_id), x.label_asym_id), '[]'::json)
+        \\        from zmine_chain_summary x where x.pdbid = b.pdbid),
+        \\    'assemblies', (select coalesce(json_agg(
+        \\            to_jsonb(x) - 'pdbid' || jsonb_build_object('entities', (
+        \\                select coalesce(jsonb_agg(jsonb_build_object('entity_id', e.entity_id, 'copy_count', e.copy_count)
+        \\                    order by length(e.entity_id), e.entity_id), '[]'::jsonb)
+        \\                from zmine_assembly_entity e where e.pdbid = x.pdbid and e.assembly_id = x.assembly_id))
+        \\            order by length(x.assembly_id), x.assembly_id), '[]'::json)
+        \\        from zmine_assembly_summary x where x.pdbid = b.pdbid),
+        \\    'warning_count', (select count(*) from zmine_import_warning w where w.run_id = b.current_run_id and w.pdbid = b.pdbid),
+        \\    'categories', (select coalesce(json_agg(json_build_object('name', c.name, 'rows', c.n) order by c.name), '[]'::json) from (
+    );
+    var iterator = selection.included.iterator(.{});
+    var first = true;
+    while (iterator.next()) |index| {
+        const name = catalog.categories[index].name;
+        try writer.print("\n        {s}select '{s}' as name, (select count(*) from \"{s}\" x where x.pdbid = b.pdbid) as n", .{
+            if (first) "" else "union all ",
+            name,
+            name,
+        });
+        first = false;
+    }
+    if (first) try writer.writeAll("\n        select null::text as name, 0::bigint as n");
+    try writer.writeAll(
+        \\
+        \\    ) c where c.n > 0)
+        \\)::text
+        \\from zmine_block b
+        \\where b.pdbid = zmine_pdbid($1::text)
+    );
+    return sql.written();
+}
+
+/// The rows of one category for one entry, ordered by the category key,
+/// with the key columns first.
+fn categorySqlAlloc(arena: std.mem.Allocator, category: *const catalog.Category, limit: usize) ![]const u8 {
+    const order = try arena.alloc(usize, category.items.len);
+    var count: usize = 0;
+    for (category.keys) |column| {
+        order[count] = category.findColumn(column).?;
+        count += 1;
+    }
+    for (category.items, 0..) |_, index| {
+        if (std.mem.indexOfScalar(usize, order[0..count], index) == null) {
+            order[count] = index;
+            count += 1;
+        }
+    }
+
+    var sql: std.Io.Writer.Allocating = .init(arena);
+    const writer = &sql.writer;
+    try writer.print("with r as (select * from \"{s}\" x where x.pdbid = zmine_pdbid($1::text))\n", .{category.name});
+    try writer.print("select json_build_object('category', '{s}', 'total', (select count(*) from r), 'keys', json_build_array(", .{category.name});
+    for (category.keys, 0..) |column, index| {
+        try writer.print("{s}'{s}'", .{ if (index == 0) "" else ", ", category.items[category.findColumn(column).?].storedColumn() });
+    }
+    try writer.writeAll("), 'columns', json_build_array(");
+    for (order, 0..) |item, index| {
+        try writer.print("{s}'{s}'", .{ if (index == 0) "" else ", ", category.items[item].storedColumn() });
+    }
+    try writer.writeAll("), 'rows', coalesce((select json_agg(t) from (select ");
+    for (order, 0..) |item, index| {
+        try writer.print("{s}r.\"{s}\"", .{ if (index == 0) "" else ", ", category.items[item].storedColumn() });
+    }
+    try writer.writeAll(" from r order by ");
+    if (category.keys.len == 0) try writer.writeAll("1");
+    for (category.keys, 0..) |column, index| {
+        const item = &category.items[category.findColumn(column).?];
+        // Text keys such as entity ids sort as numbers do when they are.
+        try writer.print("{s}length(r.\"{s}\"::text), r.\"{s}\"", .{ if (index == 0) "" else ", ", item.storedColumn(), item.storedColumn() });
+    }
+    try writer.print(" limit {d}) t), '[]'::json))::text\n", .{limit});
+    // No row for an entry that is not loaded.
+    try writer.writeAll("where exists (select 1 from zmine_block b where b.pdbid = zmine_pdbid($1::text))");
+    return sql.written();
+}
+
+fn workerMain(state: *State, initial: ?pg.Conn) void {
+    var conn: ?pg.Conn = initial;
+    defer if (conn) |*open| open.deinit();
+    while (true) {
+        const stream = state.server.accept(state.io) catch |err| switch (err) {
+            error.ConnectionAborted => continue,
+            error.SocketNotListening => return,
+            else => {
+                logError("accept", err);
+                continue;
+            },
+        };
+        defer stream.close(state.io);
+        handleConnection(state, stream, &conn) catch |err| logError("request", err);
+    }
+}
+
+fn logError(what: []const u8, err: anyerror) void {
+    std.debug.print("zmine serve: {s} failed: {s}\n", .{ what, @errorName(err) });
+}
+
+const Response = struct {
+    status: std.http.Status = .ok,
+    content_type: []const u8 = "application/json",
+    body: []const u8,
+};
+
+fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !void {
+    var read_buffer: [16 * 1024]u8 = undefined;
+    var write_buffer: [16 * 1024]u8 = undefined;
+    var reader = stream.reader(state.io, &read_buffer);
+    var writer = stream.writer(state.io, &write_buffer);
+    var server = std.http.Server.init(&reader.interface, &writer.interface);
+    var request = server.receiveHead() catch |err| switch (err) {
+        error.HttpConnectionClosing => return,
+        else => return err,
+    };
+
+    var arena_state = std.heap.ArenaAllocator.init(state.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const method = request.head.method;
+    const target = try arena.dupe(u8, request.head.target);
+    var body: []const u8 = "";
+    if (method == .POST) {
+        if (request.head.content_length orelse 0 > max_body_bytes) {
+            return respond(&request, errorResponse(arena, .payload_too_large, "too_large", "the request body is larger than 64 KiB", null));
+        }
+        if (request.head.expect != null) {
+            return respond(&request, errorResponse(arena, .expectation_failed, "expectation", "Expect is not supported", null));
+        }
+        var body_buffer: [4096]u8 = undefined;
+        const body_reader = request.readerExpectNone(&body_buffer);
+        body = body_reader.allocRemaining(arena, .limited(max_body_bytes)) catch
+            return respond(&request, errorResponse(arena, .bad_request, "bad_body", "the request body could not be read", null));
+    }
+
+    const response = route(state, arena, conn, method, target, body) catch |err| blk: {
+        logError(target, err);
+        // A connection that failed outside a query may be unusable.
+        if (err != error.PG) if (conn.*) |*open| {
+            open.deinit();
+            conn.* = null;
+        };
+        break :blk errorResponse(arena, .internal_server_error, "internal", "the request failed", @errorName(err));
+    };
+    try respond(&request, response);
+}
+
+fn respond(request: *std.http.Server.Request, response: Response) !void {
+    try request.respond(response.body, .{
+        .status = response.status,
+        .keep_alive = false,
+        .extra_headers = &.{
+            .{ .name = "content-type", .value = response.content_type },
+            .{ .name = "cache-control", .value = "no-store" },
+            .{ .name = "x-content-type-options", .value = "nosniff" },
+        },
+    });
+}
+
+fn errorResponse(
+    arena: std.mem.Allocator,
+    status: std.http.Status,
+    code: []const u8,
+    message: []const u8,
+    subject: ?[]const u8,
+) Response {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var stringify: std.json.Stringify = .{ .writer = &out.writer };
+    writeError(&stringify, code, message, subject) catch return .{
+        .status = .internal_server_error,
+        .body = "{\"error\":{\"code\":\"internal\",\"message\":\"out of memory\"}}",
+    };
+    return .{ .status = status, .body = out.written() };
+}
+
+fn writeError(stringify: *std.json.Stringify, code: []const u8, message: []const u8, subject: ?[]const u8) !void {
+    try stringify.beginObject();
+    try stringify.objectField("error");
+    try stringify.beginObject();
+    try stringify.objectField("code");
+    try stringify.write(code);
+    try stringify.objectField("message");
+    try stringify.write(message);
+    if (subject) |value| {
+        try stringify.objectField("subject");
+        try stringify.write(value);
+    }
+    try stringify.endObject();
+    try stringify.endObject();
+}
+
+fn route(
+    state: *State,
+    arena: std.mem.Allocator,
+    conn: *?pg.Conn,
+    method: std.http.Method,
+    target: []const u8,
+    body: []const u8,
+) !Response {
+    const question = std.mem.indexOfScalar(u8, target, '?');
+    const path = target[0 .. question orelse target.len];
+    const query = if (question) |at| target[at + 1 ..] else "";
+
+    if (!std.mem.startsWith(u8, path, "/api/")) {
+        if (method != .GET and method != .HEAD) return methodNotAllowed(arena);
+        for (web.files) |file| {
+            if (std.mem.eql(u8, file.path, path)) return .{ .content_type = file.content_type, .body = file.body };
+        }
+        return errorResponse(arena, .not_found, "not_found", "no such page", path);
+    }
+
+    var segments: [6][]const u8 = undefined;
+    var count: usize = 0;
+    var iterator = std.mem.splitScalar(u8, path["/api/".len..], '/');
+    while (iterator.next()) |segment| {
+        if (count == segments.len) return errorResponse(arena, .not_found, "not_found", "no such endpoint", path);
+        segments[count] = segment;
+        count += 1;
+    }
+    const parts = segments[0..count];
+
+    if (parts.len == 1 and std.mem.eql(u8, parts[0], "info")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        return .{ .body = state.info_json };
+    }
+    if (parts.len == 1 and std.mem.eql(u8, parts[0], "attributes")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        return .{ .body = state.attributes_json };
+    }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "search")) {
+        if (method != .POST) return methodNotAllowed(arena);
+        const built = try search.build(arena, body, &state.selection);
+        switch (built) {
+            .refusal => |refusal| return errorResponse(arena, .bad_request, "bad_query", refusal.message, refusal.subject),
+            .request => |request| {
+                const params = try arena.alloc(?[]const u8, request.params.len);
+                for (request.params, params) |value, *slot| slot.* = value;
+                return queryJson(state, arena, conn, request.sql, params) orelse unreachable;
+            },
+        }
+    }
+    if (parts.len >= 2 and std.mem.eql(u8, parts[0], "entries")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        const id = parts[1];
+        if (!isIdentifier(id)) return errorResponse(arena, .not_found, "not_found", "no such entry", id);
+        if (parts.len == 2) {
+            return queryJson(state, arena, conn, state.entry_sql, &.{id}) orelse
+                errorResponse(arena, .not_found, "not_found", "no such entry", id);
+        }
+        if (parts.len == 4 and std.mem.eql(u8, parts[2], "categories")) {
+            const name = parts[3];
+            const index = catalog.findCategoryIndex(name) orelse
+                return errorResponse(arena, .not_found, "not_found", "no such category", name);
+            if (!state.selection.contains(index))
+                return errorResponse(arena, .not_found, "not_loaded", "the category is not loaded in this schema", name);
+            const limit = queryInteger(query, "limit") orelse default_category_rows;
+            if (limit > max_category_rows)
+                return errorResponse(arena, .bad_request, "bad_limit", "limit must be at most 100000", null);
+            const sql = try categorySqlAlloc(arena, &catalog.categories[index], limit);
+            return queryJson(state, arena, conn, sql, &.{id}) orelse
+                errorResponse(arena, .not_found, "not_found", "no such entry", id);
+        }
+    }
+    return errorResponse(arena, .not_found, "not_found", "no such endpoint", path);
+}
+
+fn methodNotAllowed(arena: std.mem.Allocator) Response {
+    return errorResponse(arena, .method_not_allowed, "method", "method not allowed", null);
+}
+
+/// Letters, digits, and underscores: every PDB ID and category name.
+fn isIdentifier(text: []const u8) bool {
+    if (text.len == 0 or text.len > 64) return false;
+    for (text) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '_') return false;
+    }
+    return true;
+}
+
+fn queryInteger(query: []const u8, key: []const u8) ?usize {
+    var pairs = std.mem.splitScalar(u8, query, '&');
+    while (pairs.next()) |pair| {
+        const equals = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+        if (!std.mem.eql(u8, pair[0..equals], key)) continue;
+        return std.fmt.parseInt(usize, pair[equals + 1 ..], 10) catch null;
+    }
+    return null;
+}
+
+/// Run SQL returning at most one row of one text column of JSON. Null when
+/// there is no row. A failed query is a response with the server's message.
+fn queryJson(
+    state: *State,
+    arena: std.mem.Allocator,
+    conn_slot: *?pg.Conn,
+    sql: []const u8,
+    params: []const ?[]const u8,
+) ?Response {
+    return queryJsonOrError(state, arena, conn_slot, sql, params) catch |err| {
+        if (err == error.PG) {
+            const detail: []const u8 = if (conn_slot.*) |*open|
+                if (open.err) |pg_err| arena.dupe(u8, pg_err.message) catch "" else ""
+            else
+                "";
+            // 57014: canceled by the statement timeout.
+            const timed_out = if (conn_slot.*) |*open|
+                if (open.err) |pg_err| std.mem.eql(u8, pg_err.code, "57014") else false
+            else
+                false;
+            if (timed_out) return errorResponse(arena, .service_unavailable, "timeout", "the query took longer than " ++ statement_timeout, null);
+            return errorResponse(arena, .internal_server_error, "database", "the database refused the query", detail);
+        }
+        logError("query", err);
+        if (conn_slot.*) |*open| {
+            open.deinit();
+            conn_slot.* = null;
+        }
+        return errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err));
+    };
+}
+
+fn queryJsonOrError(
+    state: *State,
+    arena: std.mem.Allocator,
+    conn_slot: *?pg.Conn,
+    sql: []const u8,
+    params: []const ?[]const u8,
+) !?Response {
+    if (conn_slot.* == null) conn_slot.* = try openConnection(state.gpa, state.options);
+    const conn = &conn_slot.*.?;
+    var result = try conn.queryText(sql, params);
+    defer result.deinit();
+    const row = (try result.next()) orelse return null;
+    const text = compactJson(try arena.dupe(u8, try row.get([]const u8, 0)));
+    try result.drain();
+    return .{ .body = text };
+}
+
+/// Remove the whitespace outside strings that `json_build_object` puts
+/// around its separators, in place.
+fn compactJson(text: []u8) []u8 {
+    var out: usize = 0;
+    var in_string = false;
+    var escaped = false;
+    for (text) |byte| {
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (byte == '\\') {
+                escaped = true;
+            } else if (byte == '"') {
+                in_string = false;
+            }
+        } else if (byte == '"') {
+            in_string = true;
+        } else if (byte == ' ' or byte == '\n' or byte == '\t' or byte == '\r') {
+            continue;
+        }
+        text[out] = byte;
+        out += 1;
+    }
+    return text[0..out];
+}
+
+test "category SQL orders by the key and quotes every column" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const category = &catalog.categories[catalog.findCategoryIndex("entity").?];
+    const sql = try categorySqlAlloc(arena.allocator(), category, 10);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "from \"entity\" x where x.pdbid = zmine_pdbid($1::text)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "order by length(r.\"id\"::text), r.\"id\" limit 10") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'keys', json_build_array('id'), 'columns', json_build_array('id', 'details',") != null);
+}
+
+test "entry SQL counts the rows of every selected category" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var selection: Selection = .none;
+    try selection.add("entity");
+    try selection.add("exptl");
+    const sql = try entrySqlAlloc(arena.allocator(), &selection);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "select 'entity' as name, (select count(*) from \"entity\" x") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "union all select 'exptl' as name") != null);
+    const none: Selection = .none;
+    const empty = try entrySqlAlloc(arena.allocator(), &none);
+    try std.testing.expect(std.mem.indexOf(u8, empty, "select null::text as name") != null);
+}
+
+test "JSON is compacted outside strings only" {
+    var text = "{\"a\" : [1, 2], \"b c\" : \"x \\\" y\"}".*;
+    try std.testing.expectEqualStrings("{\"a\":[1,2],\"b c\":\"x \\\" y\"}", compactJson(&text));
+}
+
+test "identifiers and query integers" {
+    try std.testing.expect(isIdentifier("1crn"));
+    try std.testing.expect(isIdentifier("pdb_00001crn"));
+    try std.testing.expect(!isIdentifier("1crn;drop"));
+    try std.testing.expect(!isIdentifier(""));
+    try std.testing.expectEqual(@as(?usize, 50), queryInteger("a=1&limit=50", "limit"));
+    try std.testing.expectEqual(@as(?usize, null), queryInteger("limit=x", "limit"));
+    try std.testing.expectEqual(@as(?usize, null), queryInteger("", "limit"));
+}
+
+test {
+    _ = search;
+}
