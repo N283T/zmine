@@ -233,6 +233,19 @@ later phase are not implemented.
 Server-sent events for sync progress are an option once the polling
 version works.
 
+## Observations
+
+On 2026-11-29, 20,000 entries of the local mirror (every eighth hash
+directory) loaded with the default set in 61 seconds on a ReleaseFast
+build. Searches through `zmine serve`, timed with `curl` once the caches
+were warm: every entry 14 ms, a title phrase 27 ms, X-ray and resolution
+at most 2 Å 58 ms, at least ten chains 57 ms, every entry sorted by release
+date 38 ms, and an entry page 83 ms. The first run of a query after loading
+took up to 0.7 s. The cost grows with the number of entries, since every
+condition is checked per entry; about 0.7 s is expected for the full
+archive, which is acceptable for now. If it is not, the derived counts can
+become columns of an entry-level table.
+
 ## Phases
 
 1. Done: `zmine serve` on `std.http.Server`, the workers, the embedded
