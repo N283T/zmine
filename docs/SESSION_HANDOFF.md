@@ -305,7 +305,9 @@ decided.
    end, for lab members in a browser. Phase 1 is done: `zmine serve`, a
    search modelled on the RCSB advanced search (`POST /api/entries/search`),
    and entry and category pages. Phase 2, the SQL console (`POST
-   /api/sql`), is done too. Next is phase 3, compound structure search.
+   /api/sql`), and phase 3, compound search (`--chem-schema`, structure
+   search with the zchem extension, drawings by zchem in the server), are
+   done too. Next is phase 4, the operations page and the sync job.
 
 Deliberately not next, with the reason:
 

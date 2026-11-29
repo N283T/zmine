@@ -33,6 +33,7 @@ const usage =
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
     \\      [--allow-many-removals]
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
+    \\      [--chem-schema NAME]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -64,7 +65,8 @@ const usage =
     \\  serve            Serve the browser front end and its JSON API over one entry
     \\                   schema, read only, on --listen (default 127.0.0.1:8080);
     \\                   --jobs requests at a time, each with its own connection;
-    \\                   --max-rows caps a SQL console result (default 10000)
+    \\                   --max-rows caps a SQL console result (default 10000);
+    \\                   --chem-schema adds compound search over a chem schema
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -164,7 +166,13 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         .connect = connection.connect,
         .auth = auth,
         .max_rows = request.max_rows,
+        .chem_schema = request.chem_schema,
     }, &stdout.interface) catch |err| {
+        if (err == error.NotChemSchema) {
+            var buffer: [512]u8 = undefined;
+            try writeStderr(init.io, try std.fmt.bufPrint(&buffer, "error: {s} is not a zmine chem schema with the compound view (chem_comp and pdbx_reference_molecule loaded)\n", .{request.chem_schema.?}));
+            return Exit.database_error;
+        }
         const message: ?[]const u8 = switch (err) {
             error.NotZmineSchema => "is not a zmine schema",
             error.UnsupportedSchemaVersion => "has a schema version this zmine does not serve; rebuild it",

@@ -17,6 +17,8 @@ const web = @import("web");
 const build_options = @import("build_options");
 const search = @import("serve/search.zig");
 const sql_console = @import("serve/sql.zig");
+const compound = @import("serve/compound.zig");
+const depict = @import("serve/depict.zig");
 const catalog = zmine.catalog;
 const Selection = zmine.category.Selection;
 
@@ -36,6 +38,8 @@ pub const Options = struct {
     auth: pg.Conn.AuthOpts,
     /// Rows a SQL console result shows; a CSV download has no cap.
     max_rows: u32 = default_max_rows,
+    /// The chem schema the compound pages search, if any.
+    chem_schema: ?[]const u8 = null,
 };
 
 pub const default_max_rows: u32 = 10_000;
@@ -52,7 +56,17 @@ const State = struct {
     attributes_json: []const u8,
     /// The entry detail query; `$1` is the requested ID.
     entry_sql: []const u8,
+    /// Present with `--chem-schema`.
+    chem: ?Chem,
     server: *std.Io.net.Server,
+};
+
+const Chem = struct {
+    schemas: compound.Schemas,
+    /// The compound detail query; `$1` is the compound ID in upper case.
+    detail_sql: []const u8,
+    /// `select canonical_smiles` of a compound; `$1` as above.
+    smiles_sql: []const u8,
 };
 
 pub const StartError = error{
@@ -60,6 +74,7 @@ pub const StartError = error{
     UnsupportedSchemaVersion,
     NotEntryLayout,
     InvalidSchemaMetadata,
+    NotChemSchema,
 };
 
 /// Serve until the process is stopped. Errors before listening are
@@ -74,6 +89,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
     var conn_owned = true;
     defer if (conn_owned) conn.deinit();
     const metadata = try readMetadata(arena, &conn);
+    const chem: ?Chem = if (options.chem_schema) |name| try readChem(arena, &conn, name, &metadata.selection) else null;
 
     var info: std.Io.Writer.Allocating = .init(arena);
     {
@@ -94,6 +110,10 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         try stringify.endArray();
         try stringify.objectField("entries");
         try stringify.write(metadata.entries);
+        try stringify.objectField("chem_schema");
+        try stringify.write(options.chem_schema);
+        try stringify.objectField("structure_search");
+        try stringify.write(if (chem) |value| value.schemas.extension != null else false);
         try stringify.endObject();
     }
     var attributes: std.Io.Writer.Allocating = .init(arena);
@@ -110,6 +130,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .info_json = info.written(),
         .attributes_json = attributes.written(),
         .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
+        .chem = chem,
         .server = &server,
     };
 
@@ -185,6 +206,52 @@ fn readMetadata(arena: std.mem.Allocator, conn: *pg.Conn) !Metadata {
     var count = (try conn.row("select count(*) from zmine_block", .{})).?;
     defer count.deinit() catch {};
     return .{ .version = version, .selection = selection, .entries = try count.get(i64, 0) };
+}
+
+/// Check that `name` is a zmine chem schema of this version with the
+/// compound view, and find the zchem extension.
+fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *const Selection) !Chem {
+    var result = try conn.query(
+        \\select pg_catalog.format('%I', $1::text),
+        \\    to_regclass(pg_catalog.format('%I.zmine_schema_metadata', $1::text)) is not null,
+        \\    to_regclass(pg_catalog.format('%I.zmine_compound', $1::text)) is not null,
+        \\    to_regclass(pg_catalog.format('%I.zmine_chem_mol', $1::text)) is not null,
+        \\    (select pg_catalog.format('%I', n.nspname) from pg_catalog.pg_extension e
+        \\        join pg_catalog.pg_namespace n on n.oid = e.extnamespace where e.extname = 'zchem')
+    , .{name});
+    defer result.deinit();
+    const row = (try result.next()) orelse return error.NotChemSchema;
+    const quoted = try arena.dupe(u8, try row.get([]const u8, 0));
+    const has_metadata = try row.get(bool, 1);
+    const has_compound = try row.get(bool, 2);
+    const has_molecules = try row.get(bool, 3);
+    const extension_name = try row.get(?[]const u8, 4);
+    const extension: ?[]const u8 = if (extension_name) |text| try arena.dupe(u8, text) else null;
+    try result.drain();
+    if (!has_metadata) return error.NotChemSchema;
+
+    const metadata_sql = try std.fmt.allocPrint(arena, "select schema_version, layout, categories from {s}.zmine_schema_metadata where schema_key = 'zmine'", .{quoted});
+    var metadata = try conn.query(metadata_sql, .{});
+    defer metadata.deinit();
+    const meta = (try metadata.next()) orelse return error.InvalidSchemaMetadata;
+    const version = try meta.get(i64, 0);
+    const layout_is_chem = std.mem.eql(u8, try meta.get([]const u8, 1), "chem");
+    const has_descriptors = std.mem.indexOf(u8, try meta.get([]const u8, 2), "pdbx_chem_comp_descriptor") != null;
+    try metadata.drain();
+    if (version != zmine.postgres.schema_version) return error.UnsupportedSchemaVersion;
+    if (!layout_is_chem or !has_compound) return error.NotChemSchema;
+
+    const schemas: compound.Schemas = .{
+        .chem = quoted,
+        .extension = if (has_molecules) extension else null,
+        .entry_chem_comp = entry.contains(catalog.findCategoryIndex("chem_comp").?),
+        .entry_pdbx_molecule = entry.contains(catalog.findCategoryIndex("pdbx_molecule").?),
+    };
+    return .{
+        .schemas = schemas,
+        .detail_sql = try compound.detailSqlAlloc(arena, schemas, has_descriptors),
+        .smiles_sql = try std.fmt.allocPrint(arena, "select canonical_smiles from {s}.zmine_compound where compound_id = $1::text", .{quoted}),
+    };
 }
 
 /// The entry detail document: block, source, the overview columns, the
@@ -660,6 +727,35 @@ fn route(
             },
         }
     }
+    if (parts.len == 1 and std.mem.eql(u8, parts[0], "depict.svg")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        const smiles = (try queryParam(arena, query, "smiles")) orelse
+            return errorResponse(arena, .bad_request, "bad_request", "smiles is missing", null);
+        return drawResponse(arena, smiles, try highlightParam(arena, query));
+    }
+    if (parts.len >= 2 and std.mem.eql(u8, parts[0], "compounds")) {
+        const chem = state.chem orelse
+            return errorResponse(arena, .not_found, "no_chem_schema", "the server was started without --chem-schema", null);
+        if (parts.len == 2 and std.mem.eql(u8, parts[1], "search")) {
+            if (method != .POST) return methodNotAllowed(arena);
+            switch (try compound.build(arena, body, chem.schemas)) {
+                .refusal => |message| return errorResponse(arena, .bad_request, "bad_query", message, null),
+                .request => |request| return compoundQuery(state, arena, conn, request.sql, request.params),
+            }
+        }
+        if (method != .GET) return methodNotAllowed(arena);
+        if (!isIdentifier(parts[1])) return errorResponse(arena, .not_found, "not_found", "no such compound", parts[1]);
+        const id = try std.ascii.allocUpperString(arena, parts[1]);
+        if (parts.len == 2) {
+            return queryJson(state, arena, conn, chem.detail_sql, &.{id}) orelse
+                errorResponse(arena, .not_found, "not_found", "no such compound", id);
+        }
+        if (parts.len == 3 and std.mem.eql(u8, parts[2], "image.svg")) {
+            const smiles = (try querySmiles(state, arena, conn, chem.smiles_sql, id)) orelse
+                return errorResponse(arena, .not_found, "not_found", "the compound has no SMILES to draw", id);
+            return drawResponse(arena, smiles, try highlightParam(arena, query));
+        }
+    }
     if (parts.len >= 2 and std.mem.eql(u8, parts[0], "entries")) {
         if (method != .GET) return methodNotAllowed(arena);
         const id = parts[1];
@@ -683,6 +779,69 @@ fn route(
         }
     }
     return errorResponse(arena, .not_found, "not_found", "no such endpoint", path);
+}
+
+/// A compound search: a database error about a value is the query's
+/// fault, such as a SMILES the extension cannot read.
+fn compoundQuery(state: *State, arena: std.mem.Allocator, conn: *?pg.Conn, sql: []const u8, params: []const ?[]const u8) Response {
+    const response = queryJsonOrError(state, arena, conn, sql, params) catch |err| return queryFailure(arena, conn, err, true);
+    // The search SQL always returns its one row.
+    return response.?;
+}
+
+/// The SMILES of a compound, or null when it has none or does not exist.
+fn querySmiles(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sql: []const u8, id: []const u8) !?[]const u8 {
+    if (conn_slot.* == null) conn_slot.* = try openConnection(state.gpa, state.options);
+    const conn = &conn_slot.*.?;
+    var result = try conn.queryText(sql, &.{id});
+    defer result.deinit();
+    const row = (try result.next()) orelse return null;
+    const smiles = try row.get(?[]const u8, 0);
+    const owned = if (smiles) |text| try arena.dupe(u8, text) else null;
+    try result.drain();
+    return owned;
+}
+
+fn highlightParam(arena: std.mem.Allocator, query: []const u8) !?depict.Highlight {
+    const pattern = (try queryParam(arena, query, "highlight")) orelse return null;
+    if (pattern.len == 0) return null;
+    const kind = (try queryParam(arena, query, "kind")) orelse "smiles";
+    return .{ .pattern = pattern, .kind = if (std.mem.eql(u8, kind, "smarts")) .smarts else .smiles };
+}
+
+fn drawResponse(arena: std.mem.Allocator, smiles: []const u8, highlight: ?depict.Highlight) !Response {
+    return switch (try depict.draw(arena, smiles, highlight)) {
+        .svg => |svg| .{ .content_type = "image/svg+xml", .body = svg },
+        .failure => |failure| errorResponse(arena, .bad_request, "bad_smiles", failure.message, null),
+    };
+}
+
+/// The value of `key` in a query string, percent-decoded. `+` stays a plus
+/// sign, as it is in a SMILES; clients encode a space as `%20`.
+fn queryParam(arena: std.mem.Allocator, query: []const u8, key: []const u8) !?[]const u8 {
+    var pairs = std.mem.splitScalar(u8, query, '&');
+    while (pairs.next()) |pair| {
+        const equals = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+        if (!std.mem.eql(u8, pair[0..equals], key)) continue;
+        const encoded = pair[equals + 1 ..];
+        const out = try arena.alloc(u8, encoded.len);
+        var length: usize = 0;
+        var index: usize = 0;
+        while (index < encoded.len) : (index += 1) {
+            if (encoded[index] == '%' and index + 2 < encoded.len + 0 and index + 2 <= encoded.len - 1) {
+                if (std.fmt.parseInt(u8, encoded[index + 1 .. index + 3], 16)) |byte| {
+                    out[length] = byte;
+                    length += 1;
+                    index += 2;
+                    continue;
+                } else |_| {}
+            }
+            out[length] = encoded[index];
+            length += 1;
+        }
+        return out[0..length];
+    }
+    return null;
 }
 
 fn methodNotAllowed(arena: std.mem.Allocator) Response {
@@ -717,27 +876,31 @@ fn queryJson(
     sql: []const u8,
     params: []const ?[]const u8,
 ) ?Response {
-    return queryJsonOrError(state, arena, conn_slot, sql, params) catch |err| {
-        if (err == error.PG) {
-            const detail: []const u8 = if (conn_slot.*) |*open|
-                if (open.err) |pg_err| arena.dupe(u8, pg_err.message) catch "" else ""
-            else
-                "";
-            // 57014: canceled by the statement timeout.
-            const timed_out = if (conn_slot.*) |*open|
-                if (open.err) |pg_err| std.mem.eql(u8, pg_err.code, "57014") else false
-            else
-                false;
-            if (timed_out) return errorResponse(arena, .service_unavailable, "timeout", "the query took longer than " ++ statement_timeout, null);
-            return errorResponse(arena, .internal_server_error, "database", "the database refused the query", detail);
-        }
-        logError("query", err);
-        if (conn_slot.*) |*open| {
-            open.deinit();
-            conn_slot.* = null;
-        }
-        return errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err));
-    };
+    return queryJsonOrError(state, arena, conn_slot, sql, params) catch |err| queryFailure(arena, conn_slot, err, false);
+}
+
+/// The response to a failed query. With `input_errors`, an error the server
+/// gives for a value, such as a SMILES the extension cannot read, is the
+/// client's: 400 with PostgreSQL's message. Errors of class 42 (a missing
+/// table, a missing privilege) stay the server's.
+fn queryFailure(arena: std.mem.Allocator, conn_slot: *?pg.Conn, err: anyerror, input_errors: bool) Response {
+    if (err == error.PG) {
+        const pg_err: ?pg.Error = if (conn_slot.*) |*open| open.err else null;
+        const detail: []const u8 = if (pg_err) |e| arena.dupe(u8, e.message) catch "" else "";
+        const code: []const u8 = if (pg_err) |e| e.code else "";
+        // 57014: canceled by the statement timeout.
+        if (std.mem.eql(u8, code, "57014"))
+            return errorResponse(arena, .service_unavailable, "timeout", "the query took longer than " ++ statement_timeout, null);
+        if (input_errors and code.len == 5 and !std.mem.startsWith(u8, code, "42"))
+            return errorResponse(arena, .bad_request, "bad_query", detail, null);
+        return errorResponse(arena, .internal_server_error, "database", "the database refused the query", detail);
+    }
+    logError("query", err);
+    if (conn_slot.*) |*open| {
+        open.deinit();
+        conn_slot.* = null;
+    }
+    return errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err));
 }
 
 fn queryJsonOrError(
@@ -812,6 +975,15 @@ test "JSON is compacted outside strings only" {
     try std.testing.expectEqualStrings("{\"a\":[1,2],\"b c\":\"x \\\" y\"}", compactJson(&text));
 }
 
+test "query parameters are percent-decoded and keep plus signs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("[NH4+]C#N", (try queryParam(a, "x=1&smiles=%5BNH4+%5DC%23N", "smiles")).?);
+    try std.testing.expectEqualStrings("%zz%4", (try queryParam(a, "smiles=%zz%4", "smiles")).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), try queryParam(a, "other=1", "smiles"));
+}
+
 test "identifiers and query integers" {
     try std.testing.expect(isIdentifier("1crn"));
     try std.testing.expect(isIdentifier("pdb_00001crn"));
@@ -825,4 +997,6 @@ test "identifiers and query integers" {
 test {
     _ = search;
     _ = sql_console;
+    _ = compound;
+    _ = depict;
 }

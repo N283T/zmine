@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "zmine", .module = mod },
                 .{ .name = "pg", .module = pg_mod },
                 .{ .name = "web", .module = web_mod },
+                .{ .name = "zchem", .module = zchem_mod },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),

@@ -39,7 +39,7 @@ async function api(path, body) {
 }
 
 function show(...nodes) {
-  main.replaceChildren(...nodes);
+  main.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
 
 function showError(error) {
@@ -299,9 +299,14 @@ async function renderCategory(id, name) {
   const filled = data.columns.filter((c) => data.rows.some((r) => r[c] !== null));
   let all = false;
   const box = h("div", {});
+  // Component and PRD ids open their compound page.
+  const linked = info.chem_schema ? {
+    chem_comp: ["id"], pdbx_entity_nonpoly: ["comp_id"], pdbx_molecule: ["prd_id"],
+  }[data.category] || [] : [];
   function draw() {
     const columns = (all ? data.columns : filled).map((c) => [c, c]);
-    box.replaceChildren(table(data.rows, columns));
+    box.replaceChildren(table(data.rows, columns, (key, v) =>
+      linked.includes(key) && v ? h("a", { class: "mono", href: "#/compound/" + encodeURIComponent(v) }, v) : value(v)));
   }
   draw();
   show(
@@ -318,6 +323,179 @@ async function renderCategory(id, name) {
         ` show the ${data.columns.length - filled.length} empty columns`)),
     box);
   document.title = `${id.toUpperCase()} ${data.category} · zmine`;
+}
+
+// ---- Compounds --------------------------------------------------------------
+
+const compoundState = { mode: "text", query: "", threshold: "0.5", offset: 0, limit: 24 };
+
+const compoundModes = [
+  ["text", "Name or ID", "heme, HEM, PRD_000001"],
+  ["substructure", "Substructure (SMILES)", "c1ccc2ccccc2c1"],
+  ["smarts", "Substructure (SMARTS)", "[SX4](=O)(=O)[OH]"],
+  ["similarity", "Similar (SMILES)", "CC(=O)Oc1ccccc1C(=O)O"],
+];
+
+function structureUrl(id, highlight, kind) {
+  let url = `/api/compounds/${encodeURIComponent(id)}/image.svg`;
+  if (highlight) url += `?highlight=${encodeURIComponent(highlight)}&kind=${kind}`;
+  return url;
+}
+
+function structureImage(src, alt, large) {
+  const img = h("img", { class: large ? "structure large" : "structure", src, alt, loading: "lazy" });
+  img.addEventListener("error", () => img.replaceWith(h("div", { class: "structure muted", role: "img", "aria-label": alt }, "")));
+  return img;
+}
+
+function findEntriesWith(attribute, value) {
+  searchState.logic = "and";
+  searchState.rows = [{ attribute, operator: "exact_match", value }];
+  searchState.offset = 0;
+  location.hash = "#/";
+}
+
+function renderCompounds() {
+  const structural = () => compoundState.mode !== "text";
+  const resultsBox = h("div", {});
+  const preview = h("div", { class: "preview" });
+  const form = h("form", { class: "panel", onsubmit: (e) => { e.preventDefault(); compoundState.offset = 0; run(); } });
+
+  function drawForm() {
+    const mode = compoundModes.find((m) => m[0] === compoundState.mode);
+    const input = h("input", {
+      class: "query", value: compoundState.query, placeholder: mode[2], "aria-label": "Query",
+      spellcheck: "false", autocomplete: "off",
+      oninput: (e) => { compoundState.query = e.target.value; updatePreview(); },
+    });
+    form.replaceChildren(
+      h("div", { class: "compound-form" },
+        h("select", {
+          "aria-label": "Search by",
+          onchange: (e) => { compoundState.mode = e.target.value; drawForm(); updatePreview(); },
+        }, compoundModes.map(([value, label]) => {
+          const disabled = value !== "text" && !info.structure_search;
+          return h("option", { value, selected: value === compoundState.mode, disabled }, label + (disabled ? " (needs zchem)" : ""));
+        })),
+        input,
+        compoundState.mode === "similarity" ? h("label", { class: "muted" }, "Tanimoto ≥ ",
+          h("input", {
+            class: "threshold", type: "number", min: "0", max: "1", step: "0.05", value: compoundState.threshold,
+            "aria-label": "Similarity threshold",
+            oninput: (e) => { compoundState.threshold = e.target.value; },
+          })) : null,
+        h("button", { class: "primary", type: "submit" }, "Search")),
+      preview);
+  }
+
+  let previewTimer = null;
+  function updatePreview() {
+    clearTimeout(previewTimer);
+    const smiles = compoundState.query.trim();
+    if (!["substructure", "similarity"].includes(compoundState.mode) || !smiles) {
+      preview.replaceChildren();
+      return;
+    }
+    previewTimer = setTimeout(() => {
+      preview.replaceChildren(structureImage(`/api/depict.svg?smiles=${encodeURIComponent(smiles)}`, "Query structure"));
+    }, 300);
+  }
+
+  async function run() {
+    if (!compoundState.query.trim()) return;
+    resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
+    const body = {
+      mode: compoundState.mode, query: compoundState.query,
+      offset: compoundState.offset, limit: compoundState.limit,
+    };
+    if (compoundState.mode === "similarity") body.threshold = compoundState.threshold;
+    try {
+      const started = performance.now();
+      const data = await api("/api/compounds/search", body);
+      resultsBox.replaceChildren(compoundResults(data, Math.round(performance.now() - started), run));
+    } catch (error) {
+      resultsBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  function compoundResults(data, ms, rerun) {
+    const first = data.total === 0 ? 0 : compoundState.offset + 1;
+    const last = compoundState.offset + data.compounds.length;
+    const highlight = structural() && compoundState.mode !== "similarity" ? compoundState.query.trim() : null;
+    const kind = compoundState.mode === "smarts" ? "smarts" : "smiles";
+    return h("div", {},
+      h("div", { class: "pager" },
+        `${first}–${last} of ${data.total.toLocaleString()} compounds`,
+        h("span", { class: "muted" }, ` (${ms} ms)`),
+        h("span", { class: "spacer" }),
+        h("button", { disabled: compoundState.offset === 0, onclick: () => { compoundState.offset = Math.max(0, compoundState.offset - compoundState.limit); rerun(); } }, "Previous"),
+        h("button", { disabled: last >= data.total, onclick: () => { compoundState.offset += compoundState.limit; rerun(); } }, "Next")),
+      h("div", { class: "cards" }, data.compounds.map((c) => h("div", { class: "card" },
+        h("a", { href: "#/compound/" + encodeURIComponent(c.compound_id) },
+          c.canonical_smiles ? structureImage(structureUrl(c.compound_id, highlight, kind), c.compound_id) : h("div", { class: "structure" })),
+        h("div", { class: "meta" },
+          h("a", { class: "mono", href: "#/compound/" + encodeURIComponent(c.compound_id) }, c.compound_id),
+          c.similarity !== null ? h("span", {}, c.similarity.toFixed(2)) : h("span", {}, c.source.toUpperCase())),
+        h("div", { class: "name", title: c.name || "" }, c.name || "—"),
+        h("div", { class: "meta" },
+          h("span", { class: "mono" }, c.formula || ""),
+          c.entries !== null && c.entries !== undefined ? h("span", {}, `${c.entries.toLocaleString()} entries`) : null)))));
+  }
+
+  drawForm();
+  updatePreview();
+  show(h("h1", {}, "Compounds"),
+    h("p", { class: "sub" }, `Chemical components and BIRD molecules in ${info.chem_schema}.` +
+      (info.structure_search ? "" : " Structure search needs the zchem extension in the database.")),
+    form, resultsBox);
+  if (compoundState.query.trim()) run();
+}
+
+async function renderCompound(id) {
+  show(h("p", { class: "muted" }, "Loading " + id + "…"));
+  let data;
+  try {
+    data = await api("/api/compounds/" + encodeURIComponent(id));
+  } catch (error) {
+    return showError(error);
+  }
+  const c = data.compound;
+  const cc = data.chem_comp || {};
+  const facts = [
+    ["Source", c.source.toUpperCase()],
+    ["Formula", c.formula],
+    ["Formula weight", cc.formula_weight],
+    ["Type", cc.type],
+    ["Status", cc.pdbx_release_status],
+    ["Released", cc.pdbx_initial_date],
+    ["Modified", cc.pdbx_modified_date],
+    ["Definitions", c.comp_ids.join(", ")],
+  ];
+  const entryAttribute = c.source === "prd" ? "pdbx_molecule.prd_id" : "chem_comp.id";
+  show(
+    h("h1", {}, h("span", { class: "mono" }, c.compound_id), " ", c.name || ""),
+    h("div", { class: "compound-head" },
+      c.canonical_smiles ? structureImage(structureUrl(c.compound_id), c.compound_id, true) : h("p", { class: "muted" }, "No structure."),
+      h("div", { class: "kv" }, facts.filter(([, v]) => v !== null && v !== undefined && v !== "")
+        .flatMap(([k, v]) => [h("div", { class: "k" }, k), h("div", { class: "v" }, String(v))]))),
+    h("h2", {}, "SMILES"),
+    table(data.smiles, [["block_id", "Block"], ["canonical_smiles", "Canonical SMILES"], ["warnings", "Warnings"], ["error", "Error"]],
+      (key, v) => key === "canonical_smiles" && v ? h("span", { class: "mono" }, v) : value(v)),
+    data.descriptors.length ? [h("h2", {}, "Descriptors"),
+      table(data.descriptors, [["comp_id", "Component"], ["type", "Type"], ["program", "Program"], ["descriptor", "Descriptor"]],
+        (key, v) => key === "descriptor" ? h("span", { class: "mono" }, v) : value(v))] : null,
+    h("h2", {}, "Entries"),
+    data.entries_known
+      ? h("div", {},
+        h("div", { class: "pager" },
+          `${data.entry_count.toLocaleString()} entries contain ${c.compound_id}` +
+            (data.entry_count > data.entries.length ? `; the first ${data.entries.length.toLocaleString()} are listed` : ""),
+          h("span", { class: "spacer" }),
+          data.entry_count ? h("button", { onclick: () => findEntriesWith(entryAttribute, c.compound_id) }, "Search these entries") : null),
+        h("div", { class: "tags" }, data.entries.map((pdbid) => h("a", { class: "tag mono", href: "#/entry/" + pdbid }, pdbid))))
+      : h("p", { class: "muted" }, "The entry schema does not load chem_comp or pdbx_molecule."),
+  );
+  document.title = `${c.compound_id} · zmine`;
 }
 
 // ---- SQL console -------------------------------------------------------------
@@ -458,11 +636,13 @@ function isNumeric(type) {
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   document.title = "zmine";
-  const section = parts[0] === "sql" ? "sql" : "search";
+  const section = parts[0] === "sql" ? "sql" : parts[0] === "compounds" || parts[0] === "compound" ? "compounds" : "search";
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
   if (parts[0] === "sql") return renderSql();
+  if (parts[0] === "compounds" && info.chem_schema) return renderCompounds();
+  if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1]);
   if (parts[0] === "entry" && parts[1]) {
     if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
     return renderEntry(parts[1]);
@@ -483,6 +663,7 @@ window.addEventListener("hashchange", route);
 (async function start() {
   try {
     [info, { attributes }] = await Promise.all([api("/api/info"), api("/api/attributes")]);
+    if (info.chem_schema) document.querySelector('[data-nav="compounds"]').hidden = false;
     document.getElementById("info").textContent =
       `${info.schema || "default schema"} · ${info.entries.toLocaleString()} entries · schema v${info.schema_version} · zmine ${info.zmine_version}`;
     route();

@@ -119,6 +119,20 @@ pub const attributes = [_]Attribute{
         .sources = &.{.{ .category = "pdbx_entity_nonpoly", .sql = "select x.comp_id as v from pdbx_entity_nonpoly x where x.pdbid = b.pdbid" }},
     },
     .{
+        .name = "chem_comp.id",
+        .description = "Chemical component anywhere in the entry, polymer residues included, such as ALA or HEM",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "chem_comp", .sql = "select x.id as v from chem_comp x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "pdbx_molecule.prd_id",
+        .description = "BIRD reference molecule in the entry, such as PRD_000001",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "pdbx_molecule", .sql = "select x.prd_id as v from pdbx_molecule x where x.pdbid = b.pdbid" }},
+    },
+    .{
         .name = "zmine.entity_count",
         .description = "Number of entities",
         .kind = .number,
