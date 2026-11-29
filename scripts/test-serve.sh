@@ -32,7 +32,7 @@ q "create role zmine_reader login"
 q "grant usage on schema $schema to zmine_reader"
 q "grant select on all tables in schema $schema to zmine_reader"
 
-PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 \
+PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 \
     >"$work/stdout.txt" 2>"$work/stderr.txt" &
 server_pid=$!
 for _ in $(seq 100); do
@@ -132,6 +132,42 @@ has "\"total\":$(q "select count(*) from $schema.struct_conn where pdbid = '4hhb
 has '"code":"not_loaded"'
 [[ $(get /api/entries/4hhb/categories/no_such_thing) == 404 ]] || fail
 [[ $(get /api/entries/9xyz/categories/entity) == 404 ]] || fail
+
+# The SQL console: one statement, read only, results as JSON or CSV.
+sql() { post /api/sql "$(printf '{"sql": "%s"%s}' "$1" "${2:+, \"format\": \"$2\"}")"; }
+[[ $(sql "select 1 as one, 'a,b' as two, null::int as three, 2.5::float8 as four, true as five") == 200 ]] || fail
+has '"columns":[{"name":"one","type":"integer"},{"name":"two","type":"text"},{"name":"three","type":"integer"},{"name":"four","type":"double precision"},{"name":"five","type":"boolean"}]'
+has '"rows":[[1,"a,b",null,2.5,true]],"row_count":1,"truncated":false,"max_rows":3'
+[[ $(sql "select pdbid from zmine_block order by pdbid") == 200 ]] || fail
+has '"rows":[["1crn"],["1d3z"],["1ubq"]],"row_count":3,"truncated":true'
+[[ $(sql "select pdbid from zmine_block order by pdbid limit 3") == 200 ]] || fail
+has '"row_count":3,"truncated":false'
+[[ $(sql "select pdbid, block_name from zmine_block order by pdbid" csv) == 200 ]] || fail
+[[ $(cat "$work/body") == $'pdbid,block_name\r\n1crn,1CRN\r\n1d3z,1D3Z\r\n1ubq,1UBQ\r\n4hhb,4HHB\r\n5pti,5PTI\r' ]] || fail
+[[ $(curl -sS -o /dev/null -w '%{content_type}' -H 'content-type: application/json' --data '{"sql": "select 1", "format": "csv"}' "$base/api/sql") == 'text/csv; charset=utf-8' ]] || fail
+# Errors carry PostgreSQL's message and position.
+[[ $(sql "select nosuchcolumn from zmine_block") == 400 ]] || fail
+has '"code":"sql_error","message":"column \"nosuchcolumn\" does not exist","sqlstate":"42703","position":8'
+[[ $(sql "select 1; select 2") == 400 ]] || fail
+has 'cannot insert multiple commands into a prepared statement'
+[[ $(sql 'select $1::int') == 400 ]] || fail
+has 'parameters such as $1 cannot be used in the console'
+[[ $(sql " ; ") == 400 ]] || fail
+has '"message":"the statement is empty"'
+[[ $(get /api/sql) == 405 ]] || fail
+# Nothing is written, and no setting outlives its request: the transaction
+# is read only and rolled back, even for the reader role.
+[[ $(sql "delete from zmine_block") == 400 ]] || fail
+has 'cannot execute DELETE in a read-only transaction'
+[[ $(q "select count(*) from $schema.zmine_block") == 5 ]] || fail
+for _ in 1 2 3; do [[ $(sql "set statement_timeout = 0") == 200 ]] || fail; done
+for _ in 1 2 3; do
+    [[ $(sql "show statement_timeout") == 200 ]] || fail
+    has '"rows":[["30s"]]'
+done
+[[ $(sql "set transaction read write") == 200 ]] || fail
+[[ $(sql "show transaction_read_only") == 200 ]] || fail
+has '"rows":[["on"]]'
 
 # Requests in parallel, more than there are workers.
 for i in $(seq 8); do

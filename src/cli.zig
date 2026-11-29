@@ -75,7 +75,11 @@ pub const ServeRequest = struct {
     address: std.Io.net.IpAddress,
     jobs: usize = 4,
     schema: ?[]const u8 = null,
+    /// Rows a SQL console result shows.
+    max_rows: u32 = 10_000,
 };
+
+pub const max_serve_rows: u32 = 1_000_000;
 
 pub const default_serve_address = "127.0.0.1:8080";
 
@@ -112,6 +116,7 @@ pub const ArgumentFailure = struct {
         validation_requires_load,
         survey_requires_manifest,
         invalid_listen_address,
+        invalid_max_rows,
     },
     value: ?[]const u8 = null,
 };
@@ -506,12 +511,12 @@ pub fn parseListenAddress(text: []const u8) ?std.Io.net.IpAddress {
 
 fn parseServe(args: []const []const u8) ParseResult {
     var request: ServeRequest = .{ .address = parseListenAddress(default_serve_address).? };
-    var seen: struct { listen: bool = false, jobs: bool = false } = .{};
+    var seen: struct { listen: bool = false, jobs: bool = false, max_rows: bool = false } = .{};
     var index: usize = 0;
     while (index < args.len) : (index += 1) {
         const argument = args[index];
         const valued = std.mem.eql(u8, argument, "--listen") or std.mem.eql(u8, argument, "--jobs") or
-            std.mem.eql(u8, argument, "--schema");
+            std.mem.eql(u8, argument, "--schema") or std.mem.eql(u8, argument, "--max-rows");
         if (!valued) {
             if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
             return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
@@ -530,6 +535,12 @@ fn parseServe(args: []const []const u8) ParseResult {
             const jobs = std.fmt.parseInt(usize, value, 10) catch return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
             if (jobs == 0 or jobs > batch.max_jobs) return .{ .failure = .{ .kind = .invalid_jobs, .value = value } };
             request.jobs = jobs;
+        } else if (std.mem.eql(u8, argument, "--max-rows")) {
+            if (seen.max_rows) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            seen.max_rows = true;
+            const rows = std.fmt.parseInt(u32, value, 10) catch return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
+            if (rows == 0 or rows > max_serve_rows) return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
+            request.max_rows = rows;
         } else {
             if (request.schema != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
             request.schema = value;
@@ -553,6 +564,10 @@ test "argument parser accepts serve" {
     try std.testing.expectEqual(.duplicate_option, parse(&.{ "serve", "--schema", "a", "--schema", "b" }).failure.kind);
     try std.testing.expectEqual(.extra_argument, parse(&.{ "serve", "dir" }).failure.kind);
     try std.testing.expectEqual(.invalid_jobs, parse(&.{ "serve", "--jobs", "0" }).failure.kind);
+    try std.testing.expectEqual(@as(u32, 10_000), plain.max_rows);
+    try std.testing.expectEqual(@as(u32, 500), parse(&.{ "serve", "--max-rows", "500" }).command.serve.max_rows);
+    try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "0" }).failure.kind);
+    try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "1000001" }).failure.kind);
 }
 
 test "argument parser accepts sync" {

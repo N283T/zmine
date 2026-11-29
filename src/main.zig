@@ -32,7 +32,7 @@ const usage =
     \\  zmine sync DIR [--dry-run] [--json] [--jobs N] [--schema NAME]
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
     \\      [--allow-many-removals]
-    \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME]
+    \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -63,7 +63,8 @@ const usage =
     \\                   gone. --dry-run only reports what would change
     \\  serve            Serve the browser front end and its JSON API over one entry
     \\                   schema, read only, on --listen (default 127.0.0.1:8080);
-    \\                   --jobs requests at a time, each with its own connection
+    \\                   --jobs requests at a time, each with its own connection;
+    \\                   --max-rows caps a SQL console result (default 10000)
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -162,6 +163,7 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         .workers = request.jobs,
         .connect = connection.connect,
         .auth = auth,
+        .max_rows = request.max_rows,
     }, &stdout.interface) catch |err| {
         const message: ?[]const u8 = switch (err) {
             error.NotZmineSchema => "is not a zmine schema",
@@ -1356,6 +1358,11 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .invalid_listen_address => try std.fmt.bufPrint(
             &buffer,
             "error: invalid --listen value '{s}' (expected ADDRESS:PORT, such as 127.0.0.1:8080 or [::1]:8080)\n",
+            .{failure.value.?},
+        ),
+        .invalid_max_rows => try std.fmt.bufPrint(
+            &buffer,
+            "error: invalid --max-rows value '{s}' (expected 1..1000000)\n",
             .{failure.value.?},
         ),
     };

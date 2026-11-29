@@ -304,7 +304,12 @@ pub const Stmt = struct {
 
         // The last part of the bind message is telling PostgreSQL the format we
         // want to receive the result columns in.
-        try lib.types.resultEncoding(self.result_state.oids[0..self.column_count], buf);
+        if (self.opts.text_results) {
+            // No format codes: every column in text format.
+            try buf.write(&.{ 0, 0 });
+        } else {
+            try lib.types.resultEncoding(self.result_state.oids[0..self.column_count], buf);
+        }
 
         // write the full payload length, which always starts at byte 1 (after
         // the 'B' message type)
@@ -312,6 +317,8 @@ pub const Stmt = struct {
         // -1 because the length doesn't include the 'B'
         std.mem.writeInt(u32, buf.buf[1..5], @intCast(buf.len() - 1), .big);
 
+        var max_rows: [4]u8 = undefined;
+        std.mem.writeInt(u32, &max_rows, self.opts.max_rows, .big);
         try buf.write(&.{
             'E',
             // message length
@@ -321,11 +328,11 @@ pub const Stmt = struct {
             9,
             // unname portal
             0,
-            // no row limit
-            0,
-            0,
-            0,
-            0,
+            // row limit, 0 for none
+            max_rows[0],
+            max_rows[1],
+            max_rows[2],
+            max_rows[3],
             // sync
             'S',
             // message length

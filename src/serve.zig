@@ -16,6 +16,7 @@ const zmine = @import("zmine");
 const web = @import("web");
 const build_options = @import("build_options");
 const search = @import("serve/search.zig");
+const sql_console = @import("serve/sql.zig");
 const catalog = zmine.catalog;
 const Selection = zmine.category.Selection;
 
@@ -33,7 +34,11 @@ pub const Options = struct {
     workers: usize,
     connect: pg.Conn.Opts,
     auth: pg.Conn.AuthOpts,
+    /// Rows a SQL console result shows; a CSV download has no cap.
+    max_rows: u32 = default_max_rows,
 };
+
+pub const default_max_rows: u32 = 10_000;
 
 /// What every worker shares, fixed at start.
 const State = struct {
@@ -341,6 +346,18 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
             return respond(&request, errorResponse(arena, .bad_request, "bad_body", "the request body could not be read", null));
     }
 
+    if (std.mem.eql(u8, target, "/api/sql")) {
+        if (method != .POST) return respond(&request, methodNotAllowed(arena));
+        return runSql(state, arena, conn, &request, body) catch |err| {
+            logError(target, err);
+            if (conn.*) |*open| {
+                open.deinit();
+                conn.* = null;
+            }
+            return err;
+        };
+    }
+
     const response = route(state, arena, conn, method, target, body) catch |err| blk: {
         logError(target, err);
         // A connection that failed outside a query may be unusable.
@@ -351,6 +368,202 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
         break :blk errorResponse(arena, .internal_server_error, "internal", "the request failed", @errorName(err));
     };
     try respond(&request, response);
+}
+
+/// Run one statement of the SQL console in a read-only transaction that is
+/// always rolled back, so that not even a `set` outlives the request, and
+/// answer with its result as JSON (at most `max_rows` rows) or CSV.
+fn runSql(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request: *std.http.Server.Request, body: []const u8) !void {
+    const parsed = try sql_console.parse(arena, body);
+    const query = switch (parsed) {
+        .refusal => |message| return respond(request, errorResponse(arena, .bad_request, "bad_request", message, null)),
+        .request => |value| value,
+    };
+    if (conn_slot.* == null) conn_slot.* = openConnection(state.gpa, state.options) catch |err| {
+        logError("connect", err);
+        return respond(request, errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err)));
+    };
+    const conn = &conn_slot.*.?;
+    const started = std.Io.Timestamp.now(state.io, .awake);
+
+    _ = try conn.exec("begin transaction read only", .{});
+    // `rollback`, unlike `exec`, also ends a transaction a failed statement
+    // left aborted.
+    defer conn.rollback() catch |err| {
+        logError("rollback", err);
+        if (conn_slot.*) |*open| {
+            open.deinit();
+            conn_slot.* = null;
+        }
+    };
+
+    const csv = query.format == .csv;
+    var result = conn.queryTextOpts(query.sql, &.{}, .{
+        .text_results = true,
+        .column_names = true,
+        // One row more than shown tells that the result was cut.
+        .max_rows = if (csv) 0 else state.options.max_rows + 1,
+    }) catch |err| switch (err) {
+        error.PG => return respond(request, sqlErrorResponse(arena, conn)),
+        error.WrongNumberOfParameters => return respond(request, errorResponse(arena, .bad_request, "sql_error", "parameters such as $1 cannot be used in the console", null)),
+        else => return err,
+    };
+    var result_open = true;
+    defer if (result_open) result.deinit();
+
+    if (csv) {
+        var buffer: [16 * 1024]u8 = undefined;
+        var out = try request.respondStreaming(&buffer, .{ .respond_options = .{
+            .keep_alive = false,
+            .extra_headers = &.{
+                .{ .name = "content-type", .value = "text/csv; charset=utf-8" },
+                .{ .name = "content-disposition", .value = "attachment; filename=\"zmine.csv\"" },
+                .{ .name = "cache-control", .value = "no-store" },
+            },
+        } });
+        for (result.column_names, 0..) |name, index| {
+            if (index != 0) try out.writer.writeByte(',');
+            try sql_console.writeCsvField(&out.writer, name);
+        }
+        try out.writer.writeAll("\r\n");
+        // An error after the header was sent can only cut the stream short.
+        while (result.next() catch |err| {
+            logError("csv", err);
+            return;
+        }) |row| {
+            for (row.values, 0..) |value, index| {
+                if (index != 0) try out.writer.writeByte(',');
+                try sql_console.writeCsvField(&out.writer, if (value.is_null) null else value.data);
+            }
+            try out.writer.writeAll("\r\n");
+        }
+        try out.end();
+        return;
+    }
+
+    const kinds = try arena.alloc(sql_console.JsonKind, result.number_of_columns);
+    for (kinds, result._oids) |*kind, oid| kind.* = sql_console.jsonKind(oid);
+    var rows: std.Io.Writer.Allocating = .init(arena);
+    var rows_json: std.json.Stringify = .{ .writer = &rows.writer };
+    try rows_json.beginArray();
+    var count: usize = 0;
+    var truncated = false;
+    while (true) {
+        const next = result.next() catch |err| switch (err) {
+            error.PG => return respond(request, sqlErrorResponse(arena, conn)),
+            else => return err,
+        };
+        const row = next orelse break;
+        if (count == state.options.max_rows) {
+            truncated = true;
+            continue;
+        }
+        count += 1;
+        try rows_json.beginArray();
+        for (row.values, kinds) |value, kind| {
+            try sql_console.writeJsonValue(&rows_json, kind, if (value.is_null) null else value.data);
+        }
+        try rows_json.endArray();
+    }
+    try rows_json.endArray();
+    if (result.suspended) truncated = true;
+    const columns = try arena.alloc([]const u8, result.number_of_columns);
+    for (columns, result.column_names) |*name, column| name.* = try arena.dupe(u8, column);
+    const oids = try arena.dupe(i32, result._oids);
+    result.deinit();
+    result_open = false;
+
+    // Type names, read while the transaction is still open.
+    const types = try typeNames(arena, conn, oids);
+    const elapsed_ns = std.Io.Timestamp.now(state.io, .awake).nanoseconds - started.nanoseconds;
+
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    try json.beginObject();
+    try json.objectField("columns");
+    try json.beginArray();
+    for (columns, types) |name, type_name| {
+        try json.beginObject();
+        try json.objectField("name");
+        try json.write(name);
+        try json.objectField("type");
+        try json.write(type_name);
+        try json.endObject();
+    }
+    try json.endArray();
+    try json.objectField("rows");
+    try json.beginWriteRaw();
+    try out.writer.writeAll(rows.written());
+    json.endWriteRaw();
+    try json.objectField("row_count");
+    try json.write(count);
+    try json.objectField("truncated");
+    try json.write(truncated);
+    try json.objectField("max_rows");
+    try json.write(state.options.max_rows);
+    try json.objectField("elapsed_ms");
+    try json.write(@divTrunc(elapsed_ns, std.time.ns_per_ms));
+    try json.endObject();
+    try respond(request, .{ .body = out.written() });
+}
+
+fn typeNames(arena: std.mem.Allocator, conn: *pg.Conn, oids: []const i32) ![]const []const u8 {
+    const names = try arena.alloc([]const u8, oids.len);
+    if (oids.len == 0) return names;
+    var list: std.Io.Writer.Allocating = .init(arena);
+    try list.writer.writeByte('{');
+    for (oids, 0..) |oid, index| try list.writer.print("{s}{d}", .{ if (index == 0) "" else ",", oid });
+    try list.writer.writeByte('}');
+    var result = conn.queryText(
+        "select coalesce(format_type(o, null), 'unknown') from unnest($1::text::oid[]) with ordinality as u(o, i) order by i",
+        &.{list.written()},
+    ) catch |err| switch (err) {
+        // An aborted or ended transaction: the names are not essential.
+        error.PG => {
+            for (names) |*name| name.* = "unknown";
+            return names;
+        },
+        else => return err,
+    };
+    defer result.deinit();
+    for (names) |*name| {
+        const row = (try result.next()) orelse return error.UnexpectedDBMessage;
+        name.* = try arena.dupe(u8, try row.get([]const u8, 0));
+    }
+    try result.drain();
+    return names;
+}
+
+/// The error PostgreSQL gave for a console statement, with its position.
+fn sqlErrorResponse(arena: std.mem.Allocator, conn: *pg.Conn) Response {
+    const pg_err = conn.err orelse return errorResponse(arena, .bad_request, "sql_error", "the statement failed", null);
+    if (std.mem.eql(u8, pg_err.code, "57014"))
+        return errorResponse(arena, .service_unavailable, "timeout", "the statement took longer than " ++ statement_timeout, null);
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    const written: anyerror!void = blk: {
+        json.beginObject() catch |err| break :blk err;
+        json.objectField("error") catch |err| break :blk err;
+        json.beginObject() catch |err| break :blk err;
+        json.objectField("code") catch |err| break :blk err;
+        json.write("sql_error") catch |err| break :blk err;
+        json.objectField("message") catch |err| break :blk err;
+        json.write(pg_err.message) catch |err| break :blk err;
+        json.objectField("sqlstate") catch |err| break :blk err;
+        json.write(pg_err.code) catch |err| break :blk err;
+        if (pg_err.position) |position| {
+            json.objectField("position") catch |err| break :blk err;
+            json.write(std.fmt.parseInt(u32, position, 10) catch 0) catch |err| break :blk err;
+        }
+        if (pg_err.hint) |hint| {
+            json.objectField("hint") catch |err| break :blk err;
+            json.write(hint) catch |err| break :blk err;
+        }
+        json.endObject() catch |err| break :blk err;
+        json.endObject() catch |err| break :blk err;
+    };
+    written catch return errorResponse(arena, .internal_server_error, "internal", "out of memory", null);
+    return .{ .status = .bad_request, .body = out.written() };
 }
 
 fn respond(request: *std.http.Server.Request, response: Response) !void {
@@ -611,4 +824,5 @@ test "identifiers and query integers" {
 
 test {
     _ = search;
+    _ = sql_console;
 }
