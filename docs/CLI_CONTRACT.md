@@ -19,7 +19,7 @@ zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
-zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
+zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -207,7 +207,9 @@ that the schema is a zmine entry schema of the current version; once it
 listens, the first line on standard output is the address, with the port
 resolved. Every connection's transactions are read only and stopped after
 30 seconds. `--max-rows N` (1 to 1,000,000, default 10,000) caps the rows
-of a SQL console result shown as JSON. The pages and the API are described in [`GUI.md`](GUI.md).
+of a SQL console result shown as JSON. `--chem-schema NAME` adds the
+compound pages over a chem schema, which must be a zmine chem layout of the
+current version. The pages and the API are described in [`GUI.md`](GUI.md).
 The exit code is 2 for an invalid or occupied address and 5 when the
 schema cannot be served.
 

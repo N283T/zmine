@@ -26,13 +26,22 @@ ls tests/fixtures/pdb/*.cif.gz >"$work/manifest.txt"
 sed -i.bak "s|^|$root/|" "$work/manifest.txt"
 "$zmine" load --manifest "$work/manifest.txt" --schema "$schema" >/dev/null
 
+# The chemistry reference data, without the zchem extension.
+chem=zmine_serve_chem
+for name in components prdcc prd family chem_comp_model; do
+    printf '%s\n' "$root/tests/fixtures/chem/$name.cif"
+done >"$work/chem.txt"
+"$zmine" load --manifest "$work/chem.txt" --profile chem-v1 --schema "$chem" >/dev/null
+
 # The role the server runs as reads and nothing else.
 q "drop role if exists zmine_reader"
 q "create role zmine_reader login"
-q "grant usage on schema $schema to zmine_reader"
-q "grant select on all tables in schema $schema to zmine_reader"
+for name in "$schema" "$chem"; do
+    q "grant usage on schema $name to zmine_reader"
+    q "grant select on all tables in schema $name to zmine_reader"
+done
 
-PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 \
+PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 --chem-schema "$chem" \
     >"$work/stdout.txt" 2>"$work/stderr.txt" &
 server_pid=$!
 for _ in $(seq 100); do
@@ -169,6 +178,42 @@ done
 [[ $(sql "show transaction_read_only") == 200 ]] || fail
 has '"rows":[["on"]]'
 
+# Compounds: name and ID search, compound pages, and drawings, which need
+# no extension; structure search does.
+[[ $(get /api/info) == 200 ]] || fail
+has "\"chem_schema\":\"$chem\",\"structure_search\":false"
+# The ID matches first, then names: D-phenylalanyl... of 0G6.
+[[ $(post /api/compounds/search '{"mode": "text", "query": "ala"}') == 200 ]] || fail
+has '"total":2,"compounds":[{"compound_id":"ALA"'
+has '{"compound_id":"0G6","source":"ccd",'
+has '"entries":0}'
+ala_entries=$(q "select count(distinct pdbid) from $schema.chem_comp where id = 'ALA'")
+has "{\"compound_id\":\"ALA\",\"source\":\"ccd\",\"name\":\"ALANINE\",\"formula\":\"C3 H7 N O2\",\"canonical_smiles\":\"C[C@H](N)C(=O)O\",\"similarity\":null,\"entries\":$ala_entries}"
+[[ $(post /api/compounds/search '{"mode": "text", "query": "PRD_0000"}') == 200 ]] || fail
+has '"total":2'
+has '"compound_id":"PRD_000001","source":"prd"'
+[[ $(post /api/compounds/search '{"mode": "substructure", "query": "c1ccccc1"}') == 400 ]] || fail
+has 'structure search needs the zchem extension in the database'
+[[ $(get /api/compounds/ala) == 200 ]] || fail
+has '"compound":{"compound_id":"ALA","source":"ccd"'
+has "\"entries_known\":true,\"entry_count\":$ala_entries,"
+has '"descriptors":[{"comp_id":"ALA","type":'
+[[ $(get /api/compounds/PRD_000001) == 200 ]] || fail
+has '"comp_ids":["PRD_000001"]'
+has '"smiles":[{"block_id":"PRDCC_000001","comp_id":"PRD_000001","canonical_smiles":'
+[[ $(get /api/compounds/NOPE) == 404 ]] || fail
+[[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/image.svg") == '200 image/svg+xml' ]] || fail
+grep -q '^<svg xmlns="http://www.w3.org/2000/svg"' "$work/body" || fail
+cp "$work/body" "$work/plain.svg"
+[[ $(get '/api/compounds/ALA/image.svg?highlight=%5BOH%5D&kind=smarts') == 200 ]] || fail
+cmp -s "$work/body" "$work/plain.svg" && fail
+[[ $(get '/api/depict.svg?smiles=c1ccccc1%5BN%2B%5D(%3DO)%5BO-%5D') == 200 ]] || fail
+[[ $(get '/api/depict.svg?smiles=C1CC') == 400 ]] || fail
+has '"code":"bad_smiles"'
+# Entry search by component, which the compound page links to.
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "chem_comp.id", "operator": "exact_match", "value": "ala"}}') == 200 ]] || fail
+has "\"total\":$ala_entries"
+
 # Requests in parallel, more than there are workers.
 for i in $(seq 8); do
     curl -sS -o "$work/parallel.$i" -H 'content-type: application/json' --data '{}' "$base/api/entries/search" &
@@ -190,6 +235,9 @@ q "create schema if not exists zmine_serve_empty"
 if "$zmine" serve --listen 127.0.0.1:0 --schema zmine_serve_empty >/dev/null 2>"$work/refused.txt"; then fail; else status=$?; fi
 [[ $status == 5 ]] || fail
 grep -qF 'error: zmine_serve_empty is not a zmine schema' "$work/refused.txt" || fail
+if "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --chem-schema "$schema" >/dev/null 2>"$work/refused.txt"; then fail; else status=$?; fi
+[[ $status == 5 ]] || fail
+grep -qF "error: $schema is not a zmine chem schema" "$work/refused.txt" || fail
 if "$zmine" serve --listen nowhere >/dev/null 2>&1; then fail; else status=$?; fi
 [[ $status == 2 ]] || fail
 

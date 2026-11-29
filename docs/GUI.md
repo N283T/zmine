@@ -1,9 +1,9 @@
 # GUI
 
-Status: designed with the owner on 2026-11-29. Phases 1 and 2 (the server,
-entry search, entry pages, and the SQL console) are implemented; the later
-phases are not. The HTTP
-API is not a stable public interface.
+Status: designed with the owner on 2026-11-29. Phases 1 to 3 (the server,
+entry search, entry pages, the SQL console, and compound search) are
+implemented; phases 4 and 5 are not. The HTTP API is not a stable public
+interface.
 
 This is goal 4 of the project. It waited until the database layer was
 settled; schema version 26 is the starting point.
@@ -87,10 +87,14 @@ fails opens a new one for its next request.
 
 A database can hold several zmine schemas: entry layouts and a chem layout
 (`POSTGRES_LIFECYCLE.md#layouts`). `zmine serve --schema NAME` names the
-entry schema the pages use; phase 3 adds `--chem-schema NAME` for the chem
-schema, and the pages that need it are hidden without it. The server reads
+entry schema the pages use, and `--chem-schema NAME` the chem schema; the
+compound pages are hidden without it. The server reads
 `zmine_schema_metadata` at start and refuses a schema that is not a zmine
-entry schema of the current version.
+entry schema of the current version, and a chem schema that is not a chem
+layout of the current version with `zmine_compound`. Chem tables are
+always named with their schema, because an entry schema has tables of the
+same names (`chem_comp`); the connection's search path is the entry
+schema.
 
 ## Pages
 
@@ -149,6 +153,8 @@ mmCIF items named `category.item` and values zmine derives, named `zmine.*`:
 | `zmine.initial_release_date` | date | the earliest `pdbx_audit_revision_history.revision_date` |
 | `entity_poly.type` | keyword | one per polymer entity |
 | `pdbx_entity_nonpoly.comp_id` | keyword | one per non-polymer entity |
+| `chem_comp.id` | keyword | every chemical component of the entry, polymer residues included |
+| `pdbx_molecule.prd_id` | keyword | every BIRD molecule of the entry |
 | `zmine.entity_count`, `zmine.polymer_entity_count`, `zmine.chain_count`, `zmine.assembly_count`, `zmine.model_count`, `zmine.atom_site_count` | number | from the summary tables |
 
 Text operators are `contains_phrase` (case-insensitive, `%` and `_` taken
@@ -196,14 +202,45 @@ selects that category's rows for the entry.
 
 ### Compound structure search
 
-Needs the chem schema and the zchem extension; without the extension the
-page says so and offers name and ID search only. Substructure (SMILES or
-SMARTS) and similarity (Tanimoto on Morgan fingerprints) over
-`zmine_chem_mol`, using the queries in `CHEM_DOMAIN.md#search-with-the-zchem-extension`.
-A hit lists the entries that contain the component, through the entry
-schema's `pdbx_entity_nonpoly` and `chem_comp`, when those categories are
-selected. A structure editor is not in the first version; the query is
-typed as SMILES.
+Needs `--chem-schema`. `POST /api/compounds/search` takes
+`{"mode": ..., "query": ..., "threshold": ..., "offset": 0, "limit": 24}`
+(at most 100) and answers `{"total": N, "compounds": [...]}`, each with
+`compound_id`, `source` (`ccd` or `prd`), `name`, `formula`,
+`canonical_smiles`, `similarity`, and `entries`:
+
+- `text` matches `zmine_compound` IDs and names case-insensitively
+  anywhere in them, an exact ID first. It needs no extension.
+- `substructure` (a SMILES), `smarts`, and `similarity` (Tanimoto on Morgan
+  fingerprints, at least `threshold`, default 0.5, best first) search
+  `zmine_chem_mol` with the queries of
+  `CHEM_DOMAIN.md#search-with-the-zchem-extension`. They need the zchem
+  extension; the server finds its schema at start and names its types and
+  operators with it (`operator("public".@>)`), and `/api/info` says
+  whether structure search is available. A hit is a component definition:
+  a PRDCC block is reported under its PRD ID. A query the extension cannot
+  read answers 400 with its message.
+- `entries` counts the entries whose `chem_comp` names a CCD component, or
+  whose `pdbx_molecule` names a PRD; it is null when the entry schema does
+  not load that category. Each is one grouped scan of the entry table per
+  page.
+
+`GET /api/compounds/{id}` (the ID in any case) gives the `zmine_compound`
+row, the `chem_comp` row, the SMILES of every definition with its warnings,
+the `pdbx_chem_comp_descriptor` rows when that category is loaded, and the
+entries containing the compound: their number and the first 1,000.
+
+Structure drawings are made by zchem inside the server, so they need no
+extension: `GET /api/compounds/{id}/image.svg` draws a compound's SMILES,
+and `GET /api/depict.svg?smiles=...` any SMILES (the page shows the query
+as it is typed). `highlight=PATTERN&kind=smiles|smarts` marks the atoms a
+pattern matches; a pattern that cannot be read draws without marks.
+Values in the query string are percent-decoded, and `+` stays a plus sign.
+The page shows the hits as cards with their drawings, the matched atoms
+marked for a substructure search. A compound page links to an entry search
+for `chem_comp.id` or `pdbx_molecule.prd_id`, two attributes added to the
+entry search for it, and category pages link component and PRD IDs to
+their compound pages. A structure editor is not in this version; the query
+is typed as SMILES or SMARTS.
 
 ### Operations
 
@@ -248,8 +285,10 @@ later phase are not implemented.
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` (phase 5) | the source file |
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
-| `GET /api/compounds?...` (phase 3) | name and ID search; `smiles=`, `smarts=`, `similar=` with zchem |
-| `GET /api/compounds/{id}/entries` (phase 3) | entries containing a component |
+| `POST /api/compounds/search` | compound search (see "Compound structure search") |
+| `GET /api/compounds/{id}` | one compound, its definitions, descriptors, and entries |
+| `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
+| `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
 | `GET /api/runs`, `GET /api/runs/{id}` (phase 4) | load and sync history |
 | `GET /api/warnings?...` (phase 4) | warnings |
 | `POST /api/sync`, `GET /api/sync`, `DELETE /api/sync` (phase 4) | start, watch, and cancel the sync job (with `--allow-sync`) |
@@ -280,7 +319,10 @@ become columns of an entry-level table.
 2. Done: the SQL console, `--max-rows`, and text-format results and an
    Execute row limit in the vendored client (`QueryOpts.text_results`,
    `QueryOpts.max_rows`).
-3. Compound search.
+3. Done: compound search, `--chem-schema`, and drawings with zchem.
+   `scripts/test-serve.sh` covers the parts without the extension and
+   `scripts/test-chem-search.sh` (`pixi run test-chem-search`) the
+   structure searches through the API.
 4. Operations, read-only; then the sync job, `--allow-sync`, and
    `zmine sync --progress`.
 5. Mol*.
