@@ -445,6 +445,8 @@ const Response = struct {
     status: std.http.Status = .ok,
     content_type: []const u8 = "application/json",
     body: []const u8,
+    /// A versioned file a browser may keep.
+    immutable: bool = false,
 };
 
 fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !void {
@@ -478,6 +480,13 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
             return respond(&request, errorResponse(arena, .bad_request, "bad_body", "the request body could not be read", null));
     }
 
+    if (entryFileId(target)) |id| {
+        if (method != .GET) return respond(&request, methodNotAllowed(arena));
+        return sendEntryFile(state, arena, conn, &request, id) catch |err| {
+            logError(target, err);
+            return err;
+        };
+    }
     if (std.mem.eql(u8, target, "/api/sql")) {
         if (method != .POST) return respond(&request, methodNotAllowed(arena));
         return runSql(state, arena, conn, &request, body) catch |err| {
@@ -500,6 +509,58 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
         break :blk errorResponse(arena, .internal_server_error, "internal", "the request failed", @errorName(err));
     };
     try respond(&request, response);
+}
+
+/// The ID of `/api/entries/{id}/file`.
+fn entryFileId(target: []const u8) ?[]const u8 {
+    const prefix = "/api/entries/";
+    const suffix = "/file";
+    if (!std.mem.startsWith(u8, target, prefix) or !std.mem.endsWith(u8, target, suffix)) return null;
+    if (target.len <= prefix.len + suffix.len) return null;
+    const id = target[prefix.len .. target.len - suffix.len];
+    return if (isIdentifier(id)) id else null;
+}
+
+/// Stream the file an entry was loaded from, as `zmine_block_source`
+/// records it; no other path can be read. A gzip file is sent as it is,
+/// with `Content-Encoding: gzip`, so that the browser decompresses it.
+fn sendEntryFile(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request: *std.http.Server.Request, id: []const u8) !void {
+    const path = querySmiles(state, arena, conn_slot, "select source_path from zmine_block_source where pdbid = zmine_pdbid($1::text)", id) catch |err|
+        return respond(request, queryFailure(arena, conn_slot, err, false));
+    const source = path orelse
+        return respond(request, errorResponse(arena, .not_found, "not_found", "the entry is not loaded, or its source file is not recorded", id));
+    const file = std.Io.Dir.openFileAbsolute(state.io, source, .{}) catch
+        return respond(request, errorResponse(arena, .not_found, "file_gone", "the file the entry was loaded from cannot be opened", source));
+    defer file.close(state.io);
+    const size = (try file.stat(state.io)).size;
+    var magic: [2]u8 = .{ 0, 0 };
+    _ = file.readPositionalAll(state.io, &magic, 0) catch 0;
+    const gzip = magic[0] == 0x1f and magic[1] == 0x8b;
+    const basename = std.fs.path.basename(source);
+    const disposition = try std.fmt.allocPrint(arena, "inline; filename=\"{s}\"", .{
+        if (gzip and std.ascii.endsWithIgnoreCase(basename, ".gz")) basename[0 .. basename.len - 3] else basename,
+    });
+    var headers: [4]std.http.Header = undefined;
+    var count: usize = 0;
+    headers[count] = .{ .name = "content-type", .value = "text/plain; charset=utf-8" };
+    count += 1;
+    headers[count] = .{ .name = "content-disposition", .value = disposition };
+    count += 1;
+    headers[count] = .{ .name = "cache-control", .value = "no-store" };
+    count += 1;
+    if (gzip) {
+        headers[count] = .{ .name = "content-encoding", .value = "gzip" };
+        count += 1;
+    }
+    var buffer: [64 * 1024]u8 = undefined;
+    var body = try request.respondStreaming(&buffer, .{
+        .content_length = size,
+        .respond_options = .{ .keep_alive = false, .extra_headers = headers[0..count] },
+    });
+    var read_buffer: [64 * 1024]u8 = undefined;
+    var reader = file.reader(state.io, &read_buffer);
+    _ = try reader.interface.streamRemaining(&body.writer);
+    try body.end();
 }
 
 /// Run one statement of the SQL console in a read-only transaction that is
@@ -704,7 +765,7 @@ fn respond(request: *std.http.Server.Request, response: Response) !void {
         .keep_alive = false,
         .extra_headers = &.{
             .{ .name = "content-type", .value = response.content_type },
-            .{ .name = "cache-control", .value = "no-store" },
+            .{ .name = "cache-control", .value = if (response.immutable) "public, max-age=31536000, immutable" else "no-store" },
             .{ .name = "x-content-type-options", .value = "nosniff" },
         },
     });
@@ -757,7 +818,7 @@ fn route(
     if (!std.mem.startsWith(u8, path, "/api/")) {
         if (method != .GET and method != .HEAD) return methodNotAllowed(arena);
         for (web.files) |file| {
-            if (std.mem.eql(u8, file.path, path)) return .{ .content_type = file.content_type, .body = file.body };
+            if (std.mem.eql(u8, file.path, path)) return .{ .content_type = file.content_type, .body = file.body, .immutable = file.immutable };
         }
         return errorResponse(arena, .not_found, "not_found", "no such page", path);
     }
@@ -1123,6 +1184,13 @@ test "query parameters are percent-decoded and keep plus signs" {
     try std.testing.expectEqualStrings("[NH4+]C#N", (try queryParam(a, "x=1&smiles=%5BNH4+%5DC%23N", "smiles")).?);
     try std.testing.expectEqualStrings("%zz%4", (try queryParam(a, "smiles=%zz%4", "smiles")).?);
     try std.testing.expectEqual(@as(?[]const u8, null), try queryParam(a, "other=1", "smiles"));
+}
+
+test "entry file paths" {
+    try std.testing.expectEqualStrings("1crn", entryFileId("/api/entries/1crn/file").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), entryFileId("/api/entries//file"));
+    try std.testing.expectEqual(@as(?[]const u8, null), entryFileId("/api/entries/../x/file"));
+    try std.testing.expectEqual(@as(?[]const u8, null), entryFileId("/api/entries/1crn"));
 }
 
 test "identifiers and query integers" {

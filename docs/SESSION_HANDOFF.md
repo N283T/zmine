@@ -309,7 +309,8 @@ decided.
    search with the zchem extension, drawings by zchem in the server), are
    done too, and phase 4, the operations page with a sync job that the
    page starts and a sync lock (`zmine sync` refuses while another runs).
-   Next is phase 5, the source files and Mol*.
+   Phase 5, the entry's source file and the vendored Mol* viewer, completes
+   the first version. What comes next is the owner's review of it.
 
 Deliberately not next, with the reason:
 

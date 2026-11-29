@@ -1,9 +1,28 @@
 # GUI
 
-Status: designed with the owner on 2026-11-29. Phases 1 to 4 (the server,
-entry search, entry pages, the SQL console, compound search, and the
-operations page with its sync job) are implemented; phase 5 is not. The HTTP API is not a stable public
+Status: designed with the owner on 2026-11-29, and all five phases are
+implemented: the server, entry search, entry pages, the SQL console,
+compound search, the operations page with its sync job, and the Mol* view
+of an entry. The HTTP API is not a stable public
 interface.
+
+## Running it
+
+```sh
+# Once: a role that may only read, for the server.
+psql -c "create role zmine_reader login"
+psql -c "grant usage on schema pdb, chem to zmine_reader"
+psql -c "grant select on all tables in schema pdb, chem to zmine_reader"
+
+# Entries in pdb, the chemistry reference data in chem, the mirror sync
+# allowed as a role that may write; open http://127.0.0.1:8080/.
+PGUSER=zmine_reader zmine serve --schema pdb --chem-schema chem \
+    --allow-sync /path/to/mirror --sync-user zmine_writer
+```
+
+`--listen 0.0.0.0:8080` serves the lab network. Without `--chem-schema` the
+compound pages are hidden, and without `--allow-sync` the operations page
+only reads.
 
 This is goal 4 of the project. It waited until the database layer was
 settled; schema version 26 is the starting point.
@@ -268,16 +287,22 @@ two seconds while a sync runs.
 ## Structure files
 
 Mol* fetches `GET /api/entries/{pdbid}/file`, which streams the file named
-in `zmine_block_source`, gzip as stored. The server serves only paths that
-`zmine_block_source` records, so the endpoint cannot be used to read other
-files. An entry loaded before schema version 23, or whose file has since
-moved, has no file to show and the page says so.
+in `zmine_block_source`. A gzip file is sent as stored with
+`Content-Encoding: gzip`, so the browser decompresses it and no CPU is
+spent on it in the server; the same link downloads the file. The server
+serves only paths that `zmine_block_source` records, so the endpoint cannot
+be used to read other files. An entry whose recorded file has since moved
+or gone answers 404 `file_gone`.
 
-Mol* is the prebuilt viewer bundle of the `molstar` npm package, vendored
-under `web/vendor/molstar/` with its licence (MIT) and version, and
-embedded like the rest of the front end so that the server works without
-internet access. Updating it is copying a newer bundle; no Node toolchain is
-needed to build zmine.
+Mol* 5.13.1 is the prebuilt viewer of the `molstar` npm package,
+`molstar.js` and `molstar.css` copied unchanged into `web/vendor/molstar/`
+with the licence (MIT) and a README giving the package's integrity. They
+are embedded like the rest of the front end and served under
+`/vendor/molstar-5.13.1/` with a long cache lifetime, so that the server
+works without internet access; Mol* itself makes no other request. The
+entry page loads Mol* (5 MB) only when "Show 3D structure" is pressed, and
+disposes of the viewer when the page changes. Updating it is copying a
+newer bundle; no Node toolchain is needed to build zmine.
 
 ## HTTP API
 
@@ -296,7 +321,7 @@ later phase are not implemented.
 | `POST /api/entries/search` | search, paged (see "Entry search") |
 | `GET /api/entries/{pdbid}` | overview, summaries, provenance, warning count, and the categories with rows |
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
-| `GET /api/entries/{pdbid}/file` (phase 5) | the source file |
+| `GET /api/entries/{pdbid}/file` | the source file, gzip as stored with `Content-Encoding` |
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |
 | `GET /api/compounds/{id}` | one compound, its definitions, descriptors, and entries |
@@ -342,7 +367,8 @@ become columns of an entry-level table.
 4. Done: the operations page, the sync job (`--allow-sync`,
    `--sync-user`), and the sync lock. Progress comes from the database, so
    `zmine sync` needed no `--progress`.
-5. Mol*.
+5. Done: `/api/entries/{pdbid}/file` and the vendored Mol* on the entry
+   page.
 
 Each phase ships with integration tests against the ephemeral PostgreSQL
 (`pixi run test-integration`) that call the API over HTTP. Front-end

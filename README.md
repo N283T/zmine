@@ -17,8 +17,8 @@ is a standalone-first member of the
 > (CCD, BIRD, component models) loads into its own schema with canonical
 > SMILES from zchem (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
 > files load into tables of their own (`docs/SIFTS.md`). `zmine serve` is
-> the first part of the GUI: entry search and entry pages in a browser
-> (`docs/GUI.md`). The CLI, database schema, and HTTP API are not a stable
+> the GUI: entry search, entry pages with Mol*, a SQL console, compound
+> search, and an operations page with sync, in a browser (`docs/GUI.md`). The CLI, database schema, and HTTP API are not a stable
 > release surface.
 
 ## Goals
@@ -31,8 +31,7 @@ is a standalone-first member of the
 3. **More than the metadata.** Mine was built from no-atom metadata. zmine
    reads the whole entry, coordinates included, and adds summaries the
    metadata never had, without having to store every atom row.
-4. **A GUI** in the browser, served by `zmine serve`; its first part,
-   entry search and entry pages, is in place.
+4. **A GUI** in the browser, served by `zmine serve`.
 
 `pdb-mine-builder` and the original Mine schema definitions remain the
 references for names, types, and behavior. A cross-language performance
