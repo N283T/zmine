@@ -975,13 +975,208 @@ fn copyTuples(conn: *pg.Conn, sql: []const u8, bytes: []const u8, row_count: u64
     try expectCopied(row_count, try copy.finish());
 }
 
-fn copyCategoryTables(conn: *pg.Conn, layout: Layout, block: *const ingest.BlockResult) !void {
+/// One COPY per category table and column list for all written blocks. A
+/// block stores only the items it has, so the blocks of one table can need
+/// different column lists.
+fn copyCategoryTables(conn: *pg.Conn, layout: Layout, inputs: []const Written) !void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var groups: std.StringArrayHashMapUnmanaged(std.ArrayListUnmanaged(*const category_rows.Table)) = .empty;
     var buffer: [max_copy_sql_bytes]u8 = undefined;
-    for (block.categories.tables) |*table| {
-        if (table.row_count == 0) continue;
-        const sql = categoryCopySql(&buffer, layout, table) catch return error.CopyStatementTooLong;
-        try copyTuples(conn, sql, table.bytes, table.row_count);
+    var blocks: WrittenBlocks = .{ .inputs = inputs };
+    while (try blocks.next()) |written| {
+        for (written.block.categories.tables) |*table| {
+            if (table.row_count == 0) continue;
+            const sql = categoryCopySql(&buffer, layout, table) catch return error.CopyStatementTooLong;
+            const group = try groups.getOrPut(allocator, sql);
+            if (!group.found_existing) {
+                group.key_ptr.* = try allocator.dupe(u8, sql);
+                group.value_ptr.* = .empty;
+            }
+            try group.value_ptr.append(allocator, table);
+        }
     }
+    for (groups.keys(), groups.values()) |sql, tables| {
+        var copy = try conn.copyIn(sql, .{});
+        defer copy.deinit();
+        var rows: u64 = 0;
+        for (tables.items) |table| {
+            try copy.writeTuples(table.bytes);
+            rows += table.row_count;
+        }
+        try expectCopied(rows, try copy.finish());
+    }
+}
+
+/// An input that a transaction writes, with the run that records it.
+const Written = struct {
+    results: *const ingest.Results,
+    run_id: i64,
+    first_block_ordinal: usize,
+    /// One flag per block; null writes every block.
+    write: ?[]const bool = null,
+};
+
+const WrittenBlock = struct {
+    block: *const ingest.BlockResult,
+    run_id: i64,
+    block_ordinal: usize,
+};
+
+/// The blocks to write of several inputs, in input and block order.
+const WrittenBlocks = struct {
+    inputs: []const Written,
+    input: usize = 0,
+    block: usize = 0,
+
+    fn next(self: *WrittenBlocks) !?WrittenBlock {
+        while (self.input < self.inputs.len) {
+            const written = &self.inputs[self.input];
+            if (self.block == written.results.blocks.len) {
+                self.input += 1;
+                self.block = 0;
+                continue;
+            }
+            const index = self.block;
+            self.block += 1;
+            if (written.write) |flags| if (!flags[index]) continue;
+            return .{
+                .block = &written.results.blocks[index],
+                .run_id = written.run_id,
+                .block_ordinal = std.math.add(usize, written.first_block_ordinal, index) catch
+                    return error.ValueOutOfRange,
+            };
+        }
+        return null;
+    }
+};
+
+/// A COPY that is opened at its first row, so that a table without rows
+/// costs no round trip. Only one COPY can be open on a connection, so each
+/// is finished before the next one gets a row.
+fn LazyCopy(comptime column_types: anytype) type {
+    return struct {
+        conn: *pg.Conn,
+        sql: []const u8,
+        copy: ?pg.CopyIn(column_types) = null,
+        rows: usize = 0,
+
+        const Self = @This();
+
+        fn writeRow(self: *Self, values: anytype) !void {
+            if (self.copy == null) self.copy = try self.conn.copyIn(self.sql, column_types);
+            try self.copy.?.writeRow(values);
+            self.rows += 1;
+        }
+
+        fn finish(self: *Self) !void {
+            if (self.copy) |*copy| try expectCopied(self.rows, try copy.finish());
+        }
+
+        fn deinit(self: *Self) void {
+            if (self.copy) |*copy| copy.deinit();
+        }
+    };
+}
+
+fn lazyCopy(conn: *pg.Conn, sql: []const u8, comptime column_types: anytype) LazyCopy(column_types) {
+    return .{ .conn = conn, .sql = sql };
+}
+
+/// Write the blocks, summaries, category rows, molecules, and run-block
+/// mappings of some inputs whose runs exist, with one COPY per table.
+fn writeInputs(conn: *pg.Conn, layout: Layout, inputs: []const Written) !void {
+    try copyBlocks(conn, layout, inputs);
+    if (layout.summarizes()) try copySummaries(conn, inputs);
+    try copyCategoryTables(conn, layout, inputs);
+    if (layout == .chem) try copyMolecules(conn, inputs);
+    try copyImportRunBlocks(conn, inputs);
+}
+
+fn insertRunFiles(conn: *pg.Conn, layout: Layout, run_id: i64, results: *const ingest.Results) !void {
+    for (results.extra_files) |extra| {
+        if (layout != .entry) return error.ExtraFilesRequireEntryLayout;
+        _ = try conn.exec(
+            \\insert into zmine_import_run_file (run_id, role, path, size, modified_at)
+            \\values ($1, $2, $3, $4, timestamptz 'epoch' + $5::bigint * interval '1 microsecond')
+        , .{
+            run_id,
+            @as([]const u8, @tagName(extra.role)),
+            @as([]const u8, extra.path),
+            try toI64(extra.size),
+            try microseconds(extra.modified_ns),
+        });
+    }
+}
+
+pub const BatchInput = struct {
+    results: *const ingest.Results,
+    options: ImportOptions,
+};
+
+/// Commit several parsed inputs in one transaction, each with its own
+/// import run, provenance, and warnings, as `importResults` records them.
+/// Rows of one table are sent in one COPY and replaced blocks are deleted
+/// in one statement per table, which is what makes this faster than a
+/// transaction per input. The batch is atomic as a whole: on a failure
+/// nothing of it is committed, and the caller can retry the inputs one by
+/// one to find out which failed. A block key that two inputs of a batch
+/// share also fails the batch. Every input must use the same profile and
+/// selection and the `error` or `replace` policy without a sync log.
+pub fn importBatch(
+    conn: *pg.Conn,
+    inputs: []const BatchInput,
+    receipts: []ImportReceipt,
+) !void {
+    std.debug.assert(inputs.len != 0 and inputs.len == receipts.len);
+    const shared = inputs[0].options;
+    for (inputs) |batch_input| {
+        const options = batch_input.options;
+        if (options.on_conflict == .sync or options.sync_id != null) return error.BatchRequiresLoadPolicy;
+        if (options.on_conflict != shared.on_conflict or
+            options.categories != shared.categories or
+            !std.mem.eql(u8, options.provenance.profile_name, shared.provenance.profile_name))
+            return error.BatchMixesOptions;
+    }
+    const resolved_profile_json = try profile.canonicalJsonAlloc(
+        std.heap.page_allocator,
+        shared.provenance.profile_name,
+        shared.categories,
+    );
+    defer std.heap.page_allocator.free(resolved_profile_json);
+    const categories = try shared.categories.textAlloc(std.heap.page_allocator);
+    defer std.heap.page_allocator.free(categories);
+    const layout = (try profile.resolve(shared.provenance.profile_name)).layout;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const written = try arena.allocator().alloc(Written, inputs.len);
+    const warning_sources = try arena.allocator().alloc(WarningSource, inputs.len);
+    var doomed: std.ArrayListUnmanaged([]const u8) = .empty;
+
+    try conn.begin();
+    errdefer conn.rollback() catch {};
+    try pinTargetSchema(conn);
+    try requireSchema(conn, layout, categories);
+    for (inputs, written, warning_sources, receipts) |batch_input, *write, *warning_source, *receipt| {
+        const results = batch_input.results;
+        const run_id = try insertImportRun(conn, batch_input.options, results.file, resolved_profile_json, results.blocks.len);
+        try insertRunFiles(conn, layout, run_id, results);
+        write.* = .{ .results = results, .run_id = run_id, .first_block_ordinal = batch_input.options.first_block_ordinal };
+        warning_source.* = .{ .run_id = run_id, .warnings = batch_input.options.warnings, .results = results };
+        receipt.* = .{
+            .run_id = run_id,
+            .blocks_loaded = results.blocks.len,
+            .warnings = importWarningCount(batch_input.options.warnings, results),
+        };
+        if (shared.on_conflict == .replace) {
+            for (results.blocks) |*block| try doomed.append(arena.allocator(), block.key);
+        }
+    }
+    try copyImportWarnings(conn, layout, warning_sources);
+    try deleteBlocks(conn, layout, doomed.items, shared.categories);
+    try writeInputs(conn, layout, written);
+    try conn.commit();
 }
 
 /// Commit one parsed input, its complete resolved provenance, warnings, and all
@@ -1007,20 +1202,9 @@ pub fn importResults(
     try pinTargetSchema(conn);
     try requireSchema(conn, layout, categories);
     const run_id = try insertImportRun(conn, options, results.file, resolved_profile_json, results.blocks.len);
-    for (results.extra_files) |extra| {
-        if (layout != .entry) return error.ExtraFilesRequireEntryLayout;
-        _ = try conn.exec(
-            \\insert into zmine_import_run_file (run_id, role, path, size, modified_at)
-            \\values ($1, $2, $3, $4, timestamptz 'epoch' + $5::bigint * interval '1 microsecond')
-        , .{
-            run_id,
-            @as([]const u8, @tagName(extra.role)),
-            @as([]const u8, extra.path),
-            try toI64(extra.size),
-            try microseconds(extra.modified_ns),
-        });
-    }
-    const warning_count = try copyImportWarnings(conn, layout, run_id, options.warnings, results);
+    try insertRunFiles(conn, layout, run_id, results);
+    try copyImportWarnings(conn, layout, &.{.{ .run_id = run_id, .warnings = options.warnings, .results = results }});
+    const warning_count = importWarningCount(options.warnings, results);
     var receipt: ImportReceipt = .{ .run_id = run_id, .blocks_loaded = 0, .warnings = warning_count };
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -1074,18 +1258,13 @@ pub fn importResults(
         }
     }
     try deleteBlocks(conn, layout, doomed.items, options.categories);
-    for (results.blocks, write, 0..) |*block, wanted, source_block_ordinal| {
-        if (!wanted) continue;
-        const block_ordinal = std.math.add(
-            usize,
-            options.first_block_ordinal,
-            source_block_ordinal,
-        ) catch return error.ValueOutOfRange;
-        try copyBlockRecords(conn, layout, block, block_ordinal, run_id);
-        receipt.blocks_loaded += 1;
-    }
-    if (layout == .chem) try copyMolecules(conn, results.blocks, write);
-    try copyImportRunBlocks(conn, run_id, results, options.first_block_ordinal);
+    try writeInputs(conn, layout, &.{.{
+        .results = results,
+        .run_id = run_id,
+        .first_block_ordinal = options.first_block_ordinal,
+        .write = write,
+    }});
+    for (write) |wanted| receipt.blocks_loaded += @intFromBool(wanted);
     if (options.sync_id) |sync_id| {
         for (results.blocks) |*block| {
             const existed = existing.contains(block.key);
@@ -1363,15 +1542,15 @@ fn deleteCategoryRowsSqlAlloc(allocator: std.mem.Allocator, layout: Layout, sele
 }
 
 /// One COPY for the molecules of every written block that has one.
-fn copyMolecules(conn: *pg.Conn, blocks: []const ingest.BlockResult, write: []const bool) !void {
+fn copyMolecules(conn: *pg.Conn, inputs: []const Written) !void {
     const allocator = std.heap.page_allocator;
     var tuples: std.ArrayListUnmanaged(u8) = .empty;
     defer tuples.deinit(allocator);
     var count: usize = 0;
-    for (blocks, write) |*block, wanted| {
-        const found = &(block.molecule orelse continue);
-        if (!wanted) continue;
-        try appendMoleculeTuple(allocator, &tuples, block.key, found);
+    var blocks: WrittenBlocks = .{ .inputs = inputs };
+    while (try blocks.next()) |written| {
+        const found = &(written.block.molecule orelse continue);
+        try appendMoleculeTuple(allocator, &tuples, written.block.key, found);
         count += 1;
     }
     if (count == 0) return;
@@ -1427,20 +1606,6 @@ fn appendMoleculeTuple(
         try out.appendSlice(allocator, names.items);
     }
     try appendOptionalText(allocator, out, found.failure);
-}
-
-fn copyBlockRecords(
-    conn: *pg.Conn,
-    layout: Layout,
-    block: *const ingest.BlockResult,
-    block_ordinal: usize,
-    run_id: i64,
-) !void {
-    try copyBlock(conn, layout, block, block_ordinal, run_id);
-    if (layout.summarizes()) {
-        try copySummaries(conn, block);
-    }
-    try copyCategoryTables(conn, layout, block);
 }
 
 /// PostgreSQL keeps microseconds; a modification time is truncated toward
@@ -1679,13 +1844,14 @@ fn requireSchema(conn: *pg.Conn, layout: ?Layout, categories: ?[]const u8) !void
 /// Write the caller's warnings and then, block by block, one warning per
 /// item whose values did not fit their column type and one per data name
 /// the catalog does not define. Returns the number written.
-fn copyImportWarnings(
-    conn: *pg.Conn,
-    layout: Layout,
+const WarningSource = struct {
     run_id: i64,
     warnings: []const ImportWarning,
     results: *const ingest.Results,
-) !usize {
+};
+
+/// Rows `copyImportWarnings` writes for one run.
+fn importWarningCount(warnings: []const ImportWarning, results: *const ingest.Results) usize {
     var total = warnings.len;
     for (results.blocks) |*block| {
         total += block.categories.issues.len;
@@ -1693,13 +1859,25 @@ fn copyImportWarnings(
             if (firstSpelling(block.categories.unknown_items, index)) total += 1;
         }
     }
-    if (total == 0) return 0;
+    return total;
+}
 
-    var copy = try conn.copyIn(
+/// One COPY for the warnings of several runs.
+fn copyImportWarnings(conn: *pg.Conn, layout: Layout, sources: []const WarningSource) !void {
+    var copy = lazyCopy(
+        conn,
         keyedFor(layout, copy_import_warning_sql),
         .{ i64, i64, []const u8, []const u8, ?[]const u8, ?[]const u8, i64, ?i64, ?i64 },
     );
     defer copy.deinit();
+    for (sources) |source| try writeImportWarnings(&copy, source);
+    try copy.finish();
+}
+
+fn writeImportWarnings(copy: anytype, source: WarningSource) !void {
+    const run_id = source.run_id;
+    const warnings = source.warnings;
+    const results = source.results;
     var ordinal: usize = 0;
     for (warnings) |warning| {
         const line: ?i64 = if (warning.location) |location|
@@ -1771,8 +1949,6 @@ fn copyImportWarnings(
             ordinal += 1;
         }
     }
-    try expectCopied(total, try copy.finish());
-    return total;
 }
 
 pub const undefined_data_name_code = "undefined_data_name";
@@ -1786,91 +1962,92 @@ fn firstSpelling(names: []const []u8, index: usize) bool {
     return true;
 }
 
-fn copyImportRunBlocks(
-    conn: *pg.Conn,
-    run_id: i64,
-    results: *const ingest.Results,
-    first_block_ordinal: usize,
-) !void {
-    if (results.blocks.len == 0) return;
-    var copy = try conn.copyIn(
-        copy_import_run_block_sql,
-        .{ i64, i64, i64, []const u8 },
-    );
+/// Every block of every input, written or left alone by `sync`, is mapped
+/// to its run.
+fn copyImportRunBlocks(conn: *pg.Conn, inputs: []const Written) !void {
+    var copy = lazyCopy(conn, copy_import_run_block_sql, .{ i64, i64, i64, []const u8 });
     defer copy.deinit();
-    for (results.blocks, 0..) |*block, source_block_ordinal| {
-        const block_ordinal = std.math.add(
-            usize,
-            first_block_ordinal,
-            source_block_ordinal,
-        ) catch return error.ValueOutOfRange;
-        try copy.writeRow(.{
-            run_id,
-            try toI64(source_block_ordinal),
-            try toI64(block_ordinal),
-            @as([]const u8, block.name),
-        });
+    for (inputs) |written| {
+        for (written.results.blocks, 0..) |*block, source_block_ordinal| {
+            const block_ordinal = std.math.add(
+                usize,
+                written.first_block_ordinal,
+                source_block_ordinal,
+            ) catch return error.ValueOutOfRange;
+            try copy.writeRow(.{
+                written.run_id,
+                try toI64(source_block_ordinal),
+                try toI64(block_ordinal),
+                @as([]const u8, block.name),
+            });
+        }
     }
-    try expectCopied(results.blocks.len, try copy.finish());
+    try copy.finish();
 }
 
-fn copyBlock(
-    conn: *pg.Conn,
-    layout: Layout,
-    block: *const ingest.BlockResult,
-    block_ordinal: usize,
-    run_id: i64,
-) !void {
-    const digest = contentDigest(block);
+fn copyBlocks(conn: *pg.Conn, layout: Layout, inputs: []const Written) !void {
     switch (layout) {
         .entry => {
-            var copy = try conn.copyIn(keyed(.entry, copy_block_sql), .{ []const u8, ?[]const u8, []const u8, i64, []const u8, i64 });
+            var copy = lazyCopy(conn, keyed(.entry, copy_block_sql), .{ []const u8, ?[]const u8, []const u8, i64, []const u8, i64 });
             defer copy.deinit();
-            try copy.writeRow(.{
-                @as([]const u8, block.key),
-                @as(?[]const u8, block.extended_pdbid),
-                @as([]const u8, block.name),
-                try toI64(block_ordinal),
-                @as([]const u8, &digest),
-                run_id,
-            });
-            try expectCopied(1, try copy.finish());
+            var blocks: WrittenBlocks = .{ .inputs = inputs };
+            while (try blocks.next()) |written| {
+                const block = written.block;
+                const digest = contentDigest(block);
+                try copy.writeRow(.{
+                    @as([]const u8, block.key),
+                    @as(?[]const u8, block.extended_pdbid),
+                    @as([]const u8, block.name),
+                    try toI64(written.block_ordinal),
+                    @as([]const u8, &digest),
+                    written.run_id,
+                });
+            }
+            try copy.finish();
         },
         .chem => {
-            var copy = try conn.copyIn(keyed(.chem, copy_block_sql), .{ []const u8, []const u8, i64, []const u8, i64 });
+            var copy = lazyCopy(conn, keyed(.chem, copy_block_sql), .{ []const u8, []const u8, i64, []const u8, i64 });
             defer copy.deinit();
-            try copy.writeRow(.{
-                @as([]const u8, block.key),
-                @as([]const u8, block.name),
-                try toI64(block_ordinal),
-                @as([]const u8, &digest),
-                run_id,
-            });
-            try expectCopied(1, try copy.finish());
+            var blocks: WrittenBlocks = .{ .inputs = inputs };
+            while (try blocks.next()) |written| {
+                const block = written.block;
+                const digest = contentDigest(block);
+                try copy.writeRow(.{
+                    @as([]const u8, block.key),
+                    @as([]const u8, block.name),
+                    try toI64(written.block_ordinal),
+                    @as([]const u8, &digest),
+                    written.run_id,
+                });
+            }
+            try copy.finish();
         },
     }
 }
 
-/// One COPY per summary table; a table with no rows for the block is
-/// skipped.
-fn copySummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
-    const summary = &(block.summary orelse return);
-    const key: []const u8 = block.key;
-    if (summary.entry) |entry| {
-        var copy = try conn.copyIn(copy_atom_site_summary_sql, .{ []const u8, i64, ?i64, i64, i64, ?i64 });
+/// One COPY per summary table for all written blocks; a table without rows
+/// is skipped.
+fn copySummaries(conn: *pg.Conn, inputs: []const Written) !void {
+    {
+        var copy = lazyCopy(conn, copy_atom_site_summary_sql, .{ []const u8, i64, ?i64, i64, i64, ?i64 });
         defer copy.deinit();
-        try copy.writeRow(.{
-            key,
-            try toI64(entry.row_count),
-            try optionalCount(entry.model_count),
-            try toI64(entry.altloc_id_count),
-            try toI64(entry.altloc_row_count),
-            try optionalCount(entry.anisotrop_row_count),
-        });
-        try expectCopied(1, try copy.finish());
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
+            const entry = summary.entry orelse continue;
+            try copy.writeRow(.{
+                @as([]const u8, written.block.key),
+                try toI64(entry.row_count),
+                try optionalCount(entry.model_count),
+                try toI64(entry.altloc_id_count),
+                try toI64(entry.altloc_row_count),
+                try optionalCount(entry.anisotrop_row_count),
+            });
+        }
+        try copy.finish();
     }
-    if (summary.chains.len != 0) {
-        var copy = try conn.copyIn(copy_chain_summary_sql, .{
+    {
+        var copy = lazyCopy(conn, copy_chain_summary_sql, .{
             []const u8, []const u8, ?[]const u8, ?[]const u8,
             i64,        i64,        i64,         ?i64,
             ?i64,       ?i64,       ?i64,        ?i64,
@@ -1878,78 +2055,96 @@ fn copySummaries(conn: *pg.Conn, block: *const ingest.BlockResult) !void {
             ?bool,
         });
         defer copy.deinit();
-        for (summary.chains) |chain| try copy.writeRow(.{
-            key,
-            chain.label_asym_id,
-            chain.auth_asym_id,
-            chain.entity_id,
-            try toI64(chain.atom_count),
-            try toI64(chain.heavy_atom_count),
-            try toI64(chain.residue_count),
-            chain.label_seq_id_min,
-            chain.label_seq_id_max,
-            try optionalCount(chain.unobserved_residue_count),
-            try optionalCount(chain.zero_occupancy_residue_count),
-            try optionalCount(chain.incomplete_residue_count),
-            try toI64(chain.altloc_atom_count),
-            try toI64(chain.altloc_residue_count),
-            try toI64(chain.partial_occupancy_atom_count),
-            chain.b_iso_mean,
-            chain.trace_only,
-        });
-        try expectCopied(summary.chains.len, try copy.finish());
-    }
-    if (summary.entities.len != 0) {
-        var copy = try conn.copyIn(copy_entity_summary_sql, .{ []const u8, []const u8, ?[]const u8, ?i64, ?i64, i64, i64 });
-        defer copy.deinit();
-        for (summary.entities) |entity| try copy.writeRow(.{
-            key,
-            entity.entity_id,
-            entity.type,
-            try optionalCount(entity.sequence_length),
-            try optionalCount(entity.microheterogeneous_position_count),
-            try toI64(entity.chain_count),
-            try toI64(entity.observed_chain_count),
-        });
-        try expectCopied(summary.entities.len, try copy.finish());
-    }
-    if (summary.assemblies.len != 0) {
-        var entity_rows: usize = 0;
-        {
-            var copy = try conn.copyIn(copy_assembly_summary_sql, .{ []const u8, []const u8, ?i64, ?i64, ?i64, ?i64 });
-            defer copy.deinit();
-            for (summary.assemblies) |assembly| {
-                entity_rows += assembly.entities.len;
-                try copy.writeRow(.{
-                    key,
-                    assembly.assembly_id,
-                    assembly.oligomeric_count,
-                    try optionalCount(assembly.chain_count),
-                    try optionalCount(assembly.polymer_chain_count),
-                    try optionalCount(assembly.atom_count),
-                });
-            }
-            try expectCopied(summary.assemblies.len, try copy.finish());
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
+            for (summary.chains) |chain| try copy.writeRow(.{
+                @as([]const u8, written.block.key),
+                chain.label_asym_id,
+                chain.auth_asym_id,
+                chain.entity_id,
+                try toI64(chain.atom_count),
+                try toI64(chain.heavy_atom_count),
+                try toI64(chain.residue_count),
+                chain.label_seq_id_min,
+                chain.label_seq_id_max,
+                try optionalCount(chain.unobserved_residue_count),
+                try optionalCount(chain.zero_occupancy_residue_count),
+                try optionalCount(chain.incomplete_residue_count),
+                try toI64(chain.altloc_atom_count),
+                try toI64(chain.altloc_residue_count),
+                try toI64(chain.partial_occupancy_atom_count),
+                chain.b_iso_mean,
+                chain.trace_only,
+            });
         }
-        if (entity_rows != 0) {
-            var copy = try conn.copyIn(copy_assembly_entity_sql, .{ []const u8, []const u8, []const u8, i64 });
-            defer copy.deinit();
+        try copy.finish();
+    }
+    {
+        var copy = lazyCopy(conn, copy_entity_summary_sql, .{ []const u8, []const u8, ?[]const u8, ?i64, ?i64, i64, i64 });
+        defer copy.deinit();
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
+            for (summary.entities) |entity| try copy.writeRow(.{
+                @as([]const u8, written.block.key),
+                entity.entity_id,
+                entity.type,
+                try optionalCount(entity.sequence_length),
+                try optionalCount(entity.microheterogeneous_position_count),
+                try toI64(entity.chain_count),
+                try toI64(entity.observed_chain_count),
+            });
+        }
+        try copy.finish();
+    }
+    {
+        var copy = lazyCopy(conn, copy_assembly_summary_sql, .{ []const u8, []const u8, ?i64, ?i64, ?i64, ?i64 });
+        defer copy.deinit();
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
+            for (summary.assemblies) |assembly| try copy.writeRow(.{
+                @as([]const u8, written.block.key),
+                assembly.assembly_id,
+                assembly.oligomeric_count,
+                try optionalCount(assembly.chain_count),
+                try optionalCount(assembly.polymer_chain_count),
+                try optionalCount(assembly.atom_count),
+            });
+        }
+        try copy.finish();
+    }
+    {
+        var copy = lazyCopy(conn, copy_assembly_entity_sql, .{ []const u8, []const u8, []const u8, i64 });
+        defer copy.deinit();
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
             for (summary.assemblies) |assembly| {
                 for (assembly.entities) |entity| try copy.writeRow(.{
-                    key,
+                    @as([]const u8, written.block.key),
                     assembly.assembly_id,
                     entity.entity_id,
                     try toI64(entity.copy_count),
                 });
             }
-            try expectCopied(entity_rows, try copy.finish());
         }
+        try copy.finish();
     }
-    if (summary.elements.len != 0) {
-        var copy = try conn.copyIn(copy_atom_site_element_sql, .{ []const u8, []const u8, i64 });
+    {
+        var copy = lazyCopy(conn, copy_atom_site_element_sql, .{ []const u8, []const u8, i64 });
         defer copy.deinit();
-        for (summary.elements) |element| try copy.writeRow(.{ key, element.type_symbol, try toI64(element.atom_count) });
-        try expectCopied(summary.elements.len, try copy.finish());
+        var blocks: WrittenBlocks = .{ .inputs = inputs };
+        while (try blocks.next()) |written| {
+            const summary = &(written.block.summary orelse continue);
+            for (summary.elements) |element| try copy.writeRow(.{
+                @as([]const u8, written.block.key),
+                element.type_symbol,
+                try toI64(element.atom_count),
+            });
+        }
+        try copy.finish();
     }
 }
 

@@ -260,10 +260,14 @@ decided.
    tokenizing and parsing dominate a worker; the summary share is to be
    measured again, because the summaries now track chains and residues and
    no longer parse coordinates. The full-mirror load time is acceptable
-   under the rebuild policy. If it has to be faster, one COPY per category
-   table per input and the primary key indexes are what is left on the
-   database side; batching rows of several inputs per table would change
-   the per-input transaction and must be discussed first.
+   under the rebuild policy. Since 2026-11-29 a manifest load writes the
+   inputs that are already parsed in one transaction with one COPY per
+   table and column list (`postgres.importBatch`), and falls back to one
+   transaction per input when that fails. On 400 random entries this took
+   a fresh load from 2.0 s to 1.45 s and a `replace` load from 3.5-4.1 s
+   to 1.4 s. What is left on the database side: blocks store different
+   column lists of a category, so a batch still sends a few hundred
+   COPYs, and the primary key indexes.
 3. The minimal chemistry reference version is done (`CHEM_DOMAIN.md`,
    decided with the owner on 2026-10-28). `zmine load --profile chem-v1
    --schema chem` loads the CCD, PRDCC, PRD, family, and component-model

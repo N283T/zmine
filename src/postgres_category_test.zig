@@ -488,6 +488,121 @@ test "every table carries the lower-case entry key of a block named in upper cas
     try expectCount(&conn, "select count(*) from zmine_composition_summary where pdbid = '1abc'", 1);
 }
 
+fn batchOptions(
+    selection: *const Selection,
+    on_conflict: zmine.postgres.ConflictPolicy,
+    first_block_ordinal: usize,
+) zmine.postgres.ImportOptions {
+    var options = importOptions(selection, on_conflict);
+    options.first_block_ordinal = first_block_ordinal;
+    return options;
+}
+
+test "a batch commits each input as its own run and fails as a whole" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-batch-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_category_batch", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_category_batch cascade", .{}) catch |err|
+            std.debug.panic("failed to remove category batch test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_category_batch", .{});
+
+    const selection = try select(&.{ "entity", "cell" });
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
+
+    // The two blocks store different items of `entity`, so that table
+    // needs two column lists.
+    var first = try ingestText(allocator, &selection,
+        \\data_1AAA
+        \\_entry.id 1AAA
+        \\loop_
+        \\_entity.id
+        \\_entity.type
+        \\1 polymer
+        \\2 water
+        \\_cell.entry_id 1AAA
+        \\_cell.length_a 10.0
+        \\_local_note.text hello
+        \\
+    );
+    defer first.deinit();
+    var second = try ingestText(allocator, &selection,
+        \\data_2BBB
+        \\_entry.id 2BBB
+        \\_entity.id 1
+        \\_entity.type polymer
+        \\_entity.formula_weight 99.5
+        \\
+    );
+    defer second.deinit();
+
+    var receipts: [2]zmine.postgres.ImportReceipt = undefined;
+    try zmine.postgres.importBatch(&conn, &.{
+        .{ .results = &first, .options = batchOptions(&selection, .@"error", 0) },
+        .{ .results = &second, .options = batchOptions(&selection, .@"error", 1) },
+    }, &receipts);
+    try std.testing.expect(receipts[0].run_id != receipts[1].run_id);
+    try std.testing.expectEqual(@as(usize, 1), receipts[0].blocks_loaded);
+    try std.testing.expectEqual(@as(usize, 1), receipts[0].warnings);
+    try std.testing.expectEqual(@as(usize, 0), receipts[1].warnings);
+
+    try expectCount(&conn, "select count(*) from zmine_import_run", 2);
+    try expectCount(&conn, "select count(distinct current_run_id) from zmine_block", 2);
+    // Each block belongs to its own run, at its manifest-wide ordinal.
+    try expectCount(&conn,
+        \\select count(*) from zmine_block b
+        \\join zmine_import_run_block r
+        \\  on r.run_id = b.current_run_id and r.block_name = b.block_name
+        \\  and r.block_ordinal = b.block_ordinal
+        \\where (b.pdbid, b.block_ordinal) in (('1aaa', 0), ('2bbb', 1))
+    , 2);
+    try expectCount(&conn,
+        \\select count(*) from zmine_import_warning w
+        \\join zmine_block b on b.current_run_id = w.run_id
+        \\where b.pdbid = '1aaa' and w.pdbid = '1aaa'
+    , 1);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '1aaa' and formula_weight is null", 2);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '2bbb' and formula_weight = 99.5", 1);
+    try expectCount(&conn, "select count(*) from cell where pdbid = '1aaa' and length_a = 10.0", 1);
+
+    // A block that is already stored fails the whole batch under `error`,
+    // and the new input of the batch is not committed either.
+    var third = try ingestText(allocator, &selection, "data_3CCC\n_entry.id 3CCC\n_entity.id 1\n_entity.type polymer\n");
+    defer third.deinit();
+    try std.testing.expectError(error.PG, zmine.postgres.importBatch(&conn, &.{
+        .{ .results = &third, .options = batchOptions(&selection, .@"error", 2) },
+        .{ .results = &second, .options = batchOptions(&selection, .@"error", 3) },
+    }, &receipts));
+    try expectCount(&conn, "select count(*) from zmine_import_run", 2);
+    try expectCount(&conn, "select count(*) from zmine_block where pdbid = '3ccc'", 0);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '3ccc'", 0);
+
+    // Two inputs of one batch with the same block fail it, also under
+    // `replace`, so that the caller writes them in order.
+    try std.testing.expectError(error.PG, zmine.postgres.importBatch(&conn, &.{
+        .{ .results = &third, .options = batchOptions(&selection, .replace, 2) },
+        .{ .results = &third, .options = batchOptions(&selection, .replace, 3) },
+    }, &receipts));
+    try expectCount(&conn, "select count(*) from zmine_block where pdbid = '3ccc'", 0);
+
+    // `replace` deletes the stored rows of every input of the batch first.
+    var replacement = try ingestText(allocator, &selection, "data_1aaa\n_entry.id 1AAA\n_entity.id 7\n_entity.type water\n");
+    defer replacement.deinit();
+    try zmine.postgres.importBatch(&conn, &.{
+        .{ .results = &replacement, .options = batchOptions(&selection, .replace, 4) },
+        .{ .results = &second, .options = batchOptions(&selection, .replace, 5) },
+    }, &receipts);
+    try expectCount(&conn, "select count(*) from zmine_import_run", 4);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '1aaa'", 1);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '1aaa' and id = '7'", 1);
+    try expectCount(&conn, "select count(*) from entity where pdbid = '2bbb'", 1);
+    try expectCount(&conn, "select count(*) from cell", 0);
+    try expectCount(&conn, "select count(*) from zmine_block", 2);
+}
+
 test "a relation named like a selected category is never adopted" {
     const allocator = std.testing.allocator;
     var conn = try openConnection(allocator, "zmine-category-conflict-test");

@@ -287,7 +287,10 @@ Two blocks of one input that name the same entry in the two forms have one
 key, so the second fails the import as a duplicate.
 
 Within one input the parser rejects a repeated block name before any database
-work, so one import transaction never contains the same block twice.
+work. A manifest load can write several inputs in one transaction; two of
+them with the same key fail it, also under `replace`, and the load then
+writes its inputs one transaction each, in manifest order, so the later
+input fails under `error` and wins under `replace`.
 
 ## Duplicate blocks
 
@@ -337,7 +340,8 @@ import fails as a database error and changes nothing.
 
 ## Import provenance and warnings
 
-`zmine_import_run` represents one successfully committed input import. It
+`zmine_import_run` represents one successfully committed input import,
+also when a manifest load committed it in a transaction with other inputs. It
 records the input source, paired nullable manifest source and input ordinal,
 conflict policy, the resolved profile it used, tool identity/version, schema
 version, and database timestamp. Single-file loads store both manifest fields
