@@ -307,7 +307,9 @@ decided.
    and entry and category pages. Phase 2, the SQL console (`POST
    /api/sql`), and phase 3, compound search (`--chem-schema`, structure
    search with the zchem extension, drawings by zchem in the server), are
-   done too. Next is phase 4, the operations page and the sync job.
+   done too, and phase 4, the operations page with a sync job that the
+   page starts and a sync lock (`zmine sync` refuses while another runs).
+   Next is phase 5, the source files and Mol*.
 
 Deliberately not next, with the reason:
 

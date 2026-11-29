@@ -19,7 +19,7 @@ zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
-zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME]
+zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -193,7 +193,10 @@ whose file is gone. Its default output is a text report written for people;
 described in [`SYNC.md`](SYNC.md). The exit code is 0 when every file
 loaded, 2 when the removal limit stopped the run, 3 when `DIR` has no entry
 files or cannot be read, and otherwise that of the most severe failed file
-(the order is 1, 5, 4, 3), or 130/143 when it was cancelled.
+(the order is 1, 5, 4, 3), or 130/143 when it was cancelled. A sync holds
+an advisory lock on its schema while it runs; when another session holds
+it, the sync changes nothing and exits with code 2 (JSON code
+`sync_running`). A dry run takes no lock.
 
 ## Serve
 
@@ -209,7 +212,8 @@ resolved. Every connection's transactions are read only and stopped after
 30 seconds. `--max-rows N` (1 to 1,000,000, default 10,000) caps the rows
 of a SQL console result shown as JSON. `--chem-schema NAME` adds the
 compound pages over a chem schema, which must be a zmine chem layout of the
-current version. The pages and the API are described in [`GUI.md`](GUI.md).
+current version. `--allow-sync DIR` lets the operations page start `zmine
+sync DIR` of the schema, as `--sync-user ROLE` when given. The pages and the API are described in [`GUI.md`](GUI.md).
 The exit code is 2 for an invalid or occupied address and 5 when the
 schema cannot be served.
 

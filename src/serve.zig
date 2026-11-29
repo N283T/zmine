@@ -19,6 +19,8 @@ const search = @import("serve/search.zig");
 const sql_console = @import("serve/sql.zig");
 const compound = @import("serve/compound.zig");
 const depict = @import("serve/depict.zig");
+const ops = @import("serve/ops.zig");
+const job = @import("serve/job.zig");
 const catalog = zmine.catalog;
 const Selection = zmine.category.Selection;
 
@@ -40,6 +42,17 @@ pub const Options = struct {
     max_rows: u32 = default_max_rows,
     /// The chem schema the compound pages search, if any.
     chem_schema: ?[]const u8 = null,
+    /// With a mirror folder, the operations page can start a sync of it.
+    sync: ?SyncOptions = null,
+};
+
+pub const SyncOptions = struct {
+    /// The mirror folder, absolute.
+    root: []const u8,
+    /// The role the sync connects as; null for the server's own.
+    user: ?[]const u8,
+    /// The server's environment, which the sync inherits.
+    environ: *const std.process.Environ.Map,
 };
 
 pub const default_max_rows: u32 = 10_000;
@@ -58,6 +71,8 @@ const State = struct {
     entry_sql: []const u8,
     /// Present with `--chem-schema`.
     chem: ?Chem,
+    /// Present with `--allow-sync`.
+    job: ?*job.Job,
     server: *std.Io.net.Server,
 };
 
@@ -90,6 +105,14 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
     defer if (conn_owned) conn.deinit();
     const metadata = try readMetadata(arena, &conn);
     const chem: ?Chem = if (options.chem_schema) |name| try readChem(arena, &conn, name, &metadata.selection) else null;
+    var sync_job: ?job.Job = if (options.sync) |sync_options|
+        .{ .io = io, .gpa = gpa, .config = try syncConfig(arena, io, sync_options, options.schema, metadata.categories) }
+    else
+        null;
+    if (options.sync != null and !isLoopback(options.address)) std.debug.print(
+        "zmine serve: warning: --allow-sync on a non-loopback address lets anyone who reaches {f} start a sync\n",
+        .{options.address},
+    );
 
     var info: std.Io.Writer.Allocating = .init(arena);
     {
@@ -114,6 +137,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         try stringify.write(options.chem_schema);
         try stringify.objectField("structure_search");
         try stringify.write(if (chem) |value| value.schemas.extension != null else false);
+        try stringify.objectField("sync_allowed");
+        try stringify.write(options.sync != null);
         try stringify.endObject();
     }
     var attributes: std.Io.Writer.Allocating = .init(arena);
@@ -131,6 +156,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .attributes_json = attributes.written(),
         .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
         .chem = chem,
+        .job = if (sync_job) |*value| value else null,
         .server = &server,
     };
 
@@ -173,6 +199,8 @@ fn openConnection(gpa: std.mem.Allocator, options: Options) !pg.Conn {
 const Metadata = struct {
     version: i64,
     selection: Selection,
+    /// The stored selection text.
+    categories: []const u8,
     entries: i64,
 };
 
@@ -205,7 +233,44 @@ fn readMetadata(arena: std.mem.Allocator, conn: *pg.Conn) !Metadata {
 
     var count = (try conn.row("select count(*) from zmine_block", .{})).?;
     defer count.deinit() catch {};
-    return .{ .version = version, .selection = selection, .entries = try count.get(i64, 0) };
+    return .{ .version = version, .selection = selection, .categories = categories, .entries = try count.get(i64, 0) };
+}
+
+fn isLoopback(address: std.Io.net.IpAddress) bool {
+    return switch (address) {
+        .ip4 => |ip4| ip4.bytes[0] == 127,
+        .ip6 => |ip6| std.mem.eql(u8, &ip6.bytes, &(@as([15]u8, @splat(0)) ++ [_]u8{1})),
+    };
+}
+
+/// The sync job's files, in a folder of its own under the temporary
+/// directory: the selection file and the log.
+fn syncConfig(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    sync_options: SyncOptions,
+    schema: ?[]const u8,
+    categories: []const u8,
+) !job.Config {
+    const tmp = sync_options.environ.get("TMPDIR") orelse "/tmp";
+    const folder = try std.fmt.allocPrint(arena, "{s}/zmine-serve-{d}", .{
+        std.mem.trimEnd(u8, tmp, "/"),
+        std.Io.Timestamp.now(io, .real).nanoseconds,
+    });
+    try std.Io.Dir.createDirAbsolute(io, folder, .default_dir);
+    const categories_path = try std.fmt.allocPrint(arena, "{s}/categories.txt", .{folder});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = categories_path, .data = try job.selectionText(arena, categories) });
+    const environ = try arena.create(std.process.Environ.Map);
+    environ.* = try sync_options.environ.clone(arena);
+    if (sync_options.user) |user| try environ.put("PGUSER", user);
+    return .{
+        .exe_path = try std.process.executablePathAlloc(io, arena),
+        .root = sync_options.root,
+        .schema = schema,
+        .categories_path = categories_path,
+        .log_path = try std.fmt.allocPrint(arena, "{s}/sync.log", .{folder}),
+        .environ = environ,
+    };
 }
 
 /// Check that `name` is a zmine chem schema of this version with the
@@ -727,6 +792,29 @@ fn route(
             },
         }
     }
+    if (parts.len == 1 and std.mem.eql(u8, parts[0], "sync")) return syncRoute(state, arena, conn, method);
+    if (parts.len >= 1 and (std.mem.eql(u8, parts[0], "runs") or std.mem.eql(u8, parts[0], "syncs"))) {
+        if (method != .GET) return methodNotAllowed(arena);
+        const runs = std.mem.eql(u8, parts[0], "runs");
+        if (parts.len == 1) {
+            const offset = queryInteger(query, "offset") orelse 0;
+            const limit = @min(queryInteger(query, "limit") orelse ops.default_limit, ops.max_limit);
+            const offset_text = try std.fmt.allocPrint(arena, "{d}", .{offset});
+            const limit_text = try std.fmt.allocPrint(arena, "{d}", .{limit});
+            return queryJson(state, arena, conn, if (runs) ops.runs_sql else ops.syncs_sql, &.{ offset_text, limit_text }).?;
+        }
+        if (parts.len == 2) {
+            const id = std.fmt.parseInt(u63, parts[1], 10) catch
+                return errorResponse(arena, .not_found, "not_found", "no such run", parts[1]);
+            const id_text = try std.fmt.allocPrint(arena, "{d}", .{id});
+            return queryJson(state, arena, conn, if (runs) ops.run_sql else ops.sync_sql, &.{id_text}) orelse
+                errorResponse(arena, .not_found, "not_found", if (runs) "no such run" else "no such sync", parts[1]);
+        }
+    }
+    if (parts.len == 1 and (std.mem.eql(u8, parts[0], "warnings") or std.mem.eql(u8, parts[0], "schema"))) {
+        if (method != .GET) return methodNotAllowed(arena);
+        return queryJson(state, arena, conn, if (std.mem.eql(u8, parts[0], "warnings")) ops.warnings_sql else ops.schema_sql, &.{}).?;
+    }
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "depict.svg")) {
         if (method != .GET) return methodNotAllowed(arena);
         const smiles = (try queryParam(arena, query, "smiles")) orelse
@@ -779,6 +867,59 @@ fn route(
         }
     }
     return errorResponse(arena, .not_found, "not_found", "no such endpoint", path);
+}
+
+/// `GET /api/sync` reports the job and the sync the database records as
+/// running; `POST` starts a sync and `DELETE` cancels it.
+fn syncRoute(state: *State, arena: std.mem.Allocator, conn: *?pg.Conn, method: std.http.Method) !Response {
+    switch (method) {
+        .GET => {},
+        .POST => {
+            const sync_job = state.job orelse
+                return errorResponse(arena, .forbidden, "sync_disabled", "the server was started without --allow-sync", null);
+            return switch (try sync_job.start()) {
+                .started => .{ .status = .accepted, .body = "{\"started\":true}" },
+                .busy => errorResponse(arena, .conflict, "sync_running", "a sync this server started is still running", null),
+            };
+        },
+        .DELETE => {
+            const sync_job = state.job orelse
+                return errorResponse(arena, .forbidden, "sync_disabled", "the server was started without --allow-sync", null);
+            if (!sync_job.cancel()) return errorResponse(arena, .conflict, "not_running", "no sync is running", null);
+            return .{ .body = "{\"cancel_requested\":true}" };
+        },
+        else => return methodNotAllowed(arena),
+    }
+    // What the database says: whether any session holds the sync lock, and
+    // the latest sync with what it has logged so far.
+    const database = queryJson(state, arena, conn,
+        \\select json_build_object(
+        \\    'lock_held', exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.objsubid = 2
+        \\        and l.classid = (hashtext('zmine sync')::bigint & 4294967295)::oid
+        \\        and l.objid = (hashtext(current_schema())::bigint & 4294967295)::oid),
+        \\    'latest', (select to_jsonb(s) || jsonb_build_object(
+        \\            'logged', (select count(*) from zmine_sync_change c where c.sync_id = s.sync_id))
+        \\        from zmine_sync_run s order by s.sync_id desc limit 1)
+        \\)::text
+    , &.{}).?;
+    if (database.status != .ok) return database;
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    try json.beginObject();
+    try json.objectField("allowed");
+    try json.write(state.job != null);
+    try json.objectField("database");
+    try json.beginWriteRaw();
+    try out.writer.writeAll(database.body);
+    json.endWriteRaw();
+    if (state.job) |sync_job| {
+        try json.objectField("job");
+        try json.beginObject();
+        try sync_job.writeStatus(arena, &json);
+        try json.endObject();
+    }
+    try json.endObject();
+    return .{ .body = out.written() };
 }
 
 /// A compound search: a database error about a value is the query's
@@ -999,4 +1140,12 @@ test {
     _ = sql_console;
     _ = compound;
     _ = depict;
+    _ = ops;
+    _ = job;
+}
+
+test "loopback addresses" {
+    try std.testing.expect(isLoopback(try std.Io.net.IpAddress.parse("127.0.0.1", 80)));
+    try std.testing.expect(isLoopback(try std.Io.net.IpAddress.parse("::1", 80)));
+    try std.testing.expect(!isLoopback(try std.Io.net.IpAddress.parse("0.0.0.0", 80)));
 }

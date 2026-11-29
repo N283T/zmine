@@ -33,7 +33,7 @@ const usage =
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
     \\      [--allow-many-removals]
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
-    \\      [--chem-schema NAME]
+    \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -66,7 +66,8 @@ const usage =
     \\                   schema, read only, on --listen (default 127.0.0.1:8080);
     \\                   --jobs requests at a time, each with its own connection;
     \\                   --max-rows caps a SQL console result (default 10000);
-    \\                   --chem-schema adds compound search over a chem schema
+    \\                   --chem-schema adds compound search over a chem schema;
+    \\                   --allow-sync lets the operations page sync DIR, as ROLE
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -159,6 +160,15 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
     auth.application_name = "zmine serve";
     var stdout_buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
+    var sync_root: ?[]const u8 = null;
+    defer if (sync_root) |root| init.gpa.free(root);
+    if (request.allow_sync) |folder| {
+        sync_root = input.absolutePath(init.gpa, init.io, folder) catch |err| {
+            var buffer: [512]u8 = undefined;
+            try writeStderr(init.io, try std.fmt.bufPrint(&buffer, "error: cannot use --allow-sync {s} ({s})\n", .{ folder, @errorName(err) }));
+            return Exit.usage_error;
+        };
+    }
     serve.run(init.gpa, init.io, .{
         .address = request.address,
         .schema = request.schema,
@@ -167,6 +177,7 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         .auth = auth,
         .max_rows = request.max_rows,
         .chem_schema = request.chem_schema,
+        .sync = if (sync_root) |root| .{ .root = root, .user = request.sync_user, .environ = init.environ_map } else null,
     }, &stdout.interface) catch |err| {
         if (err == error.NotChemSchema) {
             var buffer: [512]u8 = undefined;
@@ -1368,6 +1379,7 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
             "error: invalid --listen value '{s}' (expected ADDRESS:PORT, such as 127.0.0.1:8080 or [::1]:8080)\n",
             .{failure.value.?},
         ),
+        .sync_user_requires_allow_sync => "error: --sync-user requires --allow-sync DIR\n",
         .invalid_max_rows => try std.fmt.bufPrint(
             &buffer,
             "error: invalid --max-rows value '{s}' (expected 1..1000000)\n",

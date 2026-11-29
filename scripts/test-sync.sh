@@ -122,6 +122,25 @@ set -e
 [[ $status -eq 3 ]] || fail
 grep -q '^No entry files' "$work/empty.txt"
 
+# One sync of a schema at a time: while another session holds the lock, a
+# sync changes nothing and says why. A dry run needs no lock.
+psql -X -q -c "select pg_advisory_lock(hashtext('zmine sync'), hashtext(current_schema()))" -c "select pg_sleep(30)" >/dev/null &
+holder=$!
+for _ in $(seq 100); do
+    if [[ $(q "select count(*) from pg_locks where locktype = 'advisory' and granted") == 1 ]]; then break; fi
+    sleep 0.1
+done
+set +e
+sync >"$work/locked.txt"
+status=$?
+set -e
+[[ $status -eq 2 ]] || fail
+grep -q '^Another sync of this schema is running' "$work/locked.txt" || fail
+sync --dry-run >/dev/null
+kill "$holder" 2>/dev/null || true
+wait "$holder" 2>/dev/null || true
+q "select pg_terminate_backend(pid) from pg_stat_activity where query like '%pg_sleep(30)%' and pid <> pg_backend_pid()" >/dev/null
+
 # load --validation finds a report in a tree laid out as the current
 # archive's validation reports.
 PGOPTIONS="-c search_path=zmine_validation_test" "$zmine" load tests/fixtures/pdb/1crn.cif.gz \

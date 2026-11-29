@@ -498,6 +498,262 @@ async function renderCompound(id) {
   document.title = `${c.compound_id} · zmine`;
 }
 
+// ---- Operations -------------------------------------------------------------
+
+function formatBytes(n) {
+  if (n === null || n === undefined) return "—";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  let v = Number(n);
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function formatTime(t) {
+  if (!t) return "—";
+  const d = new Date(t);
+  return isNaN(d) ? String(t) : d.toLocaleString();
+}
+
+let opsTimer = null;
+
+function renderOps() {
+  const syncBox = h("div", { class: "panel" }, h("p", { class: "muted" }, "Loading…"));
+  const runsBox = h("div", {});
+  const syncsBox = h("div", {});
+  const warningsBox = h("div", {});
+  const schemaBox = h("div", {});
+  let runsOffset = 0;
+
+  async function loadSync() {
+    clearTimeout(opsTimer);
+    if (!location.hash.startsWith("#/ops")) return;
+    try {
+      const data = await api("/api/sync");
+      syncBox.replaceChildren(...syncPanel(data));
+      const running = (data.job && data.job.state === "running") || data.database.lock_held;
+      opsTimer = setTimeout(loadSync, running ? 2000 : 15000);
+      if (!running && syncBox.dataset.wasRunning === "1") { loadSyncs(); loadRuns(); }
+      syncBox.dataset.wasRunning = running ? "1" : "0";
+    } catch (error) {
+      syncBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  function syncPanel(data) {
+    const job = data.job;
+    const latest = data.database.latest;
+    const nodes = [h("h2", { style: "margin-top:0" }, "Sync")];
+    if (!data.allowed) {
+      nodes.push(h("p", { class: "muted" }, "Start the server with --allow-sync DIR to sync a mirror from this page."));
+    } else {
+      const running = job.state === "running";
+      nodes.push(h("div", { class: "sql-bar" },
+        h("span", {}, "Mirror ", h("span", { class: "mono" }, job.root)),
+        h("span", { class: "spacer" }),
+        h("button", {
+          class: "primary", disabled: running || data.database.lock_held,
+          onclick: async () => {
+            if (!confirm(`Sync the database with ${job.root}? New and changed entries are loaded and removed ones deleted.`)) return;
+            try { await api("/api/sync", {}); } catch (error) { alert(error.message); }
+            loadSync();
+          },
+        }, "Start sync"),
+        h("button", {
+          disabled: !running || job.cancel_requested,
+          onclick: async () => {
+            await fetch("/api/sync", { method: "DELETE" });
+            loadSync();
+          },
+        }, job.cancel_requested ? "Stopping…" : "Stop")));
+    }
+    if (data.database.lock_held && !(job && job.state === "running")) {
+      nodes.push(h("p", {}, h("span", { class: "badge" }, "running"), " A sync started elsewhere (the command line) is running."));
+    }
+    if (latest) {
+      const toLoad = latest.file_count - latest.unchanged;
+      const done = latest.finished_at === null;
+      const fraction = toLoad > 0 ? Math.min(1, latest.logged / toLoad) : 1;
+      nodes.push(h("p", {},
+        done ? h("span", { class: "badge" }, "in progress") : h("span", { class: "muted" }, "Latest:"),
+        " ", h("a", { href: `#/sync/${latest.sync_id}` }, `sync ${latest.sync_id}`),
+        ` started ${formatTime(latest.started_at)}`,
+        latest.finished_at ? `, finished ${formatTime(latest.finished_at)}` : "",
+        latest.cancelled ? " (stopped)" : ""));
+      if (done) {
+        nodes.push(h("div", { class: "progress" }, h("div", { style: `width:${(fraction * 100).toFixed(1)}%` })),
+          h("p", { class: "muted" }, `${latest.logged.toLocaleString()} of about ${toLoad.toLocaleString()} changes logged`));
+      } else {
+        nodes.push(h("p", { class: "muted" },
+          `${latest.file_count.toLocaleString()} files: ${latest.added} added, ${latest.updated} updated, ${latest.removed} removed, ${latest.failed} failed, ${latest.unchanged.toLocaleString()} unchanged`));
+      }
+    }
+    if (job && job.state !== "idle") {
+      const status = job.state === "running" ? "running"
+        : job.failure ? `could not start: ${job.failure}`
+          : job.signal ? `ended by ${job.signal}` : `exit code ${job.exit_code}`;
+      nodes.push(h("details", { open: job.state === "running" },
+        h("summary", {}, `Output of the sync this server started (${status})`),
+        h("pre", { class: "log" }, job.output || "")));
+    }
+    return nodes;
+  }
+
+  async function loadRuns() {
+    try {
+      const data = await api(`/api/runs?offset=${runsOffset}&limit=20`);
+      const last = runsOffset + data.runs.length;
+      runsBox.replaceChildren(
+        h("div", { class: "pager" }, `${runsOffset + 1}–${last} of ${data.total.toLocaleString()} load runs`,
+          h("span", { class: "spacer" }),
+          h("button", { disabled: runsOffset === 0, onclick: () => { runsOffset = Math.max(0, runsOffset - 20); loadRuns(); } }, "Newer"),
+          h("button", { disabled: last >= data.total, onclick: () => { runsOffset += 20; loadRuns(); } }, "Older")),
+        table(data.runs, [
+          ["run_id", "Run", true], ["recorded_at", "Recorded"], ["source_path", "Source"],
+          ["block_count", "Blocks", true], ["current_blocks", "Current", true], ["warning_count", "Warnings", true],
+          ["on_conflict", "On conflict"], ["tool_version", "zmine"],
+        ], (key, v, row) => {
+          if (key === "run_id") return h("a", { href: `#/run/${v}` }, String(v));
+          if (key === "recorded_at") return h("span", { class: "nowrap" }, formatTime(v));
+          if (key === "source_path") return h("span", { class: "mono" }, v || row.source);
+          return value(v);
+        }));
+    } catch (error) {
+      runsBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  async function loadSyncs() {
+    try {
+      const data = await api("/api/syncs?limit=20");
+      syncsBox.replaceChildren(data.syncs.length === 0 ? h("p", { class: "muted" }, "No sync has run.") :
+        table(data.syncs, [
+          ["sync_id", "Sync", true], ["started_at", "Started"], ["root", "Mirror"], ["file_count", "Files", true],
+          ["added", "Added", true], ["updated", "Updated", true], ["removed", "Removed", true], ["failed", "Failed", true],
+          ["cancelled", "Stopped"],
+        ], (key, v) => {
+          if (key === "sync_id") return h("a", { href: `#/sync/${v}` }, String(v));
+          if (key === "started_at") return h("span", { class: "nowrap" }, formatTime(v));
+          if (key === "root") return h("span", { class: "mono" }, v);
+          if (key === "failed" && v) return h("span", { class: "badge bad" }, String(v));
+          if (key === "cancelled") return v ? "yes" : "";
+          return value(v);
+        }));
+    } catch (error) {
+      syncsBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  async function loadWarnings() {
+    try {
+      const data = await api("/api/warnings");
+      warningsBox.replaceChildren(...[data.by_code.length === 0 ? h("p", { class: "muted" }, "The current entries have no import warnings.") : [
+        table(data.by_code, [["code", "Code"], ["warnings", "Warnings", true], ["occurrences", "Occurrences", true], ["entries", "Entries", true]]),
+        h("details", {}, h("summary", {}, `The latest ${data.latest.length} warnings`),
+          table(data.latest, [["pdbid", "Entry"], ["code", "Code"], ["data_name", "Data name"], ["message", "Message"], ["occurrences", "Times", true]],
+            (key, v) => key === "pdbid" && v ? entryLink(v) : value(v))),
+      ]].flat(Infinity));
+    } catch (error) {
+      warningsBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  async function loadSchema() {
+    try {
+      const data = await api("/api/schema");
+      const tables = data.tables;
+      schemaBox.replaceChildren(
+        h("div", { class: "grid" },
+          stat("Schema", data.schema),
+          stat("Version", data.metadata.schema_version),
+          stat("Layout", data.metadata.layout),
+          stat("Size", formatBytes(data.total_bytes)),
+          stat("Categories", info.categories.length),
+          stat("Profiles", data.profiles.map((p) => p.profile_name).join(", "))),
+        h("details", {}, h("summary", {}, `Tables and views (${tables.length}), largest first`),
+          table(tables, [["name", "Name"], ["view", "View"], ["estimated_rows", "Rows (estimate)", true], ["bytes", "Size", true]],
+            (key, v) => key === "bytes" ? formatBytes(v) : key === "view" ? (v ? "view" : "") : value(v))),
+        h("details", {}, h("summary", {}, "Resolved profiles"),
+          ...data.profiles.map((p) => h("pre", { class: "log" }, JSON.stringify(p.resolved_profile, null, 2)))));
+    } catch (error) {
+      schemaBox.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+  }
+
+  show(h("h1", {}, "Operations"),
+    h("p", { class: "sub" }, "Loads, syncs, and warnings recorded in the schema."),
+    syncBox,
+    h("h2", {}, "Syncs"), syncsBox,
+    h("h2", {}, "Load runs"), runsBox,
+    h("h2", {}, "Import warnings"), warningsBox,
+    h("h2", {}, "Schema"), schemaBox);
+  loadSync();
+  loadSyncs();
+  loadRuns();
+  loadWarnings();
+  loadSchema();
+}
+
+async function renderRun(id) {
+  show(h("p", { class: "muted" }, "Loading…"));
+  let data;
+  try { data = await api("/api/runs/" + encodeURIComponent(id)); } catch (error) { return showError(error); }
+  const r = data.run;
+  show(
+    h("h1", {}, `Load run ${r.run_id}`),
+    h("p", { class: "sub mono" }, r.source_path || r.source),
+    h("div", { class: "grid" },
+      stat("Recorded", formatTime(r.recorded_at)),
+      stat("Profile", r.profile_name),
+      stat("On conflict", r.on_conflict),
+      stat("Blocks", r.block_count),
+      stat("Warnings", data.warning_count),
+      stat("zmine", r.tool_version),
+      r.manifest_source ? stat("Manifest", `${r.manifest_source} #${r.input_ordinal}`) : null,
+      r.source_size !== null ? stat("Size", formatBytes(r.source_size)) : null),
+    data.files.length ? [h("h2", {}, "Files added to the entry"), table(data.files, [["role", "Role"], ["path", "Path"], ["size", "Size", true]],
+      (key, v) => key === "size" ? formatBytes(v) : key === "path" ? h("span", { class: "mono" }, v) : value(v))] : null,
+    h("h2", {}, `Blocks (${data.block_count.toLocaleString()})`),
+    h("div", { class: "tags" }, data.blocks.map((b) => b.current
+      ? h("a", { class: "tag mono", href: "#/entry/" + encodeURIComponent(b.block_name) }, b.block_name)
+      : h("span", { class: "tag mono muted", title: "replaced by a later run or removed" }, b.block_name))),
+    data.warning_count ? [h("h2", {}, `Warnings (${data.warning_count.toLocaleString()})`),
+      table(data.warnings, [["pdbid", "Entry"], ["code", "Code"], ["data_name", "Data name"], ["message", "Message"],
+        ["occurrences", "Times", true], ["line_number", "Line", true]])] : null);
+  document.title = `Run ${r.run_id} · zmine`;
+}
+
+async function renderSyncDetail(id) {
+  show(h("p", { class: "muted" }, "Loading…"));
+  let data;
+  try { data = await api("/api/syncs/" + encodeURIComponent(id)); } catch (error) { return showError(error); }
+  const s = data.sync;
+  show(
+    h("h1", {}, `Sync ${s.sync_id}`),
+    h("p", { class: "sub mono" }, s.root),
+    h("div", { class: "grid" },
+      stat("Started", formatTime(s.started_at)),
+      stat("Finished", s.finished_at ? formatTime(s.finished_at) : "not finished"),
+      stat("Files", s.file_count),
+      stat("Unchanged", s.unchanged),
+      stat("Added", s.added ?? data.logged.added ?? 0),
+      stat("Updated", s.updated ?? data.logged.updated ?? 0),
+      stat("Removed", s.removed ?? data.logged.removed ?? 0),
+      stat("Failed", s.failed ?? data.logged.failed ?? 0),
+      s.cancelled ? stat("Stopped", "yes") : null),
+    h("h2", {}, "Changes"),
+    data.changes.length === 0 ? h("p", { class: "muted" }, "Nothing changed.") :
+      table(data.changes, [["pdbid", "Entry"], ["action", "Action"], ["source_path", "File"], ["run_id", "Run", true], ["detail", "Detail"]],
+        (key, v, row) => {
+          if (key === "pdbid" && row.action !== "removed") return entryLink(v);
+          if (key === "run_id" && v) return h("a", { href: `#/run/${v}` }, String(v));
+          if (key === "action" && v === "failed") return h("span", { class: "badge bad" }, v);
+          if (key === "source_path") return h("span", { class: "mono" }, v || "");
+          return value(v);
+        }));
+  document.title = `Sync ${s.sync_id} · zmine`;
+}
+
 // ---- SQL console -------------------------------------------------------------
 
 const sqlExamples = [
@@ -636,11 +892,16 @@ function isNumeric(type) {
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   document.title = "zmine";
-  const section = parts[0] === "sql" ? "sql" : parts[0] === "compounds" || parts[0] === "compound" ? "compounds" : "search";
+  const section = parts[0] === "sql" ? "sql"
+    : parts[0] === "compounds" || parts[0] === "compound" ? "compounds"
+      : ["ops", "run", "sync"].includes(parts[0]) ? "ops" : "search";
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
   if (parts[0] === "sql") return renderSql();
+  if (parts[0] === "ops") return renderOps();
+  if (parts[0] === "run" && parts[1]) return renderRun(parts[1]);
+  if (parts[0] === "sync" && parts[1]) return renderSyncDetail(parts[1]);
   if (parts[0] === "compounds" && info.chem_schema) return renderCompounds();
   if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1]);
   if (parts[0] === "entry" && parts[1]) {
