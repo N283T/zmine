@@ -300,7 +300,10 @@ decided.
    entries were loaded from, and records each run; and (c) the validation
    reports, done in schema version 25 (`VALIDATION_REPORTS.md`): their
    `pdbx_vrpt_*` categories are merged into each entry. The beta archive replaces the current one on 2027-07-21.
-6. The GUI (goal 4) waits until the database layer is settled.
+6. The GUI (goal 4): designed with the owner on 2026-11-29 (`GUI.md`), a
+   `zmine serve` subcommand with a JSON API and an embedded no-build front
+   end, for lab members in a browser. Next is its phase 1, entry search and
+   detail; which search filters come first is still to be settled.
 
 Deliberately not next, with the reason:
 
