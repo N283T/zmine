@@ -94,6 +94,7 @@ load every category.
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
 - [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
+- [The GUI design (`zmine serve`, not yet implemented)](docs/GUI.md)
 - [Validation reports](docs/VALIDATION_REPORTS.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
