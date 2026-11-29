@@ -27,8 +27,16 @@ Both are MIT licensed; see `LICENSE` and `LICENSE.buffer`.
 
 ## Tests
 
-The inline tests expect upstream's test server: PostgreSQL on
-`127.0.0.1:5432` with user `postgres`, password `postgres`, and password
-authentication (see `t.zig`). `zig build check` compiles them, and
-`zig build test-pg` runs them. zmine's own `pixi run test-integration`
-exercises every path zmine uses.
+The inline tests need a server set up the way `t.zig` expects: TCP on
+127.0.0.1, trust for `postgres`, and password and SCRAM users that `t.zig`
+creates. `pixi run test-pg` (`scripts/test-pg.sh`) starts one on a free port
+and runs `zig build test-pg` against it; `t.port()` reads that port from
+`PGPORT`. `zig build check` only compiles the tests.
+
+## Send path
+
+`CopyIn` copies each 64 KiB chunk once more into the connection's buffer to
+frame it as a CopyData message. Sending the caller's bytes in place with
+`writev` was tried on 2026-11-29 and made no difference to a rough timing
+(12 large entries, 121 MB gzip: 3.1 s either way; parsing alone takes 1.5 s),
+so the simpler path stays.

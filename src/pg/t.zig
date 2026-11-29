@@ -195,11 +195,21 @@ pub const Stream = struct {
     }
 };
 
+/// The test server's TCP port: PGPORT when set (scripts/test-pg.sh sets it),
+/// otherwise 5432.
+pub fn port() u16 {
+    var environment = std.testing.environ.createMap(allocator) catch return 5432;
+    defer environment.deinit();
+    const text = environment.get("PGPORT") orelse return 5432;
+    return std.fmt.parseInt(u16, text, 10) catch 5432;
+}
+
 pub fn connect(opts: anytype) Conn {
     const T = @TypeOf(opts);
 
     var c = Conn.open(allocator, .{
         .host = if (@hasField(T, "host")) opts.host else "127.0.0.1",
+        .port = port(),
         .read_buffer = if (@hasField(T, "read_buffer")) opts.read_buffer else 2000,
         .stmt_cache_max = if (@hasField(T, "stmt_cache_max")) opts.stmt_cache_max else Conn.default_stmt_cache_max,
     }) catch unreachable;

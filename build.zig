@@ -97,8 +97,10 @@ pub fn build(b: *std.Build) void {
     // pg's own tests need a PostgreSQL prepared by src/pg/t.zig, so they are
     // compiled by `check` but not run by `test`.
     const pg_tests = b.addTest(.{ .root_module = pg_mod });
-    const test_pg_step = b.step("test-pg", "Run the vendored pg client tests (needs PostgreSQL)");
-    test_pg_step.dependOn(&b.addRunArtifact(pg_tests).step);
+    const test_pg_step = b.step("test-pg", "Run the vendored pg client tests; use scripts/test-pg.sh");
+    const run_pg_tests = b.addRunArtifact(pg_tests);
+    run_pg_tests.has_side_effects = true;
+    test_pg_step.dependOn(&run_pg_tests.step);
 
     const check_step = b.step("check", "Compile all targets without installing");
     check_step.dependOn(&pg_tests.step);
