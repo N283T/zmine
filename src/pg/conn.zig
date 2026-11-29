@@ -116,6 +116,14 @@ pub const Conn = struct {
         // When not null, the prepared statement will be cached and re-used
         // by subsequent queries using the same name.
         cache_name: ?[]const u8 = null,
+
+        // Receive every column in PostgreSQL's text format, whatever its
+        // type. Values are then read from `Row.values` as text.
+        text_results: bool = false,
+
+        // When not 0, the server sends at most this many rows and suspends
+        // the portal; `Result.suspended` then tells that rows were left.
+        max_rows: u32 = 0,
     };
 
     pub fn openAndAuth(allocator: Allocator, opts: Opts, ao: AuthOpts) !Conn {
@@ -350,12 +358,16 @@ pub const Conn = struct {
     /// text (`null` binds SQL NULL). The SQL casts each to its type. The
     /// statement is not cached.
     pub fn queryText(self: *Conn, sql: []const u8, values: []const ?[]const u8) !*Result {
+        return self.queryTextOpts(sql, values, .{});
+    }
+
+    pub fn queryTextOpts(self: *Conn, sql: []const u8, values: []const ?[]const u8, opts: QueryOpts) !*Result {
         if (self.canQuery() == false) {
             return error.ConnectionBusy;
         }
         self._query_count +%= 1;
 
-        var stmt = try Stmt.init(self, .{});
+        var stmt = try Stmt.init(self, opts);
         {
             errdefer stmt.deinit();
             try stmt.prepare(sql, null);
@@ -741,6 +753,31 @@ test "Conn: auth scram-sha-256 password" {
         var conn = try Conn.open(t.allocator, .{ .port = t.port() });
         defer conn.deinit();
         try conn.auth(.{ .username = "pgz_user_scram_sha256", .password = "pgz_user_scram_sha256_pw", .database = "postgres" });
+    }
+}
+
+test "Conn: queryTextOpts text results and row limit" {
+    var c = t.connect(.{});
+    defer c.deinit();
+    {
+        var result = try c.queryTextOpts("select n, n * 1.5::float8, n > 1 from generate_series(1, 5) n", &.{}, .{ .text_results = true, .max_rows = 2 });
+        defer result.deinit();
+        const first = (try result.next()).?;
+        try t.expectString("1", first.values[0].data);
+        try t.expectString("1.5", first.values[1].data);
+        try t.expectString("f", first.values[2].data);
+        _ = (try result.next()).?;
+        try t.expectEqual(null, try result.next());
+        try t.expectEqual(true, result.suspended);
+    }
+    {
+        // The connection is ready again, and a result within the limit is
+        // not suspended.
+        var result = try c.queryTextOpts("select $1::text", &.{"x"}, .{ .text_results = true, .max_rows = 2 });
+        defer result.deinit();
+        try t.expectString("x", (try result.next()).?.values[0].data);
+        try t.expectEqual(null, try result.next());
+        try t.expectEqual(false, result.suspended);
     }
 }
 

@@ -1,7 +1,8 @@
 # GUI
 
-Status: designed with the owner on 2026-11-29. Phase 1 (the server, entry
-search, and entry pages) is implemented; the later phases are not. The HTTP
+Status: designed with the owner on 2026-11-29. Phases 1 and 2 (the server,
+entry search, entry pages, and the SQL console) are implemented; the later
+phases are not. The HTTP
 API is not a stable public interface.
 
 This is goal 4 of the project. It waited until the database layer was
@@ -165,10 +166,33 @@ full-mirror database is in "Observations" below.
 ### SQL console
 
 Mine's own model: a text box, one read-only statement, a result table, and
-CSV download. The statement goes through the extended query protocol, which
-accepts only one statement. Rows are capped (`--max-rows`, default 10,000)
-and the cap is shown when it is hit; CSV download streams without the cap,
-within the statement timeout.
+CSV download. `POST /api/sql` takes `{"sql": "...", "format": "json"}` or
+`"csv"`.
+
+- The statement goes through the extended query protocol, which accepts
+  only one statement; `$1` parameters are refused.
+- It runs in a `begin transaction read only` that is always rolled back, so
+  that nothing it does, not even a `set`, outlives the request. The
+  read-only role remains the guard against functions with effects outside
+  the transaction.
+- Every column is received in PostgreSQL's text format, so any type can be
+  shown. In JSON, integers, floats, and numerics with at most 15
+  significant digits are numbers, booleans are booleans, and everything
+  else, including larger numbers and `NaN`, is a string. Each column has
+  its `format_type` name.
+- A JSON result has at most `--max-rows` rows (default 10,000, at most
+  1,000,000), with `truncated` set when there were more; the server asks
+  PostgreSQL for one row more than it shows, so a large result is not read
+  to its end. A CSV download streams every row, within the statement
+  timeout; NULL and the empty string are both an empty field. An error
+  after the CSV header was sent can only end the stream early.
+- A failed statement answers 400 with PostgreSQL's `message`, `sqlstate`,
+  `position` (in characters, from 1), and `hint`; the page points at the
+  position in the text.
+
+The page offers a few example statements and keeps the last statement in
+the browser. A category page links to the console with a statement that
+selects that category's rows for the entry.
 
 ### Compound structure search
 
@@ -223,7 +247,7 @@ later phase are not implemented.
 | `GET /api/entries/{pdbid}` | overview, summaries, provenance, warning count, and the categories with rows |
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` (phase 5) | the source file |
-| `POST /api/sql` (phase 2) | run one read-only statement; `Accept: text/csv` streams CSV |
+| `POST /api/sql` | run one read-only statement (see "SQL console") |
 | `GET /api/compounds?...` (phase 3) | name and ID search; `smiles=`, `smarts=`, `similar=` with zchem |
 | `GET /api/compounds/{id}/entries` (phase 3) | entries containing a component |
 | `GET /api/runs`, `GET /api/runs/{id}` (phase 4) | load and sync history |
@@ -253,7 +277,9 @@ become columns of an entry-level table.
    without Mol*. `scripts/test-serve.sh` (part of `pixi run
    test-integration`) loads the fixtures, serves them as a read-only role,
    and checks every endpoint against the database.
-2. SQL console and the read-only role documentation.
+2. Done: the SQL console, `--max-rows`, and text-format results and an
+   Execute row limit in the vendored client (`QueryOpts.text_results`,
+   `QueryOpts.max_rows`).
 3. Compound search.
 4. Operations, read-only; then the sync job, `--allow-sync`, and
    `zmine sync --progress`.

@@ -304,7 +304,8 @@ decided.
    `zmine serve` subcommand with a JSON API and an embedded no-build front
    end, for lab members in a browser. Phase 1 is done: `zmine serve`, a
    search modelled on the RCSB advanced search (`POST /api/entries/search`),
-   and entry and category pages. Next is phase 2, the SQL console.
+   and entry and category pages. Phase 2, the SQL console (`POST
+   /api/sql`), is done too. Next is phase 3, compound structure search.
 
 Deliberately not next, with the reason:
 

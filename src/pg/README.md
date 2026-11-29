@@ -25,6 +25,16 @@ Both are MIT licensed; see `LICENSE` and `LICENSE.buffer`.
 - The `column_names` build option; result column names are off by default
   and enabled per query.
 
+## Added for zmine
+
+- `Conn.queryText` and `queryTextOpts` take parameters known only at run
+  time, each bound as text, for the SQL `zmine serve` builds.
+- `QueryOpts.text_results` asks for every result column in text format, so
+  that a result of any type can be read as text (the SQL console).
+- `QueryOpts.max_rows` sets the row limit of the Execute message; when it is
+  reached the server suspends the portal and `Result.suspended` is set.
+- `CopyIn.writeTuples` sends tuples already in binary COPY layout.
+
 ## Tests
 
 The inline tests need a server set up the way `t.zig` expects: TCP on

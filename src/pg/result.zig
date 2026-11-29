@@ -24,6 +24,10 @@ pub const Result = struct {
     // number_of_columns on each row)
     _values: []State.Value,
 
+    /// Set once `next` returned null because the row limit of
+    /// `QueryOpts.max_rows` suspended the portal with rows left.
+    suspended: bool = false,
+
     pub fn deinit(self: *const Result) void {
         // value.data references the buffer of the reader, this buffer is potentially
         // reused and potentially discarded. There are at least a few very good
@@ -60,6 +64,7 @@ pub const Result = struct {
             const msg = try conn.read();
             switch (msg.type) {
                 'C' => {}, // CommandComplete
+                's' => {}, // PortalSuspended
                 'D' => {}, // DataRow
                 'Z' => return,
                 else => return error.UnexpectedDBMessage,
@@ -116,6 +121,11 @@ pub const Result = struct {
                 };
             },
             'C' => {
+                try self._conn.readyForQuery();
+                return null;
+            },
+            's' => {
+                self.suspended = true;
                 try self._conn.readyForQuery();
                 return null;
             },
