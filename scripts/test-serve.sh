@@ -224,6 +224,20 @@ has '"total":2,"attribute":"exptl.method","kind":"values","entries_with_value":2
 [[ $(post /api/entries/aggregate '{}') == 400 ]] || fail
 [[ $(get /tools.js) == 200 ]] || fail
 
+# The SQL workbench: its script, the vendored editor, and the catalog of
+# what the console can read, the current schema first, with columns and
+# the primary key.
+[[ $(get /workbench.js) == 200 ]] || fail
+[[ $(get /vendor/codemirror-6.0.2/codemirror.js) == 200 ]] || fail
+[[ $(get /vendor/codemirror-6.0.2/LICENSES.txt) == 200 ]] || fail
+[[ $(get /api/sql/catalog) == 200 ]] || fail
+has "{\"current\":\"$schema\",\"schemas\":[{\"name\":\"$schema\",\"tables\":["
+has '{"name":"entity","kind":"table","rows":'
+has '"columns":[["pdbid","text",1],["id","text",2],'
+# EXPLAIN goes through the console like any statement.
+[[ $(post /api/sql '{"sql": "explain (analyze, format json) select count(*) from entity"}') == 200 ]] || fail
+has '"Node Type'
+
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail
 has '"code":"bad_query"'

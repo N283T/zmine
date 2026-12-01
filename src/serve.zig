@@ -1056,6 +1056,10 @@ fn route(
                 errorResponse(arena, .not_found, "not_found", if (runs) "no such run" else "no such sync", parts[1]);
         }
     }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "sql") and std.mem.eql(u8, parts[1], "catalog")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        return queryJson(state, arena, conn, ops.sql_catalog_sql, &.{}).?;
+    }
     if (parts.len == 1 and (std.mem.eql(u8, parts[0], "warnings") or std.mem.eql(u8, parts[0], "schema"))) {
         if (method != .GET) return methodNotAllowed(arena);
         return queryJson(state, arena, conn, if (std.mem.eql(u8, parts[0], "warnings")) ops.warnings_sql else ops.schema_sql, &.{}).?;

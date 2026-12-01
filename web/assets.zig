@@ -14,6 +14,9 @@ pub const File = struct {
 /// The vendored Mol* (`vendor/molstar/README.md`).
 pub const molstar_version = "5.13.1";
 
+/// The vendored CodeMirror (`vendor/codemirror/README.md`).
+pub const codemirror_version = "6.0.2";
+
 /// Fonts and logos of the ZBioKit brand, served under a versioned path.
 fn brand(comptime path: []const u8, comptime content_type: []const u8) File {
     return .{ .path = "/assets/v1/" ++ path, .content_type = content_type, .body = @embedFile(path), .immutable = true };
@@ -37,6 +40,7 @@ pub const files = [_]File{
     .{ .path = "/settings.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("settings.js") },
     .{ .path = "/search.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("search.js") },
     .{ .path = "/tools.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("tools.js") },
+    .{ .path = "/workbench.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("workbench.js") },
     .{ .path = "/library.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("library.js") },
     .{ .path = "/categories.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("categories.js") },
     .{ .path = "/entry.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("entry.js") },
@@ -51,6 +55,18 @@ pub const files = [_]File{
         .path = "/vendor/molstar-" ++ molstar_version ++ "/molstar.css",
         .content_type = "text/css; charset=utf-8",
         .body = @embedFile("vendor/molstar/molstar.css"),
+        .immutable = true,
+    },
+    .{
+        .path = "/vendor/codemirror-" ++ codemirror_version ++ "/codemirror.js",
+        .content_type = "text/javascript; charset=utf-8",
+        .body = @embedFile("vendor/codemirror/codemirror.js"),
+        .immutable = true,
+    },
+    .{
+        .path = "/vendor/codemirror-" ++ codemirror_version ++ "/LICENSES.txt",
+        .content_type = "text/plain; charset=utf-8",
+        .body = @embedFile("vendor/codemirror/LICENSES.txt"),
         .immutable = true,
     },
 };

@@ -8,7 +8,7 @@ const libraryKey = "zmine.library";
 const historyLimit = 200;
 
 function emptyLibrary() {
-  return { version: 1, searches: [], tables: [], history: [] };
+  return { version: 1, searches: [], tables: [], history: [], queries: [], sqlHistory: [] };
 }
 
 function loadLibrary() {
@@ -123,17 +123,19 @@ function renderLibrary() {
         for (const s of data.searches) if (!known.has(s.hash + s.name)) lib.searches.push({ ...s, id: newId() });
         const tables = new Set(lib.tables.map((t) => t.name + t.columns.join()));
         for (const t of data.tables || []) if (!tables.has(t.name + t.columns.join())) lib.tables.push({ ...t, id: newId() });
+        const queries = new Set(lib.queries.map((q) => q.name + q.sql));
+        for (const q of data.queries || []) if (!queries.has(q.name + q.sql)) lib.queries.push({ ...q, id: newId() });
       });
       // Settings come along only where none were set here.
       if (data.settings && localStorage.getItem(settingsKey) === null) storeSettings({ ...loadSettings(), ...data.settings });
-      toast(`Imported ${data.searches.length} searches and ${(data.tables || []).length} templates`);
+      toast(`Imported ${data.searches.length} searches, ${(data.tables || []).length} templates, and ${(data.queries || []).length} queries`);
     } catch (error) {
       toast(`Could not import: ${error.message}`);
     }
   });
   const exportFile = () => {
-    const { searches, tables } = loadLibrary();
-    saveBlob(new Blob([JSON.stringify({ version: 1, kind: "zmine library", exported: new Date().toISOString(), searches, tables, settings: loadSettings() }, null, 2)], { type: "application/json" }),
+    const { searches, tables, queries } = loadLibrary();
+    saveBlob(new Blob([JSON.stringify({ version: 1, kind: "zmine library", exported: new Date().toISOString(), searches, tables, queries, settings: loadSettings() }, null, 2)], { type: "application/json" }),
       `zmine-library-${new Date().toISOString().slice(0, 10)}.json`);
   };
   const asSql = async (hash) => {
@@ -154,7 +156,7 @@ function renderLibrary() {
     h("div", { class: "page-head" }, h("h1", {}, "Library"), h("span", { class: "spacer" }),
       h("button", { type: "button", onclick: exportFile }, "Export as JSON"),
       h("button", { type: "button", onclick: () => fileInput.click() }, "Import JSON"), fileInput),
-    h("p", { class: "sub" }, "Saved searches, table templates, and your search history, kept in this browser. Export them as a JSON file to keep them or share them; importing adds to what is here."),
+    h("p", { class: "sub" }, "Saved searches, table templates, SQL queries, and your history, kept in this browser. Export them as a JSON file to keep them or share them; importing adds to what is here."),
     section(`Saved searches (${library.searches.length})`,
       library.searches.length ? grid(library.searches, [
         ["Name", (s) => h("a", { href: s.hash }, s.name)],
@@ -173,6 +175,24 @@ function renderLibrary() {
           h("a", { href: searchHash({ page: "search", view: "table", columns: t.columns, hidden: t.hidden }) }, "Use"),
           h("button", { type: "button", class: "link", onclick: () => update((lib) => { lib.tables = lib.tables.filter((x) => x.id !== t.id); }) }, "Delete"))],
       ]) : h("p", { class: "muted" }, "Save the columns of a results table from its Columns menu.")),
+    section(`SQL queries (${library.queries.length})`,
+      library.queries.length ? grid(library.queries, [
+        ["Name", (q) => h("a", { href: "#/sql", onclick: () => { pendingSql = q.sql; } }, q.name)],
+        ["SQL", (q) => h("span", { class: "mono small" }, q.sql.replace(/\s+/g, " ").slice(0, 120))],
+        ["Saved", (q) => h("span", { class: "small nowrap" }, when(q.at))],
+        ["", (q) => h("div", { class: "item-actions" },
+          h("button", { type: "button", class: "link", onclick: () => update((lib) => { lib.queries = lib.queries.filter((x) => x.id !== q.id); }) }, "Delete"))],
+      ]) : h("p", { class: "muted" }, "Save a query from the Saved menu of the SQL page.")),
+    section(`SQL history (${library.sqlHistory.length})`,
+      library.sqlHistory.length ? [
+        h("p", {}, h("button", { type: "button", class: "link", onclick: () => update((lib) => { lib.sqlHistory = []; }) }, "Clear the SQL history")),
+        grid(library.sqlHistory, [
+          ["When", (x) => h("span", { class: "small nowrap" }, when(x.at))],
+          ["SQL", (x) => h("a", { href: "#/sql", class: "mono small", onclick: () => { pendingSql = x.sql; } }, x.sql.replace(/\s+/g, " ").slice(0, 120))],
+          ["Rows", (x) => count(x.rows), true],
+          ["ms", (x) => count(x.ms), true],
+        ]),
+      ] : h("p", { class: "muted" }, "Statements you run on the SQL page are listed here, the last 100.")),
     section(`History (${library.history.length})`,
       library.history.length ? [
         h("p", {}, h("button", { type: "button", class: "link", onclick: () => update((lib) => { lib.history = []; }) }, "Clear the history")),
