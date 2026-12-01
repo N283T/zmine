@@ -473,7 +473,7 @@ function macromolecules(e, c) {
           h("div", { class: "molecule" }, t.description || t.names[0] || "—"),
           t.names.length && t.description ? h("div", { class: "muted small" }, t.names.join("; ")) : null,
           t.polymer && present(t.polymer.sequence) ? h("details", { class: "sequence" },
-            h("summary", {}, "Sequence"), h("pre", { class: "seq" }, wrapSequence(t.polymer.sequence))) : null)],
+            h("summary", {}, "Sequence"), sequenceViewer(e, t)) : null)],
         ["Chains", chainList],
         ["Length", (t) => count(t.summary && t.summary.sequence_length), true],
         ["Organism", (t) => t.organisms.length ? organismLinks(t.organisms) : null],
@@ -482,14 +482,207 @@ function macromolecules(e, c) {
     ]));
 }
 
-function wrapSequence(seq) {
-  const clean = String(seq).replace(/\s+/g, "");
+// ---- Sequences -------------------------------------------------------------
+
+// Residue classes for colouring, by one-letter code: proteins by side-chain
+// property, nucleic acids by base.
+const residueClass = {
+  protein: {
+    A: "hyd", V: "hyd", L: "hyd", I: "hyd", M: "hyd", F: "aro", W: "aro", Y: "aro", C: "cys",
+    S: "pol", T: "pol", N: "pol", Q: "pol", G: "gly", P: "pro",
+    K: "pos", R: "pos", H: "pos", D: "neg", E: "neg",
+  },
+  nucleic: { A: "na-a", C: "na-c", G: "na-g", U: "na-u", T: "na-t" },
+};
+
+const residueLegend = {
+  protein: [["hyd", "hydrophobic"], ["aro", "aromatic"], ["pol", "polar"], ["pos", "positive"], ["neg", "negative"], ["gly", "Gly"], ["pro", "Pro"], ["cys", "Cys"]],
+  nucleic: [["na-a", "A"], ["na-c", "C"], ["na-g", "G"], ["na-u", "U"], ["na-t", "T"]],
+};
+
+function cleanSequence(seq) {
+  return String(seq || "").replace(/\s+/g, "");
+}
+
+function fasta(e, t) {
+  const organisms = t.organisms.map((o) => o.taxonomy_id ? `${o.name} (${o.taxonomy_id})` : o.name).join(", ");
+  const header = [`${e.pdbid.toUpperCase()}_${t.id}`, `Chains ${t.chains.join(", ")}`, t.description || "", organisms]
+    .filter(present).join("|");
+  const seq = cleanSequence(t.polymer.sequence);
   const lines = [];
-  for (let i = 0; i < clean.length; i += 60) {
-    const chunk = clean.slice(i, i + 60).replace(/(.{10})/g, "$1 ").trim();
-    lines.push(String(i + 1).padStart(5) + "  " + chunk);
+  for (let i = 0; i < seq.length; i += 80) lines.push(seq.slice(i, i + 80));
+  return `>${header}\n${lines.join("\n")}\n`;
+}
+
+let sequenceColours = pref("sequenceColours", true);
+
+// One polymer entity's sequence in blocks of ten, numbered per line, with
+// copy and FASTA buttons and colouring by residue class.
+function sequenceViewer(e, t) {
+  const seq = cleanSequence(t.polymer.sequence);
+  const kind = /polypeptide|peptide/i.test(t.polymer.type || "") ? "protein" : "nucleic";
+  const classes = residueClass[kind];
+  const box = h("div", { class: "seq-view" });
+  const draw = () => {
+    const lines = [];
+    for (let i = 0; i < seq.length; i += 50) {
+      const blocks = [];
+      for (let j = i; j < Math.min(i + 50, seq.length); j += 10) {
+        const chunk = seq.slice(j, Math.min(j + 10, seq.length));
+        blocks.push(h("span", { class: "seq-block" }, sequenceColours
+          ? [...chunk].map((r, k) => h("span", { class: "res " + (classes[r] || "other"), title: `${r}${j + k + 1}` }, r))
+          : chunk));
+      }
+      lines.push(h("div", { class: "seq-line" }, h("span", { class: "seq-num" }, String(i + 1)), blocks));
+    }
+    box.replaceChildren(...lines);
+  };
+  draw();
+  const legend = h("div", { class: "seq-legend small" }, residueLegend[kind].map(([cls, label]) =>
+    h("span", {}, h("span", { class: "res " + cls }, "■"), " ", label)));
+  legend.hidden = !sequenceColours;
+  const name = `${e.pdbid.toUpperCase()}_${t.id}`;
+  return h("div", { class: "seq-panel" },
+    h("div", { class: "seq-tools" },
+      h("span", { class: "muted small mono" }, `${seq.length} ${kind === "protein" ? "aa" : "nt"}`),
+      h("button", { type: "button", onclick: () => copyText(seq, "the sequence") }, "Copy"),
+      h("button", { type: "button", onclick: () => copyText(fasta(e, t), "FASTA") }, "Copy FASTA"),
+      h("button", { type: "button", onclick: () => saveBlob(new Blob([fasta(e, t)], { type: "text/plain" }), `${name}.fasta`) }, "FASTA file"),
+      h("label", { class: "muted small" }, h("input", {
+        type: "checkbox", checked: sequenceColours,
+        onchange: (ev) => { sequenceColours = ev.target.checked; setPref("sequenceColours", sequenceColours); legend.hidden = !sequenceColours; draw(); },
+      }), " colour")),
+    box, legend);
+}
+
+function sequenceTab(e, c) {
+  const polymers = c.entities.filter((t) => isPolymer(t) && t.polymer && present(t.polymer.sequence));
+  if (!polymers.length) return [h("p", { class: "muted" }, "No polymer sequences were loaded for this entry.")];
+  const all = polymers.map((t) => fasta(e, t)).join("");
+  return [
+    h("div", { class: "seq-tools" },
+      h("button", { type: "button", onclick: () => copyText(all, "every sequence as FASTA") }, "Copy all as FASTA"),
+      h("button", { type: "button", onclick: () => saveBlob(new Blob([all], { type: "text/plain" }), `${e.pdbid.toUpperCase()}.fasta`) }, "FASTA file of all")),
+    polymers.map((t) => section(`Entity ${t.id}: ${t.description || polymerKind(t)}`,
+      h("p", { class: "muted small" }, [polymerKind(t), `Chains ${t.chains.join(", ")}`, t.organisms.map((o) => o.name).join(", ")].filter(present).join(" · ")),
+      sequenceViewer(e, t))),
+  ];
+}
+
+// ---- The mmCIF file --------------------------------------------------------
+
+// The file the entry was loaded from, as text, split into its categories at
+// the "#" lines that separate them in PDB files. Fetched when asked for:
+// the browser decompresses it, and a large structure is many megabytes.
+const fileCache = { id: null, blocks: null };
+const fileLinesShown = 2000;
+
+function splitCif(text) {
+  const lines = text.split(/\r?\n/);
+  const blocks = [];
+  let start = 0;
+  const close = (end) => {
+    if (end <= start) return;
+    const body = lines.slice(start, end);
+    const tag = body.find((l) => l.startsWith("_"));
+    const name = tag ? tag.slice(1, tag.indexOf(".") > 0 ? tag.indexOf(".") : undefined) : (body[0].startsWith("data_") ? body[0] : "(other)");
+    const loop = body.some((l) => l.startsWith("loop_"));
+    const items = body.filter((l) => l.startsWith("_")).length;
+    const rows = loop ? body.filter((l) => l.trim() && !l.startsWith("_") && !l.startsWith("loop_")).length : 1;
+    blocks.push({ name, lines: body, loop, items, rows });
+  };
+  lines.forEach((line, i) => {
+    if (line.trimEnd() === "#") { close(i); start = i + 1; }
+  });
+  close(lines.length);
+  return blocks;
+}
+
+function cifText(lines) {
+  return lines.map((line) => {
+    if (line.startsWith("_")) {
+      const space = line.search(/\s/);
+      const tag = space < 0 ? line : line.slice(0, space);
+      return [h("span", { class: "cif-tag" }, tag), space < 0 ? "" : line.slice(space), "\n"];
+    }
+    if (line.startsWith("loop_") || line.startsWith("data_")) return [h("span", { class: "cif-key" }, line), "\n"];
+    return line + "\n";
+  });
+}
+
+function fileTab(e) {
+  const box = h("div", { class: "file-view" });
+  const s = e.source || {};
+  if (!s.source_path) return [h("p", { class: "muted" }, "The file this entry was loaded from is not recorded.")];
+  const load = async () => {
+    box.replaceChildren(h("p", { class: "muted" }, "Reading the file…"));
+    try {
+      if (fileCache.id !== e.pdbid) {
+        const response = await fetch(fileUrl(e));
+        if (!response.ok) throw new Error(`the server answered ${response.status}`);
+        fileCache.blocks = splitCif(await response.text());
+        fileCache.id = e.pdbid;
+      }
+      drawFile(box, e, fileCache.blocks);
+    } catch (error) {
+      box.replaceChildren(h("p", { class: "error" }, `The file could not be read: ${error.message}`));
+    }
+  };
+  const size = Number(s.source_size || 0);
+  if (fileCache.id === e.pdbid || size < 5e6) {
+    load();
+  } else {
+    box.append(h("div", { class: "viewer-placeholder" },
+      h("p", { class: "muted" }, `The file is ${(size / 1e6).toFixed(1)} MB compressed and may be large to show.`),
+      h("button", { type: "button", class: "primary", onclick: load }, "Read the file")));
   }
-  return lines.join("\n");
+  return [
+    h("p", { class: "muted small" }, h("span", { class: "mono" }, s.source_path), " ",
+      h("button", { type: "button", class: "link", onclick: () => copyText(s.source_path, "the file path") }, "Copy path"), " · ",
+      h("a", { href: fileUrl(e), download: "" }, "Download")),
+    box,
+  ];
+}
+
+function drawFile(box, e, blocks) {
+  const filter = h("input", { type: "search", placeholder: "Filter categories", "aria-label": "Filter categories" });
+  const list = h("ul", { class: "file-list" });
+  const text = h("pre", { class: "cif" });
+  const head = h("div", { class: "file-head" });
+  let current = blocks.find((b) => b.name === "struct") || blocks[1] || blocks[0];
+  let shown = fileLinesShown;
+  const loaded = new Set((e.categories || []).map((x) => x.name));
+  const drawText = () => {
+    const lines = current.lines;
+    head.replaceChildren(...[
+      h("strong", { class: "mono" }, current.name),
+      h("span", { class: "muted small" }, ` ${current.loop ? `${current.rows.toLocaleString()} rows` : "one row"} · ${current.items} items · ${lines.length.toLocaleString()} lines`),
+      h("span", { class: "spacer" }),
+      loaded.has(current.name.toLowerCase())
+        ? h("a", { class: "small", href: `#/entry/${encodeURIComponent(e.pdbid)}/category/${current.name.toLowerCase()}` }, "As a table")
+        : null,
+      h("button", { type: "button", class: "link", onclick: () => copyText(current.lines.join("\n"), current.name) }, "Copy"),
+    ].filter(Boolean));
+    text.replaceChildren(...cifText(lines.slice(0, shown)).flat());
+    if (lines.length > shown) {
+      text.append(h("button", { type: "button", class: "more", onclick: () => { shown += fileLinesShown; drawText(); } },
+        `Show ${Math.min(fileLinesShown, lines.length - shown).toLocaleString()} more lines of ${(lines.length - shown).toLocaleString()}`));
+    }
+  };
+  const drawList = () => {
+    const f = filter.value.toLowerCase();
+    list.replaceChildren(...blocks.filter((b) => b.name.toLowerCase().includes(f)).map((b) => h("li", {},
+      h("button", {
+        type: "button", class: b === current ? "on" : null,
+        onclick: () => { current = b; shown = fileLinesShown; drawList(); drawText(); },
+      }, h("span", { class: "mono" }, b.name), h("span", { class: "muted" }, b.loop ? b.rows.toLocaleString() : "")))));
+  };
+  filter.addEventListener("input", drawList);
+  drawList();
+  drawText();
+  box.replaceChildren(h("div", { class: "file-layout" },
+    h("div", { class: "file-side" }, filter, list),
+    h("div", { class: "file-main" }, head, text)));
 }
 
 function polymerDetails(t) {
@@ -838,8 +1031,10 @@ function dataTab(e) {
 
 const entryTabs = [
   ["summary", "Structure Summary"],
+  ["sequence", "Sequence"],
   ["experiment", "Experiment"],
   ["versions", "Versions"],
+  ["file", "mmCIF File"],
   ["data", "All Data"],
 ];
 
@@ -864,7 +1059,9 @@ async function renderEntry(id, tab) {
     return showError(error);
   }
   const c = combine(e);
-  const body = current === "experiment" ? experimentTab(e)
+  const body = current === "sequence" ? sequenceTab(e, c)
+    : current === "file" ? fileTab(e)
+    : current === "experiment" ? experimentTab(e)
     : current === "versions" ? versionsTab(e)
       : current === "data" ? dataTab(e)
         : summaryTab(e, c);

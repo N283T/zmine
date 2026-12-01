@@ -156,7 +156,7 @@ row unless asked.
 
 ### Entry page
 
-A header and four tabs, after RCSB PDB's structure page:
+A header and six tabs, after RCSB PDB's structure page:
 
 - **Header:** PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
@@ -179,7 +179,17 @@ A header and four tabs, after RCSB PDB's structure page:
   collection and processing, EM sample, reconstruction, imaging, and
   vitrification, NMR ensemble, experiments, and spectrometers, software,
   starting models, and the validation report's figures.
+- **Sequence:** each polymer entity's sequence in blocks of ten, coloured
+  by residue class (property for proteins, base for nucleic acids; the
+  choice is kept per browser), with copy, copy as FASTA, and a FASTA file,
+  one entity or all.
 - **Versions:** the revision history with each revision's changes.
+- **mmCIF File:** the file the entry was loaded from, read when the tab is
+  opened (a file over 5 MB compressed waits for a click), split into its
+  categories at the `#` lines between them: a filterable list of the
+  categories with their row counts, and the chosen one's text, 2,000 lines
+  at a time, with a link to its table where the category is loaded. The
+  file path can be copied.
 - **All Data:** zmine's summaries and every category with rows, each a
   table, as the first version showed them.
 
