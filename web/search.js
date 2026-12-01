@@ -94,6 +94,7 @@ function searchHash(state) {
   if (state.offset) params.set("page", String(Math.floor(state.offset / pageSize) + 1));
   if (state.view === "table") params.set("view", "table");
   if (state.columns && state.columns.join() !== defaultColumns.join()) params.set("cols", state.columns.join(","));
+  if (state.hidden && state.hidden.length) params.set("hide", state.hidden.join(","));
   const query = params.toString();
   return `#/${state.page === "advanced" ? "advanced" : "search"}` + (query ? "?" + query : "");
 }
@@ -114,6 +115,7 @@ function parseState(params, page) {
     offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
     view: params.get("view") === "table" ? "table" : "cards",
     columns: params.has("cols") ? params.get("cols").split(",").filter((c) => attributeInfo(c)) : [...defaultColumns],
+    hidden: params.has("hide") ? params.get("hide").split(",") : [],
   };
 }
 
@@ -240,11 +242,73 @@ function searchBody(state) {
     byAttribute.get(r.attribute).push({ type: "group", logical_operator: "and", nodes: refinementNodes(r) });
   }
   for (const nodes of byAttribute.values()) all.push({ type: "group", logical_operator: "or", nodes });
-  const extra = state.view === "table" ? state.columns.filter((c) => !resultColumnNames.has(c) && isAvailable(c)) : [];
+  const { sent } = requestedColumns(state);
   const body = { sort: sortOf(state), offset: state.offset, limit: pageSize, facets: true };
-  if (extra.length) body.columns = extra.slice(0, 12);
+  if (sent.length) body.columns = sent;
   if (all.length) body.query = { type: "group", logical_operator: "and", nodes: all };
   return body;
+}
+
+// The attributes of the advanced conditions, shown with the results so that
+// what was searched on can be seen: as columns of the table and as rows of
+// the cards. One hidden from the table stays hidden for this search.
+function conditionColumns(state) {
+  if (!state.advanced) return [];
+  const hidden = new Set(state.hidden || []);
+  return unique(state.advanced.rows.filter(rowUsed).map((r) => r.attribute))
+    .filter((a) => a !== "pdbid" && isAvailable(a) && !hidden.has(a));
+}
+
+function tableColumns(state) {
+  const chosen = state.columns.filter((c) => attributeInfo(c));
+  return [...chosen, ...conditionColumns(state).filter((c) => !chosen.includes(c))];
+}
+
+// Columns to ask the server for beyond those every row has, at most its
+// limit of 12; `dropped` are those beyond it.
+const maxExtraColumns = 12;
+
+function requestedColumns(state) {
+  const wanted = (state.view === "table" ? tableColumns(state) : conditionColumns(state))
+    .filter((c) => !resultColumnNames.has(c) && isAvailable(c));
+  return { sent: wanted.slice(0, maxExtraColumns), dropped: wanted.slice(maxExtraColumns) };
+}
+
+// ---- Per-viewer preferences ---------------------------------------------------
+
+function pref(key, fallback) {
+  try {
+    const v = localStorage.getItem("zmine." + key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+}
+
+function setPref(key, value) {
+  try { localStorage.setItem("zmine." + key, JSON.stringify(value)); } catch { /* not kept */ }
+}
+
+// The results with the refinements beside them; the refinements can be
+// hidden, and stay so on this browser.
+function searchLayout(facetsBox, resultsBox) {
+  return h("div", { class: pref("facetsHidden", false) ? "search-layout no-facets" : "search-layout" }, facetsBox, resultsBox);
+}
+
+function facetsToggle(resultsBox) {
+  const hidden = pref("facetsHidden", false);
+  return h("button", {
+    type: "button", class: "facets-toggle small", "aria-expanded": String(!hidden),
+    title: hidden ? "Show the refinements" : "Hide the refinements",
+    onclick: (e) => {
+      const now = !pref("facetsHidden", false);
+      setPref("facetsHidden", now);
+      resultsBox.parentElement.classList.toggle("no-facets", now);
+      e.currentTarget.textContent = now ? "▸ Refinements" : "◂ Hide refinements";
+      e.currentTarget.setAttribute("aria-expanded", String(!now));
+      e.currentTarget.title = now ? "Show the refinements" : "Hide the refinements";
+    },
+  }, hidden ? "▸ Refinements" : "◂ Hide refinements");
 }
 
 // ---- Attribute picker ------------------------------------------------------------
@@ -411,7 +475,7 @@ function renderAdvanced(params) {
     h("h1", {}, "Advanced Search"),
     h("p", { class: "sub" }, "Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first."),
     form,
-    state.advanced ? [activeRefinements(state, go), h("div", { class: "search-layout" }, facetsBox, resultsBox)] : null);
+    state.advanced ? [activeRefinements(state, go), searchLayout(facetsBox, resultsBox)] : null);
   document.title = "Advanced Search · zmine";
   if (state.advanced) runSearch(state, go, resultsBox, facetsBox);
 }
@@ -449,7 +513,7 @@ function renderSearch(params) {
       h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`)) : null,
     searchBox(state, go),
     activeRefinements(state, go),
-    h("div", { class: "search-layout" }, facetsBox, resultsBox));
+    searchLayout(facetsBox, resultsBox));
   document.title = state.text ? `${state.text} · zmine` : "zmine";
   runSearch(state, go, resultsBox, facetsBox);
 }
@@ -488,6 +552,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
   const named = sortOptions.some(([key]) => key === state.sort);
   resultsBox.replaceChildren(...[
     h("div", { class: "results-head" },
+      facetsToggle(resultsBox),
       h("strong", {}, `${data.total.toLocaleString()} ${data.total === 1 ? "entry" : "entries"}`),
       data.total ? h("span", { class: "muted" }, ` · showing ${first}–${last} · ${ms} ms`) : null,
       h("span", { class: "spacer" }),
@@ -503,7 +568,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
     data.total === 0
       ? h("div", { class: "panel" }, h("p", {}, "No entries match."),
         h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement or condition."))
-      : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map(resultCard), data.total > pageSize ? pager() : null],
+      : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map((e) => resultCard(e, state)), data.total > pageSize ? pager() : null],
   ].flat(Infinity).filter(Boolean));
 }
 
@@ -530,15 +595,25 @@ function facetList(state, facets, go) {
         h("span", { class: "facet-label" }, panel.label(f.value)),
         h("span", { class: "facet-count" }, f.count.toLocaleString()))));
     const shown = 8;
-    out.push(h("div", { class: "facet-panel" },
-      h("h3", {}, panel.title),
-      h("ul", {}, items.slice(0, shown)),
-      items.length > shown ? h("details", {}, h("summary", { class: "small" }, `${items.length - shown} more`), h("ul", {}, items.slice(shown))) : null));
+    const closed = pref("closedFacets", []);
+    out.push(h("details", {
+      class: "facet-panel", open: closed.includes(panel.attribute) ? null : true,
+      ontoggle: (e) => {
+        const now = new Set(pref("closedFacets", []));
+        if (e.currentTarget.open) now.delete(panel.attribute); else now.add(panel.attribute);
+        setPref("closedFacets", [...now]);
+      },
+    },
+    h("summary", {}, h("h3", {}, panel.title)),
+    h("ul", {}, items.slice(0, shown)),
+    items.length > shown ? h("details", {}, h("summary", { class: "small" }, `${items.length - shown} more`), h("ul", {}, items.slice(shown))) : null));
   }
   return out;
 }
 
-function resultCard(e) {
+function resultCard(e, state) {
+  const searched = conditionColumns(state);
+  const shownSearched = searched.slice(0, 3);
   const id = e.pdbid;
   const authors = e["audit_author.name"] || [];
   const molecules = e["entity.pdbx_description"] || [];
@@ -558,7 +633,12 @@ function resultCard(e) {
       ["Organism", organisms.slice(0, 3).join(", ") + (organisms.length > 3 ? ` and ${organisms.length - 3} more` : "")],
       ["Macromolecule", molecules.slice(0, 3).join("; ") + (molecules.length > 3 ? ` and ${molecules.length - 3} more` : "")],
       ["Ligands", ligands.length ? joined(ligands.slice(0, 12).map((c) => compoundCell(c))) : null],
-    ], true));
+    ], true),
+    searched.length ? h("dl", { class: "facts wide searched" },
+      shownSearched.map((c) => [h("dt", { title: c }, attributeLabel(c)), h("dd", {}, cellValue(c, e[c]))]),
+      searched.length > shownSearched.length
+        ? [h("dt", {}, ""), h("dd", { class: "muted small" }, `+${searched.length - shownSearched.length} more searched attributes; see the Table view`)]
+        : null) : null);
 }
 
 function cellValue(name, v) {
@@ -583,29 +663,40 @@ function entriesTable(state, entries, go) {
     const active = sortAttribute === name;
     const label = attributeLabel(name);
     const next = active && direction === "asc" ? "desc" : "asc";
-    return h("th", { class: a && a.kind === "number" ? "num" : null, title: describe(name) || name },
+    const searched = conditionColumns(state).includes(name);
+    return h("th", {
+      class: [a && a.kind === "number" ? "num" : "", searched ? "searched" : ""].join(" ").trim() || null,
+      title: (searched ? "Searched on. " : "") + (describe(name) || name),
+    },
       sortable
         ? h("button", { type: "button", class: active ? "sort on" : "sort", onclick: () => go({ ...state, sort: `${name}:${next}`, offset: 0 }) },
           label, active ? (direction === "asc" ? " ▲" : " ▼") : "")
         : label,
       name === "pdbid" ? null : h("button", {
         type: "button", class: "remove-column", title: "Remove this column", "aria-label": `Remove ${label}`,
-        onclick: () => go({ ...state, columns: state.columns.filter((c) => c !== name) }),
+        onclick: () => (state.columns.includes(name)
+          ? go({ ...state, columns: state.columns.filter((c) => c !== name) })
+          : go({ ...state, hidden: [...(state.hidden || []), name] })),
       }, "×"));
   };
-  const columns = state.columns.filter((c) => attributeInfo(c));
+  const columns = tableColumns(state);
+  const fromConditions = new Set(conditionColumns(state).filter((c) => !state.columns.includes(c)));
+  const { dropped } = requestedColumns(state);
   const adder = attributePicker(null, (name) => {
     if (!state.columns.includes(name)) go({ ...state, columns: [...state.columns, name] });
   }, { placeholder: "+ Add column", filter: (a) => a.name !== "pdbid" && !state.columns.includes(a.name) });
   return h("div", {},
     h("div", { class: "table-tools" }, h("div", { class: "picker-host" }, adder),
-      h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns] }) }, "Default columns")),
+      h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Default columns"),
+      fromConditions.size || conditionColumns(state).length ? h("span", { class: "muted small" }, h("span", { class: "searched-key" }), " searched on") : null,
+      dropped.length ? h("span", { class: "muted small" }, `${dropped.length} more ${dropped.length === 1 ? "column" : "columns"} not shown (at most ${maxExtraColumns} beyond the standard ones): ${dropped.map(attributeLabel).join(", ")}`) : null),
     h("div", { class: "scroll" }, h("table", { class: "results-table" },
       h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
       h("tbody", {}, entries.map((e) => h("tr", {},
         h("td", { class: "id" }, entryLink(e.pdbid)),
         columns.map((c) => {
           const a = attributeInfo(c);
+          if (dropped.includes(c)) return h("td", { class: "null" }, "…");
           return h("td", { class: a && a.kind === "number" ? "num" : (c === "struct.title" ? "title-cell" : null) }, cellValue(c, e[c]));
         })))))));
 }

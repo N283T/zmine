@@ -263,3 +263,15 @@ details.advanced > summary { font-size: 13px; }
 .results-table th button.remove-column { border: none; background: none; padding: 0 0 0 4px; color: var(--muted); font-size: 11px; visibility: hidden; }
 .results-table th:hover button.remove-column { visibility: visible; }
 .search-box .examples .spacer { flex: 1; }
+/* Collapsible refinements, and the attributes searched on. */
+.search-layout.no-facets { grid-template-columns: minmax(0, 1fr); }
+.search-layout.no-facets > .facets { display: none; }
+.facets-toggle { border: none; background: var(--accent-soft); border-radius: 999px; padding: 2px 10px; margin-right: 6px; }
+details.facet-panel > summary { list-style: none; cursor: pointer; margin: 0; color: inherit; }
+details.facet-panel > summary::-webkit-details-marker { display: none; }
+details.facet-panel > summary h3 { display: flex; justify-content: space-between; }
+details.facet-panel > summary h3::after { content: "−"; font-weight: 400; }
+details.facet-panel:not([open]) > summary h3::after { content: "+"; }
+.results-table th.searched { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.searched-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+dl.searched { border-left: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); padding-left: 8px; margin-top: 2px; font-size: 13px; }

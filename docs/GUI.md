@@ -209,6 +209,14 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   release date, method and resolution, organisms, macromolecules, and
   ligands (water left out), sorted by newest release, oldest release, best
   resolution, or PDB ID.
+- **Refinements can be hidden**, the whole column or each group, and stay
+  so on that browser (`localStorage`).
+- **The attributes searched on are shown** with the results (decided with
+  the owner on 2026-12-01): the advanced conditions' attributes become
+  highlighted columns of the table, which × hides for that search, and
+  rows of each card, three at most with a pointer to the table for the
+  rest. The server returns at most 12 columns beyond the standard ones per
+  request; the table names any it could not show.
 - **Results as a table**, as an alternative to cards: PDB ID and chosen
   columns, any attribute among them, added with the attribute picker and
   removed with their ×. A column with one value per entry sorts by its
