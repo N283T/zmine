@@ -17,6 +17,7 @@ pub const molstar_version = "5.13.1";
 pub const files = [_]File{
     .{ .path = "/", .content_type = "text/html; charset=utf-8", .body = @embedFile("index.html") },
     .{ .path = "/app.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("app.js") },
+    .{ .path = "/search.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("search.js") },
     .{ .path = "/entry.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("entry.js") },
     .{ .path = "/style.css", .content_type = "text/css; charset=utf-8", .body = @embedFile("style.css") },
     .{

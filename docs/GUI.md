@@ -194,6 +194,30 @@ is missing are left out of the page.
 
 ### Entry search
 
+The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
+
+- **One box for free text.** Every word, or "quoted phrase", must be found
+  in at least one of the title, the keywords, a polymer entity's name, an
+  organism, or a deposition author; a word shaped like a PDB ID, a
+  component ID, a UniProt accession, or a BIRD ID also matches that exactly.
+  At most six words are used. The header's box runs the same search.
+- **Refinements** beside the results, counted over the hits: experimental
+  method, resolution range, organism, polymer type, classification, and
+  release year. Refinements of one kind are alternatives; of different
+  kinds, all apply. Values that differ only in case count together.
+- **Results as cards:** ID, classification, title, the first authors,
+  release date, method and resolution, organisms, macromolecules, and
+  ligands (water left out), sorted by newest release, oldest release, best
+  resolution, or PDB ID.
+- **Advanced search**, the condition builder of the first version, folded
+  under the box and applied together with the text and refinements.
+- The whole search is in the URL (`#/search?q=...&f=...&a=...`), so it can
+  be bookmarked and shared; links such as "entries with this ligand" open a
+  search with a refinement.
+
+The page builds an ordinary query tree for the API below; the free text and
+refinements are not a separate API.
+
 `POST /api/entries/search` takes a query in the shape of the RCSB Search
 API, a tree of `group` nodes over `terminal` nodes:
 
@@ -206,11 +230,18 @@ API, a tree of `group` nodes over `terminal` nodes:
   ]},
   "sort": {"attribute": "zmine.initial_release_date", "direction": "desc"},
   "offset": 0,
-  "limit": 25
+  "limit": 25,
+  "facets": true
 }
 ```
 
-and answers `{"total": N, "entries": [...]}`. Without `query` every entry
+and answers `{"total": N, "entries": [...]}`, with
+`"facets": {attribute: [{"value": V, "count": N}, ...]}` when asked: the most
+frequent values of `exptl.method`, `zmine.organism`, `entity_poly.type`, and
+`struct_keywords.pdbx_keywords`, release years of
+`zmine.initial_release_date`, and for `zmine.resolution` the index of the
+range in 1.5, 2, 2.5, 3, 4 Å (0 below 1.5, 5 from 4 up), each entry counted
+once per value. Without `query` every entry
 matches. A terminal matches an entry when any of the entry's values of the
 attribute satisfies it, as RCSB does for multi-valued attributes. Values are
 strings and bound as parameters; nothing the client sends becomes SQL text.
@@ -224,6 +255,11 @@ mmCIF items named `category.item` and values zmine derives, named `zmine.*`:
 | `pdbid` | keyword | either form of the PDB ID |
 | `struct.title` | text | |
 | `struct_keywords.pdbx_keywords`, `struct_keywords.text` | text | |
+| `audit_author.name` | text | deposition authors, in their order |
+| `zmine.organism` | text | source organisms of `entity_src_gen`, `entity_src_nat`, and `pdbx_entity_src_syn` together |
+| `entity_src_gen.pdbx_host_org_scientific_name` | text | expression systems |
+| `entity.pdbx_description` | text | names of polymer entities |
+| `struct_ref.pdbx_db_accession` | keyword | sequence database accessions, such as UniProt's |
 | `exptl.method` | keyword | one per method |
 | `zmine.resolution` | number | the least of `refine.ls_d_res_high` and `em_3d_reconstruction.resolution` |
 | `zmine.initial_release_date` | date | the earliest `pdbx_audit_revision_history.revision_date` |
@@ -405,6 +441,12 @@ condition is checked per entry; about 0.7 s is expected for the full
 archive, which is acceptable for now. If it is not, the derived counts can
 become columns of an entry-level table.
 
+On 2026-12-01, the same 20,005 entries: every entry with facets 0.25 s
+(0.9 s cold), and the free text "kinase Homo sapiens" with facets 0.64 s.
+Free text is two to five `ilike` scans per word over every entry, so the
+full archive, about twelve times larger, may need trigram indexes on the
+text columns it reads; that waits for a full-archive measurement.
+
 ## Phases
 
 1. Done: `zmine serve` on `std.http.Server`, the workers, the embedded
@@ -426,7 +468,7 @@ become columns of an entry-level table.
    page.
 
 After the owner tried the first version (2026-12-01), the pages are being
-reworked after RCSB PDB's, entry page first (done).
+reworked after RCSB PDB's: the entry page and the search are done.
 
 Each phase ships with integration tests against the ephemeral PostgreSQL
 (`pixi run test-integration`) that call the API over HTTP. Front-end

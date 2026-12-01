@@ -65,165 +65,6 @@ function table(rows, columns, cell) {
       h("td", { class: num ? "num" : null }, cell ? cell(key, row[key], row) : value(row[key]))))))));
 }
 
-// ---- Search ----------------------------------------------------------------
-
-const operatorLabels = {
-  contains_phrase: "contains",
-  exact_match: "is",
-  equals: "=",
-  less: "<",
-  less_or_equal: "≤",
-  greater: ">",
-  greater_or_equal: "≥",
-  exists: "has a value",
-};
-
-const searchState = {
-  logic: "and",
-  rows: [{ attribute: "struct.title", operator: "contains_phrase", value: "" }],
-  sort: "pdbid",
-  direction: "asc",
-  offset: 0,
-  limit: 25,
-};
-
-function usableAttributes() {
-  return attributes.filter((a) => a.available);
-}
-
-function buildQuery() {
-  const nodes = [];
-  for (const row of searchState.rows) {
-    if (row.operator !== "exists" && row.value.trim() === "") continue;
-    const node = { type: "terminal", attribute: row.attribute, operator: row.operator };
-    if (row.operator !== "exists") node.value = row.value.trim();
-    if (row.negation) node.negation = true;
-    nodes.push(node);
-  }
-  const body = {
-    sort: { attribute: searchState.sort, direction: searchState.direction },
-    offset: searchState.offset,
-    limit: searchState.limit,
-  };
-  if (nodes.length) body.query = { type: "group", logical_operator: searchState.logic, nodes };
-  return body;
-}
-
-function placeholder(attribute) {
-  switch (attribute.kind) {
-    case "date": return "YYYY-MM-DD";
-    case "number": return "number";
-    default: return "value";
-  }
-}
-
-function builderRow(row, index, rerender) {
-  const attribute = attributes.find((a) => a.name === row.attribute) || usableAttributes()[0];
-  const attrSelect = h("select", {
-    class: "attr", "aria-label": "Attribute",
-    onchange: (e) => {
-      row.attribute = e.target.value;
-      const next = attributes.find((a) => a.name === row.attribute);
-      if (!next.operators.includes(row.operator)) row.operator = next.operators[0];
-      rerender();
-    },
-  }, usableAttributes().map((a) => h("option", { value: a.name, selected: a.name === attribute.name, title: a.description }, a.name)));
-  const opSelect = h("select", {
-    "aria-label": "Operator",
-    onchange: (e) => { row.operator = e.target.value; rerender(); },
-  }, attribute.operators.map((op) => h("option", { value: op, selected: op === row.operator }, operatorLabels[op] || op)));
-  const notBox = h("label", { class: "muted" },
-    h("input", { type: "checkbox", checked: row.negation, onchange: (e) => { row.negation = e.target.checked; } }), " not");
-  const input = row.operator === "exists" ? null : h("input", {
-    class: "value", value: row.value, placeholder: placeholder(attribute), "aria-label": "Value",
-    type: attribute.kind === "date" ? "date" : "text",
-    oninput: (e) => { row.value = e.target.value; },
-  });
-  const remove = h("button", {
-    type: "button", class: "icon", title: "Remove condition", "aria-label": "Remove condition",
-    disabled: searchState.rows.length === 1,
-    onclick: () => { searchState.rows.splice(index, 1); rerender(); },
-  }, "×");
-  return h("div", { class: "row" }, attrSelect, notBox, opSelect, input, remove);
-}
-
-function renderSearch() {
-  const resultsBox = h("div", {});
-  const form = h("form", { class: "builder panel", onsubmit: (e) => { e.preventDefault(); searchState.offset = 0; run(); } });
-  const sortable = usableAttributes().filter((a) => a.single);
-
-  function rerender() {
-    form.replaceChildren(
-      h("div", { class: "logic" }, "Match",
-        h("select", { "aria-label": "Combine conditions", onchange: (e) => { searchState.logic = e.target.value; } },
-          h("option", { value: "and", selected: searchState.logic === "and" }, "all"),
-          h("option", { value: "or", selected: searchState.logic === "or" }, "any")),
-        "of these conditions"),
-      ...searchState.rows.map((row, i) => builderRow(row, i, rerender)),
-      h("div", { class: "actions" },
-        h("button", {
-          type: "button",
-          onclick: () => { searchState.rows.push({ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }); rerender(); },
-        }, "+ Condition"),
-        h("span", { class: "spacer" }),
-        h("label", { class: "muted" }, "Sort ",
-          h("select", { "aria-label": "Sort by", onchange: (e) => { searchState.sort = e.target.value; } },
-            sortable.map((a) => h("option", { value: a.name, selected: a.name === searchState.sort }, a.name)))),
-        h("select", { "aria-label": "Sort direction", onchange: (e) => { searchState.direction = e.target.value; } },
-          h("option", { value: "asc", selected: searchState.direction === "asc" }, "ascending"),
-          h("option", { value: "desc", selected: searchState.direction === "desc" }, "descending")),
-        h("button", { class: "primary", type: "submit" }, "Search")));
-  }
-
-  async function run() {
-    resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
-    try {
-      const started = performance.now();
-      const data = await api("/api/entries/search", buildQuery());
-      const ms = Math.round(performance.now() - started);
-      resultsBox.replaceChildren(results(data, ms, run));
-    } catch (error) {
-      resultsBox.replaceChildren(h("p", { class: "error" }, error.message));
-    }
-  }
-
-  rerender();
-  show(h("h1", {}, "Search entries"),
-    h("p", { class: "sub" }, "Conditions over the loaded categories and zmine's summaries."),
-    form, resultsBox);
-  run();
-}
-
-function results(data, ms, rerun) {
-  const first = data.total === 0 ? 0 : searchState.offset + 1;
-  const last = searchState.offset + data.entries.length;
-  const pager = h("div", { class: "pager" },
-    `${first}–${last} of ${data.total.toLocaleString()} entries`,
-    h("span", { class: "muted" }, ` (${ms} ms)`),
-    h("span", { class: "spacer" }),
-    h("button", {
-      disabled: searchState.offset === 0,
-      onclick: () => { searchState.offset = Math.max(0, searchState.offset - searchState.limit); rerun(); },
-    }, "Previous"),
-    h("button", {
-      disabled: last >= data.total,
-      onclick: () => { searchState.offset += searchState.limit; rerun(); },
-    }, "Next"));
-  const columns = [
-    ["pdbid", "PDB ID"],
-    ["struct.title", "Title"],
-    ["exptl.method", "Method"],
-    ["zmine.resolution", "Resolution (Å)", true],
-    ["zmine.initial_release_date", "Released"],
-  ];
-  return h("div", {}, pager, table(data.entries, columns, (key, v) => {
-    if (key === "pdbid") return h("span", { class: "id" }, entryLink(v));
-    if (key === "zmine.resolution" && v !== null) return Number(v).toFixed(2);
-    if (key === "zmine.initial_release_date") return h("span", { class: "nowrap" }, value(v));
-    return value(v);
-  }));
-}
-
 // ---- Compounds --------------------------------------------------------------
 
 const compoundState = { mode: "text", query: "", threshold: "0.5", offset: 0, limit: 24 };
@@ -245,13 +86,6 @@ function structureImage(src, alt, large) {
   const img = h("img", { class: large ? "structure large" : "structure", src, alt, loading: "lazy" });
   img.addEventListener("error", () => img.replaceWith(h("div", { class: "structure muted", role: "img", "aria-label": alt }, "")));
   return img;
-}
-
-function findEntriesWith(attribute, value) {
-  searchState.logic = "and";
-  searchState.rows = [{ attribute, operator: "exact_match", value }];
-  searchState.offset = 0;
-  location.hash = "#/";
 }
 
 function renderCompounds() {
@@ -790,7 +624,8 @@ function isNumeric(type) {
 
 function route() {
   disposeViewer();
-  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const parts = path.split("/").map(decodeURIComponent);
   document.title = "zmine";
   const section = parts[0] === "sql" ? "sql"
     : parts[0] === "compounds" || parts[0] === "compound" ? "compounds"
@@ -808,14 +643,14 @@ function route() {
     if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
     return renderEntry(parts[1], parts[2]);
   }
-  return renderSearch();
+  return renderSearch(new URLSearchParams(query));
 }
 
 document.getElementById("quick").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = document.getElementById("quick-id");
-  const id = input.value.trim();
-  if (id) location.hash = "#/entry/" + encodeURIComponent(id);
+  const text = input.value.trim();
+  if (text) location.hash = searchHash({ text });
   input.value = "";
 });
 

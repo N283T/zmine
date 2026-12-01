@@ -72,6 +72,8 @@ has() { grep -qF -- "$1" "$work/body" || { echo "missing in response: $1" >&2; b
 [[ $(get /) == 200 ]] || fail
 has '<script src="/app.js"></script>'
 [[ $(get /app.js) == 200 ]] || fail
+[[ $(get /search.js) == 200 ]] || fail
+[[ $(get /entry.js) == 200 ]] || fail
 [[ $(get /style.css) == 200 ]] || fail
 [[ $(get /nothing) == 404 ]] || fail
 
@@ -117,6 +119,27 @@ expected=$(q "select string_agg(pdbid, ',' order by pdbid) from (select pdbid fr
 expected=$(q "select string_agg(pdbid, ',') from (select pdbid from $schema.pdbx_audit_revision_history group by pdbid order by min(revision_date) desc, pdbid offset 1 limit 2) d")
 [[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
 has '"total":5'
+
+# The attributes of the free-text search, and the counts beside results.
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.organism", "operator": "exact_match", "value": "homo sapiens"}}') == 200 ]] || fail
+has '"pdbid":"4hhb"'
+expected=$(q "select count(distinct pdbid) from (select pdbid, pdbx_gene_src_scientific_name as v from $schema.entity_src_gen union all select pdbid, pdbx_organism_scientific from $schema.entity_src_nat union all select pdbid, organism_scientific from $schema.pdbx_entity_src_syn) o where lower(v) = 'homo sapiens'")
+has "\"total\":$expected,"
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "audit_author.name", "operator": "contains_phrase", "value": "perutz"}}') == 200 ]] || fail
+has '"total":1,'
+has '"audit_author.name":["Fermi, G.","Perutz, M.F."]'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "struct_ref.pdbx_db_accession", "operator": "exact_match", "value": "p69905"}}') == 200 ]] || fail
+has '"pdbid":"4hhb"'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "entity.pdbx_description", "operator": "contains_phrase", "value": "hemoglobin"}}') == 200 ]] || fail
+has '"pdbid":"4hhb"'
+[[ $(post /api/entries/search '{"facets": true}') == 200 ]] || fail
+xray=$(q "select count(distinct pdbid) from $schema.exptl where method = 'X-RAY DIFFRACTION'")
+has "{\"value\":\"X-RAY DIFFRACTION\",\"count\":$xray}"
+methods=$(q "select count(distinct method) from $schema.exptl")
+[[ $(body | grep -o '"exptl.method":\[[^]]*\]' | grep -o '"value"' | wc -l | tr -d ' ') == "$methods" ]] || fail
+has '"zmine.resolution":[{"value":'
+has '"zmine.initial_release_date":[{"value":'
+[[ $(post /api/entries/search '{"facets": "yes"}') == 400 ]] || fail
 
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail
