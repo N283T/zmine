@@ -668,13 +668,15 @@ function route() {
       : ["ops", "run", "sync"].includes(parts[0]) ? "ops"
         : parts[0] === "advanced" ? "advanced"
           : parts[0] === "categories" ? "categories"
-            : parts[0] === "library" ? "library" : "search";
+            : parts[0] === "library" ? "library"
+              : parts[0] === "settings" ? "settings" : "search";
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
   if (parts[0] === "sql") return renderSql();
   if (parts[0] === "advanced") return renderAdvanced(new URLSearchParams(query));
   if (parts[0] === "library") return renderLibrary();
+  if (parts[0] === "settings") return renderSettings();
   if (parts[0] === "categories") return parts[1] ? renderCategoryInfo(parts[1]) : renderCategories(new URLSearchParams(query));
   if (parts[0] === "ops") return renderOps();
   if (parts[0] === "run" && parts[1]) return renderRun(parts[1]);

@@ -539,6 +539,14 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
 }
 
 /// The ID of `/api/entries/{id}/file`.
+fn acceptsGzip(request: *std.http.Server.Request) bool {
+    var headers = request.iterateHeaders();
+    while (headers.next()) |header| {
+        if (std.ascii.eqlIgnoreCase(header.name, "accept-encoding") and std.mem.indexOf(u8, header.value, "gzip") != null) return true;
+    }
+    return false;
+}
+
 fn entryFileId(target: []const u8) ?[]const u8 {
     const prefix = "/api/entries/";
     const suffix = "/file";
@@ -550,7 +558,9 @@ fn entryFileId(target: []const u8) ?[]const u8 {
 
 /// Stream the file an entry was loaded from, as `zmine_block_source`
 /// records it; no other path can be read. A gzip file is sent as it is,
-/// with `Content-Encoding: gzip`, so that the browser decompresses it.
+/// with `Content-Encoding: gzip`, to a client that accepts gzip, as browsers
+/// do, which decompresses it; to one that does not, such as a viewer
+/// opening the URL, it is sent decompressed.
 fn sendEntryFile(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request: *std.http.Server.Request, id: []const u8) !void {
     const path = querySmiles(state, arena, conn_slot, "select source_path from zmine_block_source where pdbid = zmine_pdbid($1::text)", id) catch |err|
         return respond(request, queryFailure(arena, conn_slot, err, false));
@@ -575,18 +585,29 @@ fn sendEntryFile(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, 
     count += 1;
     headers[count] = .{ .name = "cache-control", .value = "no-store" };
     count += 1;
-    if (gzip) {
+    const send_gzip = gzip and acceptsGzip(request);
+    if (send_gzip) {
         headers[count] = .{ .name = "content-encoding", .value = "gzip" };
         count += 1;
     }
     var buffer: [64 * 1024]u8 = undefined;
     var body = try request.respondStreaming(&buffer, .{
-        .content_length = size,
+        .content_length = if (gzip and !send_gzip) null else size,
         .respond_options = .{ .keep_alive = false, .extra_headers = headers[0..count] },
     });
     var read_buffer: [64 * 1024]u8 = undefined;
     var reader = file.reader(state.io, &read_buffer);
-    _ = try reader.interface.streamRemaining(&body.writer);
+    if (gzip and !send_gzip) {
+        const inflater = try arena.create(zmine.compression.GzipReader);
+        inflater.init(&reader.interface);
+        _ = inflater.reader().streamRemaining(&body.writer) catch |err| {
+            // The status line is out; a broken file can only cut the body short.
+            logError("gunzip", err);
+            return;
+        };
+    } else {
+        _ = try reader.interface.streamRemaining(&body.writer);
+    }
     try body.end();
 }
 
