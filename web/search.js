@@ -523,7 +523,7 @@ function renderSearch(params) {
   const blank = !state.text && !state.refinements.length;
   show(
     blank ? h("div", { class: "hero" },
-      h("h1", {}, "Search the PDB"),
+      h("h1", {}, "Search the ", h("span", { class: "accent" }, "PDB")),
       h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`)) : null,
     searchBox(state, go),
     activeRefinements(state, go),

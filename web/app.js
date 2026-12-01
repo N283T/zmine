@@ -658,6 +658,20 @@ document.getElementById("quick").addEventListener("submit", (e) => {
 
 window.addEventListener("hashchange", route);
 
+// The header's theme switch: the system's, dark, light, in turn.
+(function themeSwitch() {
+  const button = document.getElementById("theme");
+  const label = () => { button.textContent = (document.documentElement.dataset.theme || "auto").toUpperCase(); };
+  label();
+  button.addEventListener("click", () => {
+    const order = ["auto", "dark", "light"];
+    const next = order[(order.indexOf(document.documentElement.dataset.theme || "auto") + 1) % order.length];
+    if (next === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("zmine.theme", JSON.stringify(next)); } catch { /* not kept */ }
+    label();
+  });
+})();
+
 (async function start() {
   try {
     let catalogInfo;
