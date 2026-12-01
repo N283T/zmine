@@ -192,3 +192,38 @@ pre.seq { font: 12px/1.5 var(--mono); margin: 4px 0; white-space: pre; overflow-
   .facts, .facts.wide { grid-template-columns: 1fr; }
   .facts dd { margin-bottom: 4px; }
 }
+/* Search, after RCSB PDB's. */
+.hero { margin: 18px 0 6px; }
+.hero h1 { font-size: 24px; }
+.search-box { margin: 10px 0 8px; }
+.search-row { display: flex; gap: 8px; }
+.search-input { flex: 1; min-width: 0; font-size: 16px; padding: 9px 12px; border-radius: 8px; }
+.search-row button { padding: 0 20px; border-radius: 8px; }
+.search-box .examples { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 2px 0; align-items: baseline; }
+.active-refinements { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.chip { border-radius: 999px; padding: 2px 10px; font-size: 12px; background: var(--accent-soft); border-color: transparent; }
+button.link { border: none; background: none; color: var(--accent); padding: 2px 4px; font-size: 12px; }
+details.advanced { margin: 4px 0 10px; }
+details.advanced > summary { font-size: 13px; }
+.search-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 8px; }
+.facets { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 60px; max-height: calc(100vh - 70px); overflow-y: auto; padding-right: 4px; }
+.facet-panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+.facet-panel ul { list-style: none; margin: 0; padding: 0; }
+.facet { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: none; background: none; padding: 3px 6px; border-radius: 4px; font-size: 13px; }
+.facet:hover { background: var(--accent-soft); }
+.facet.on { background: var(--accent-soft); font-weight: 600; }
+.facet.on .facet-label::before { content: "✓ "; color: var(--accent); }
+.facet-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facet-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.facet-panel details > summary { margin: 2px 6px; }
+.results-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+.results-head .spacer { flex: 1; }
+.result-card { border-bottom: 1px solid var(--line); padding: 10px 0 12px; display: flex; flex-direction: column; gap: 4px; }
+.result-id { display: flex; gap: 10px; align-items: center; font-size: 16px; font-weight: 700; }
+.result-title { font-weight: 600; color: var(--text); }
+.result-card .facts { margin-top: 2px; font-size: 13px; }
+@media (max-width: 860px) {
+  .search-layout { grid-template-columns: 1fr; }
+  .facets { position: static; max-height: none; flex-direction: row; overflow-x: auto; gap: 18px; }
+  .facet-panel { min-width: 220px; flex-shrink: 0; }
+}

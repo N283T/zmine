@@ -45,10 +45,22 @@ pub const Attribute = struct {
     /// Whether an entry has at most one value, so that the attribute can be
     /// shown in a result row and sorted by.
     single: bool,
-    /// One source, or for a combined value several, of which the entry's
-    /// value is the least of those whose category is selected. An attribute
-    /// with none of its categories selected is unavailable.
+    /// One source, or several combined as `combine` says, of those whose
+    /// category is selected. An attribute with none of its categories
+    /// selected is unavailable.
     sources: []const Source,
+    combine: Combine = .least,
+    /// For a multi-valued attribute: whether its values keep the order of
+    /// the source, such as authors, rather than being sorted and made
+    /// distinct in a result row.
+    ordered: bool = false,
+};
+
+pub const Combine = enum {
+    /// The entry's value is the least of the sources' values.
+    least,
+    /// The entry's values are those of every source.
+    @"union",
 };
 
 pub const attributes = [_]Attribute{
@@ -79,6 +91,47 @@ pub const attributes = [_]Attribute{
         .kind = .text,
         .single = true,
         .sources = &.{.{ .category = "struct_keywords", .sql = "select x.\"text\" as v from struct_keywords x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "audit_author.name",
+        .description = "Deposition author, written Family, G.",
+        .kind = .text,
+        .single = false,
+        .ordered = true,
+        .sources = &.{.{ .category = "audit_author", .sql = "select x.name as v from audit_author x where x.pdbid = b.pdbid order by x.pdbx_ordinal" }},
+    },
+    .{
+        .name = "zmine.organism",
+        .description = "Source organism of an entity, by scientific name: entity_src_gen, entity_src_nat, and pdbx_entity_src_syn together",
+        .kind = .text,
+        .single = false,
+        .combine = .@"union",
+        .sources = &.{
+            .{ .category = "entity_src_gen", .sql = "select x.pdbx_gene_src_scientific_name as v from entity_src_gen x where x.pdbid = b.pdbid" },
+            .{ .category = "entity_src_nat", .sql = "select x.pdbx_organism_scientific as v from entity_src_nat x where x.pdbid = b.pdbid" },
+            .{ .category = "pdbx_entity_src_syn", .sql = "select x.organism_scientific as v from pdbx_entity_src_syn x where x.pdbid = b.pdbid" },
+        },
+    },
+    .{
+        .name = "entity_src_gen.pdbx_host_org_scientific_name",
+        .description = "Expression system of an entity, by scientific name",
+        .kind = .text,
+        .single = false,
+        .sources = &.{.{ .category = "entity_src_gen", .sql = "select x.pdbx_host_org_scientific_name as v from entity_src_gen x where x.pdbid = b.pdbid" }},
+    },
+    .{
+        .name = "entity.pdbx_description",
+        .description = "Name of a polymer entity, such as Hemoglobin subunit alpha",
+        .kind = .text,
+        .single = false,
+        .sources = &.{.{ .category = "entity", .sql = "select x.pdbx_description as v from entity x where x.pdbid = b.pdbid and x.type = 'polymer'" }},
+    },
+    .{
+        .name = "struct_ref.pdbx_db_accession",
+        .description = "Sequence database accession of an entity, such as the UniProt accession P69905",
+        .kind = .keyword,
+        .single = false,
+        .sources = &.{.{ .category = "struct_ref", .sql = "select x.pdbx_db_accession as v from struct_ref x where x.pdbid = b.pdbid" }},
     },
     .{
         .name = "exptl.method",
@@ -182,7 +235,40 @@ pub const result_columns = [_][]const u8{
     "exptl.method",
     "zmine.resolution",
     "zmine.initial_release_date",
+    "struct_keywords.pdbx_keywords",
+    "audit_author.name",
+    "zmine.organism",
+    "entity.pdbx_description",
+    "pdbx_entity_nonpoly.comp_id",
 };
+
+/// Counts of the hits by value, for refining a search, as RCSB's search
+/// shows beside its results.
+const Facet = struct {
+    attribute: []const u8,
+    kind: enum {
+        /// The most frequent values, each entry counted once per value.
+        values,
+        /// The year of a date.
+        year,
+        /// Resolution ranges: the index of the range in `resolution_bins`.
+        bins,
+    },
+    limit: usize = 15,
+};
+
+const facets = [_]Facet{
+    .{ .attribute = "exptl.method", .kind = .values },
+    .{ .attribute = "zmine.resolution", .kind = .bins },
+    .{ .attribute = "zmine.organism", .kind = .values },
+    .{ .attribute = "entity_poly.type", .kind = .values },
+    .{ .attribute = "struct_keywords.pdbx_keywords", .kind = .values },
+    .{ .attribute = "zmine.initial_release_date", .kind = .year, .limit = 100 },
+};
+
+/// Upper bounds of the resolution facet's ranges, in angstroms; a last range
+/// holds everything above.
+pub const resolution_bins = "1.5,2,2.5,3,4";
 
 pub fn findAttribute(name: []const u8) ?*const Attribute {
     for (&attributes) |*attribute| {
@@ -207,6 +293,17 @@ pub fn available(attribute: *const Attribute, selection: *const Selection) bool 
 /// column `v`.
 fn writeValues(writer: *std.Io.Writer, attribute: *const Attribute, selection: *const Selection) !void {
     if (attribute.sources.len == 1) return writer.writeAll(attribute.sources[0].sql);
+    if (attribute.combine == .@"union") {
+        try writer.writeAll("select u.v from (");
+        var first = true;
+        for (attribute.sources) |source| {
+            if (!sourceAvailable(source, selection)) continue;
+            if (!first) try writer.writeAll(" union all ");
+            first = false;
+            try writer.print("({s})", .{source.sql});
+        }
+        return writer.writeAll(") u");
+    }
     try writer.writeAll("select least(");
     var first = true;
     for (attribute.sources) |source| {
@@ -472,7 +569,7 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
     };
     var iterator = root.iterator();
     while (iterator.next()) |member| {
-        const known = [_][]const u8{ "query", "sort", "offset", "limit" };
+        const known = [_][]const u8{ "query", "sort", "offset", "limit", "facets" };
         for (known) |name| {
             if (std.mem.eql(u8, member.key_ptr.*, name)) break;
         } else return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
@@ -521,6 +618,11 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
         }
     }
 
+    const want_facets = switch (root.get("facets") orelse std.json.Value{ .bool = false }) {
+        .bool => |flag| flag,
+        else => return .{ .refusal = .{ .message = "facets must be true or false" } },
+    };
+
     var sql: std.Io.Writer.Allocating = .init(allocator);
     const writer = &sql.writer;
     try writer.print(
@@ -542,8 +644,48 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
     });
     try writer.writeAll("select json_build_object('total', (select count(*) from hits), 'entries', coalesce((select json_agg(e) from (\n    select b.pdbid");
     try writeResultColumns(writer, selection);
-    try writer.writeAll("\n    from page b\n) e), '[]'::json))::text");
+    try writer.writeAll("\n    from page b\n) e), '[]'::json)");
+    if (want_facets) try writeFacets(writer, selection);
+    try writer.writeAll(")::text");
     return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
+}
+
+/// `, 'facets', {attribute: [{"value": V, "count": N}, ...], ...}` over the
+/// hits, with the facets whose attribute is available. Each entry counts
+/// once per value.
+fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
+    try writer.writeAll(", 'facets', json_build_object(");
+    var first = true;
+    for (facets) |facet| {
+        const attribute = findAttribute(facet.attribute).?;
+        if (!available(attribute, selection)) continue;
+        if (!first) try writer.writeAll(",");
+        first = false;
+        try writer.print("\n    '{s}', (select coalesce(json_agg(json_build_object('value', f.v, 'count', f.n) order by ", .{facet.attribute});
+        try writer.writeAll(switch (facet.kind) {
+            .values => "f.n desc, f.v",
+            .year => "f.v desc",
+            .bins => "f.v",
+        });
+        // Values differing only in case are counted together, as the search
+        // compares them, under the spelling with the most lower case.
+        try writer.writeAll(switch (facet.kind) {
+            .values => "), '[]'::json) from (select max(q.v) as v, count(*) as n from hits b cross join lateral (select distinct on (lower(s.v)) ",
+            else => "), '[]'::json) from (select q.v, count(*) as n from hits b cross join lateral (select distinct ",
+        });
+        try writer.writeAll(switch (facet.kind) {
+            .values => "s.v",
+            .year => "extract(year from s.v)::int as v",
+            .bins => "width_bucket(s.v, array[" ++ resolution_bins ++ "]::double precision[]) as v",
+        });
+        try writer.writeAll(" from (");
+        try writeValues(writer, attribute, selection);
+        try writer.print(") s where s.v is not null) q group by {s} order by n desc, 1 limit {d}) f)", .{
+            if (facet.kind == .values) "lower(q.v)" else "q.v",
+            facet.limit,
+        });
+    }
+    try writer.writeAll("\n)");
 }
 
 /// The result columns of an entry `b`, each prefixed with a comma, null
@@ -558,6 +700,10 @@ pub fn writeResultColumns(writer: *std.Io.Writer, selection: *const Selection) !
             try writer.writeAll("(");
             try writeValues(writer, attribute, selection);
             try writer.print(") as \"{s}\"", .{name});
+        } else if (attribute.ordered) {
+            try writer.writeAll("(select coalesce(json_agg(q.v), '[]'::json) from (");
+            try writeValues(writer, attribute, selection);
+            try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
         } else {
             try writer.writeAll("(select coalesce(json_agg(distinct q.v order by q.v), '[]'::json) from (");
             try writeValues(writer, attribute, selection);
@@ -608,12 +754,18 @@ fn integerMember(object: std.json.ObjectMap, key: []const u8, default: i64, max:
 test "every attribute source names a catalog category" {
     for (&attributes) |*attribute| {
         try std.testing.expect(attribute.sources.len > 0);
-        try std.testing.expect(attribute.sources.len == 1 or attribute.kind == .number);
+        // The least of several values needs an order; a union, values that
+        // may be several.
+        try std.testing.expect(attribute.sources.len == 1 or switch (attribute.combine) {
+            .least => attribute.kind == .number,
+            .@"union" => !attribute.single,
+        });
         for (attribute.sources) |source| {
             if (source.category) |name| try std.testing.expect(catalog.findCategoryIndex(name) != null);
         }
     }
     for (result_columns) |name| try std.testing.expect(findAttribute(name) != null);
+    for (facets) |facet| try std.testing.expect(findAttribute(facet.attribute) != null);
 }
 
 fn defaultSelection() Selection {
@@ -662,6 +814,29 @@ test "a combined attribute reads only the selected categories" {
     try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "from refine x") != null);
     // The title column is null without struct.
     try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "null as \"struct.title\"") != null);
+}
+
+test "a union attribute and facets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var selection: Selection = .none;
+    try selection.add("entity_src_gen");
+    try selection.add("pdbx_entity_src_syn");
+    try selection.add("exptl");
+    const result = try build(arena.allocator(),
+        \\{"query": {"type": "terminal", "attribute": "zmine.organism", "operator": "exact_match", "value": "Homo sapiens"}, "facets": true}
+    , &selection);
+    const sql = result.request.sql;
+    try std.testing.expect(std.mem.indexOf(u8, sql, "select u.v from ((select x.pdbx_gene_src_scientific_name as v from entity_src_gen x where x.pdbid = b.pdbid) union all (select x.organism_scientific") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "entity_src_nat") == null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'facets', json_build_object(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'exptl.method', (select coalesce(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'zmine.organism', (select coalesce(") != null);
+    // Facets of unavailable attributes are left out.
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'zmine.resolution', (select") == null);
+    const plain = try build(arena.allocator(), "{}", &selection);
+    try std.testing.expect(std.mem.indexOf(u8, plain.request.sql, "'facets'") == null);
+    try std.testing.expect((try build(arena.allocator(), "{\"facets\": 1}", &selection)) == .refusal);
 }
 
 test "bad queries are refused with a reason" {
