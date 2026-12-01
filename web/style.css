@@ -466,3 +466,37 @@ pre.cif button.more { display: block; margin-top: 8px; font: 12px var(--sans); }
 .open-in .menu-panel { left: 0; right: auto; }
 .open-in .menu-panel button { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
 .menu-command { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Selecting entries to compare. */
+.select-entry { margin: 0 4px 0 0; vertical-align: -2px; accent-color: var(--accent); }
+.selection-bar {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40;
+  display: flex; gap: 12px; align-items: center; padding: 8px 14px; width: min(900px, calc(100vw - 32px));
+  background: var(--panel-2); border: 1px solid var(--line-2); box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+.selection-bar .spacer { flex: 1; }
+.selection-ids { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+a.button { display: inline-block; padding: 5px 14px; text-decoration: none; }
+a.button.primary { background: var(--accent); color: var(--on-accent); font: 700 12px var(--display); letter-spacing: .12em; text-transform: uppercase;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
+/* Comparing. */
+.compare-table th:first-child { min-width: 180px; text-transform: none; font: 600 13px var(--sans); }
+.compare-table tr.differs th:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.compare-table tr.differs td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.compare-table td { min-width: 160px; }
+/* Lists. */
+.list-form { display: flex; flex-direction: column; gap: 10px; }
+.list-input { min-height: 180px; }
+.panel.note { margin: 6px 0 10px; font-size: 13px; }
+/* Charts. */
+.chart-tools { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.chart-tools .picker-host { width: 320px; }
+.chart-svg { width: 100%; height: auto; max-width: 900px; display: block; }
+.chart-svg .bar rect { fill: var(--accent); }
+.chart-svg .bar { cursor: pointer; }
+.chart-svg .bar:hover rect { fill: var(--accent-ink); filter: brightness(1.2); }
+.chart-svg .chart-label, .chart-svg .chart-count { fill: var(--muted); font: 11px var(--mono); }
+.chart-svg .chart-grid { stroke: var(--line); stroke-width: 1; }
+/* The database at a glance. */
+.overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.overview-links { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }

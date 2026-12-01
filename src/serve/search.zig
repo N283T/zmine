@@ -337,11 +337,14 @@ pub const Operator = enum {
     greater,
     greater_or_equal,
     exists,
+    /// Any of a list of values, given as a JSON array: a list of PDB IDs or
+    /// accessions pasted in. Compared as `exact_match` is.
+    in,
 
     fn allowed(operator: Operator, kind: Kind) bool {
         return switch (operator) {
             .exists => true,
-            .exact_match => kind == .text or kind == .keyword,
+            .exact_match, .in => kind == .text or kind == .keyword,
             .contains_phrase => kind == .text,
             .equals, .less, .less_or_equal, .greater, .greater_or_equal => kind == .number or kind == .date,
         };
@@ -376,9 +379,10 @@ pub const Request = struct {
 
 pub const ExportFormat = enum { csv, tsv };
 
-/// What a request is for: a page of results, every hit as a file, or the
-/// SQL of a page for people to read and run, with the values written in.
-pub const Mode = enum { page, export_rows, sql_text };
+/// What a request is for: a page of results, every hit as a file, the SQL
+/// of a page for people to read and run with the values written in, or the
+/// distribution of one attribute over the hits.
+pub const Mode = enum { page, export_rows, sql_text, aggregate };
 
 /// The most rows an export returns.
 pub const max_export = 50_000;
@@ -397,6 +401,7 @@ pub const default_limit = 25;
 const max_nodes = 64;
 const max_depth = 8;
 const max_value_bytes = 256;
+const max_list_values = 10_000;
 
 pub const Result = union(enum) {
     request: Request,
@@ -497,6 +502,35 @@ const Builder = struct {
         if (operator == .exists) {
             if (object.get("value") != null) return self.refuse("exists takes no value", null);
             try writer.writeAll("q.v is not null)");
+            return;
+        }
+        if (operator == .in) {
+            const list = switch (object.get("value") orelse return self.refuse("in takes a list of values", null)) {
+                .array => |array| array.items,
+                else => return self.refuse("in takes a list of values", null),
+            };
+            if (list.len == 0) return self.refuse("the list of values is empty", null);
+            if (list.len > max_list_values) return self.refuse("the list has more than 10000 values", null);
+            var joined: std.Io.Writer.Allocating = .init(self.allocator);
+            for (list, 0..) |item, index| {
+                const text = switch (item) {
+                    .string => |text| text,
+                    else => return self.refuse("the values of a list must be strings", null),
+                };
+                if (text.len > max_value_bytes) return self.refuse("a value is too long", null);
+                if (std.mem.indexOfAny(u8, text, "\n\r") != null) return self.refuse("a value holds a line break", null);
+                if (index != 0) try joined.writer.writeByte('\n');
+                try joined.writer.writeAll(text);
+            }
+            const index = try self.param(joined.written());
+            const values = "unnest(string_to_array($";
+            if (std.mem.eql(u8, attribute.name, "pdbid")) {
+                try writer.print("q.v in (select zmine_pdbid(x) from " ++ values ++ "{d}::text, E'\\n')) x))", .{index});
+            } else if (attribute.kind == .keyword) {
+                try writer.print("upper(q.v) in (select upper(x) from " ++ values ++ "{d}::text, E'\\n')) x))", .{index});
+            } else {
+                try writer.print("lower(q.v) in (select lower(x) from " ++ values ++ "{d}::text, E'\\n')) x))", .{index});
+            }
             return;
         }
         const text = try self.string(object, "value", true) orelse unreachable;
@@ -613,7 +647,9 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         const known = [_][]const u8{ "query", "sort", "offset", "limit", "facets", "columns" };
         for (known) |name| {
             if (std.mem.eql(u8, member.key_ptr.*, name)) break;
-        } else if (!(mode == .export_rows and std.mem.eql(u8, member.key_ptr.*, "format"))) {
+        } else if (!(mode == .export_rows and std.mem.eql(u8, member.key_ptr.*, "format")) and
+            !(mode == .aggregate and std.mem.eql(u8, member.key_ptr.*, "aggregate")))
+        {
             return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
         }
     }
@@ -636,6 +672,7 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
             return .{ .refusal = .{ .message = "limit must be an integer from 0 to 50000" } },
         .sql_text => integerMember(root, "limit", default_limit, max_export) orelse
             return .{ .refusal = .{ .message = "limit must be an integer from 0 to 50000" } },
+        .aggregate => 0,
     };
     var format: ExportFormat = .csv;
     if (root.get("format")) |value| {
@@ -728,6 +765,8 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         return .{ .request = .{ .sql = try inlineParams(allocator, text.written(), builder.params.items), .params = &.{}, .columns = names.items } };
     }
 
+    if (mode == .aggregate) return aggregateSql(allocator, root, selection, &builder);
+
     var sql: std.Io.Writer.Allocating = .init(allocator);
     const writer = &sql.writer;
     try writer.print(
@@ -760,6 +799,91 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
     if (want_facets) try writeFacets(writer, selection);
     try writer.writeAll(")::text");
     return .{ .request = .{ .sql = sql.written(), .params = builder.params.items, .columns = names.items, .format = format } };
+}
+
+/// The distribution of one attribute over the hits, as
+/// `{"total": N, "attribute": NAME, "kind": K, "entries_with_value": N,
+/// "min": X, "max": X, "buckets": [{"value": V, "count": N}, ...]}`: for a
+/// number, `bins` equal ranges from the least to the greatest value (bucket
+/// 1 to `bins`); for a date, one bucket per year; for text, the `top` most
+/// frequent values, those differing only in case together. Each entry
+/// counts once per distinct value.
+fn aggregateSql(allocator: std.mem.Allocator, root: std.json.ObjectMap, selection: *const Selection, builder: *Builder) !Result {
+    const spec = switch (root.get("aggregate") orelse return .{ .refusal = .{ .message = "aggregate names an attribute" } }) {
+        .object => |object| object,
+        else => return .{ .refusal = .{ .message = "aggregate must be an object" } },
+    };
+    const name = switch (spec.get("attribute") orelse return .{ .refusal = .{ .message = "aggregate names an attribute" } }) {
+        .string => |text| text,
+        else => return .{ .refusal = .{ .message = "the aggregate attribute must be a string" } },
+    };
+    const attribute = try resolve(allocator, name) orelse return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+    if (!available(attribute, selection))
+        return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+    const bins = integerMember(spec, "bins", 20, 100) orelse return .{ .refusal = .{ .message = "bins must be an integer up to 100" } };
+    const top = integerMember(spec, "top", 30, 200) orelse return .{ .refusal = .{ .message = "top must be an integer up to 200" } };
+    if (bins == 0 or top == 0) return .{ .refusal = .{ .message = "bins and top must be at least 1" } };
+    // The range of a histogram: given, or the 1st to 99th percentile, so
+    // that a few outliers do not squeeze every value into one bin. Values
+    // beyond it count in the first and last bins.
+    var range: [2]?f64 = .{ null, null };
+    for ([_][]const u8{ "min", "max" }, 0..) |key, index| {
+        if (spec.get(key)) |value| range[index] = switch (value) {
+            .integer => |number| @floatFromInt(number),
+            .float => |number| number,
+            else => return .{ .refusal = .{ .message = "min and max must be numbers" } },
+        };
+    }
+
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &sql.writer;
+    try writer.print("with hits as materialized (select b.pdbid from zmine_block b where {s}),\nvals as (select ", .{builder.where.written()});
+    try writer.writeAll(switch (attribute.kind) {
+        .number => "q.v::double precision as v",
+        .date => "extract(year from q.v)::int as v",
+        .text, .keyword => "q.v",
+    });
+    try writer.writeAll(" from hits b cross join lateral (select distinct ");
+    try writer.writeAll(if (attribute.kind == .text or attribute.kind == .keyword) "on (lower(s.v::text)) s.v::text as v" else "s.v");
+    try writer.writeAll(" from (");
+    try writeValues(writer, attribute, selection);
+    try writer.writeAll(") s where s.v is not null) q)");
+    if (attribute.kind == .number) {
+        try writer.writeAll(",\nr0 as (select ");
+        if (range[0]) |value| try writer.print("min({d}::double precision)", .{value}) else try writer.writeAll("percentile_cont(0.01) within group (order by v)");
+        try writer.writeAll(" as lo, ");
+        if (range[1]) |value| try writer.print("min({d}::double precision)", .{value}) else try writer.writeAll("percentile_cont(0.99) within group (order by v)");
+        try writer.writeAll(" as hi from vals),\nr as (select lo, case when hi > lo then hi else lo + 1 end as hi from r0)");
+    }
+    try writer.writeAll("\nselect json_build_object('total', (select count(*) from hits), 'attribute', ");
+    try writer.print("'{s}', 'kind', '{s}', 'entries_with_value', (select count(distinct b.pdbid) from hits b where exists (select 1 from (", .{ attribute.name, switch (attribute.kind) {
+        .number => "histogram",
+        .date => "year",
+        .text, .keyword => "values",
+    } });
+    try writeValues(writer, attribute, selection);
+    try writer.writeAll(") s where s.v is not null))");
+    switch (attribute.kind) {
+        .number => try writer.print(
+            \\, 'min', (select min(v) from vals), 'max', (select max(v) from vals),
+            \\ 'range_min', (select lo from r), 'range_max', (select hi from r), 'bins', {d},
+            \\ 'buckets', (select coalesce(json_agg(json_build_object('value', x.k, 'count', x.n) order by x.k), '[]'::json) from (
+            \\    select greatest(1, least(width_bucket(v, r.lo, r.hi, {d}), {d})) as k, count(*) as n
+            \\    from vals, r group by 1) x)
+        , .{ bins, bins, bins }),
+        .date => try writer.writeAll(
+            \\, 'min', (select min(v) from vals), 'max', (select max(v) from vals),
+            \\ 'buckets', (select coalesce(json_agg(json_build_object('value', x.v, 'count', x.n) order by x.v), '[]'::json) from (
+            \\    select v, count(*) as n from vals group by v) x)
+        ),
+        .text, .keyword => try writer.print(
+            \\, 'distinct_values', (select count(distinct lower(v)) from vals),
+            \\ 'buckets', (select coalesce(json_agg(json_build_object('value', x.v, 'count', x.n) order by x.n desc, x.v), '[]'::json) from (
+            \\    select max(v) as v, count(*) as n from vals group by lower(v) order by n desc, 1 limit {d}) x)
+        , .{top}),
+    }
+    try writer.writeAll(")::text");
+    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
 }
 
 /// The SQL with each `$N` replaced by its value as a quoted literal.
@@ -1155,6 +1279,29 @@ test "a search as SQL to read and run" {
     try std.testing.expect(std.mem.indexOf(u8, sql, "as \"struct.title\"\nfrom zmine_block b\nwhere (") != null);
     try std.testing.expect(std.mem.endsWith(u8, sql, "b.pdbid asc\nlimit 10 offset 0;\n"));
     try std.testing.expect(std.mem.indexOf(u8, sql, "$") == null);
+}
+
+test "lists and aggregates" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const selection = defaultSelection();
+    const listed = try build(allocator,
+        \\{"query": {"type": "terminal", "attribute": "pdbid", "operator": "in", "value": ["1CRN", "pdb_00004hhb"]}}
+    , &selection);
+    try std.testing.expectEqualStrings("1CRN\npdb_00004hhb", listed.request.params[0]);
+    try std.testing.expect(std.mem.indexOf(u8, listed.request.sql, "q.v in (select zmine_pdbid(x) from unnest(string_to_array($1::text, E'\\n')) x)") != null);
+    try std.testing.expect((try build(allocator, "{\"query\": {\"type\": \"terminal\", \"attribute\": \"pdbid\", \"operator\": \"in\", \"value\": \"1crn\"}}", &selection)) == .refusal);
+    try std.testing.expect((try build(allocator, "{\"query\": {\"type\": \"terminal\", \"attribute\": \"zmine.resolution\", \"operator\": \"in\", \"value\": [\"1\"]}}", &selection)) == .refusal);
+
+    const histogram = try buildFor(allocator, "{\"aggregate\": {\"attribute\": \"zmine.resolution\", \"bins\": 10}}", &selection, .aggregate);
+    try std.testing.expect(std.mem.indexOf(u8, histogram.request.sql, "width_bucket(v, r.lo, r.hi, 10)") != null);
+    const years = try buildFor(allocator, "{\"aggregate\": {\"attribute\": \"zmine.initial_release_date\"}}", &selection, .aggregate);
+    try std.testing.expect(std.mem.indexOf(u8, years.request.sql, "'kind', 'year'") != null);
+    const values = try buildFor(allocator, "{\"aggregate\": {\"attribute\": \"exptl.method\", \"top\": 5}}", &selection, .aggregate);
+    try std.testing.expect(std.mem.indexOf(u8, values.request.sql, "limit 5) x)") != null);
+    try std.testing.expect((try buildFor(allocator, "{}", &selection, .aggregate)) == .refusal);
+    try std.testing.expect((try build(allocator, "{\"aggregate\": {}}", &selection)) == .refusal);
 }
 
 test "bad queries are refused with a reason" {
