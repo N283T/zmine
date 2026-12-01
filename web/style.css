@@ -449,3 +449,10 @@ pre.cif button.more { display: block; margin-top: 8px; font: 12px var(--sans); }
 .page-head .spacer { flex: 1; }
 .mode-toggle button { padding: 4px 14px; font: 600 12px var(--display); letter-spacing: .08em; text-transform: uppercase; }
 .sql-view { margin-bottom: 12px; }
+.menu-panel.wide { min-width: 320px; }
+.row-form { display: flex; gap: 6px; }
+.row-form input { flex: 1; min-width: 0; }
+.menu-list { list-style: none; margin: 4px 0; padding: 0; max-height: 240px; overflow-y: auto; }
+.menu-list li { padding: 2px 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.templates { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.templates button.link { padding: 0; }

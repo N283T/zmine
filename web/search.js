@@ -572,6 +572,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
     return;
   }
   const ms = Math.round(performance.now() - started);
+  if (state.offset === 0) recordHistory(state, data.total);
   facetsBox.replaceChildren(...facetList(state, data.facets || {}, go));
   const first = data.total === 0 ? 0 : state.offset + 1;
   const last = state.offset + data.entries.length;
@@ -597,6 +598,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
           try { pendingSql = await searchSql(state); location.hash = "#/sql"; } catch (error) { toast(error.message); }
         },
       }, "View SQL"),
+      savedMenu(state),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
         ["cards", "table"].map((v) => h("button", {
@@ -821,7 +823,8 @@ function columnsMenu(state, go) {
         }, "remove")
         : null))),
     h("div", { class: "picker-host" }, adder),
-    h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Reset to the default columns")));
+    h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Reset to the default columns"),
+    tableTemplates(state, go)));
 }
 
 // A wide table in a frame that scrolls both ways, with a horizontal scroll
