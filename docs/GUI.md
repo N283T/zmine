@@ -160,8 +160,13 @@ A header and six tabs, after RCSB PDB's structure page:
 
 - **Header:** PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
-  release dates, deposition authors, and funding; links to the mmCIF file
-  and the entry at RCSB PDB, PDBj, and PDBe. Beside it, the experimental
+  release dates, deposition authors (the first twelve, the rest on a
+  click), and funding, one organization to a line; a row of buttons to
+  download the mmCIF file, copy its path, and copy a viewer command, with
+  the entry at RCSB PDB, PDBj, and PDBe at its end. Values the PDB writes
+  as all-capital terms ("SUBTOMOGRAM AVERAGING") are shown in title case
+  here and in the Experiment tab; names such as microscopes are not.
+  Beside it, the experimental
   data snapshot (method; resolution and R-values for crystallography;
   resolution, aggregation state, and reconstruction method for EM;
   conformers for NMR) and the wwPDB validation slider: per metric, the
@@ -170,7 +175,9 @@ A header and six tabs, after RCSB PDB's structure page:
   PDF at wwPDB.
 - **Structure Summary:** the Mol* view, the primary citation (others
   folded), macromolecules grouped by polymer type (molecule, chains,
-  length, organism, gene, UniProt, mutation, EC; the sequence folded) under
+  length, organism, gene, UniProt, mutation, EC; a Sequence button opens
+  the sequence in a row of its own across the table, so the columns keep
+  their widths) under
   RCSB's "macromolecule content" figures, oligosaccharides, ligands (water
   left out; drawn when a chem schema is configured), modified residues,
   BIRD molecules, biological assemblies with their stoichiometry, and
@@ -179,7 +186,8 @@ A header and six tabs, after RCSB PDB's structure page:
   collection and processing, EM sample, reconstruction, imaging, and
   vitrification, NMR ensemble, experiments, and spectrometers, software,
   starting models, and the validation report's figures.
-- **Sequence:** each polymer entity's sequence in blocks of ten, coloured
+- **Sequence:** each polymer entity's sequence in blocks of ten, as many
+  blocks to a line as the width holds (at most ten), coloured
   by residue class (property for proteins, base for nucleic acids; the
   choice is kept per browser), with copy, copy as FASTA, and a FASTA file,
   one entity or all.
@@ -549,7 +557,11 @@ as it is typed). `highlight=PATTERN&kind=smiles|smarts` marks the atoms a
 pattern matches; a pattern that cannot be read draws without marks.
 Values in the query string are percent-decoded, and `+` stays a plus sign.
 The page shows the hits as cards with their drawings, the matched atoms
-marked for a substructure search. A compound page links to an entry search
+marked for a substructure search. A compound page is laid out like an
+entry's: ID, name, and facts (formula, weight, type, release status in
+words) beside the drawing, buttons to search the entries that contain it
+and copy its SMILES, links to the component at RCSB PDB and PDBe, then
+the SMILES, descriptors, and entries. Its entry search is
 for `chem_comp.id` or `pdbx_molecule.prd_id`, two attributes added to the
 entry search for it, and category pages link component and PRD IDs to
 their compound pages. A structure editor is not in this version; the query

@@ -227,6 +227,9 @@ function renderCompounds() {
   }
 }
 
+// The release status codes of the Chemical Component Dictionary.
+const releaseStatus = { REL: "Released", OBS: "Obsolete", HOLD: "On hold", HPUB: "On hold until publication", REF_ONLY: "Reference only", WAIT: "Waiting" };
+
 async function renderCompound(id) {
   show(h("p", { class: "muted" }, "Loading " + id + "…"));
   let data;
@@ -237,39 +240,47 @@ async function renderCompound(id) {
   }
   const c = data.compound;
   const cc = data.chem_comp || {};
-  const facts = [
-    ["Source", c.source.toUpperCase()],
-    ["Formula", c.formula],
-    ["Formula weight", cc.formula_weight],
-    ["Type", cc.type],
-    ["Status", cc.pdbx_release_status],
-    ["Released", cc.pdbx_initial_date],
-    ["Modified", cc.pdbx_modified_date],
-    ["Definitions", c.comp_ids.join(", ")],
-  ];
   const entryAttribute = c.source === "prd" ? "pdbx_molecule.prd_id" : "chem_comp.id";
+  const smiles = c.canonical_smiles || (data.smiles.find((x) => x.canonical_smiles) || {}).canonical_smiles;
   show(
-    h("h1", {}, h("span", { class: "mono" }, c.compound_id), " ", c.name || ""),
-    h("div", { class: "compound-head" },
-      c.canonical_smiles ? structureImage(structureUrl(c.compound_id), c.compound_id, true) : h("p", { class: "muted" }, "No structure."),
-      h("div", { class: "kv" }, facts.filter(([, v]) => v !== null && v !== undefined && v !== "")
-        .flatMap(([k, v]) => [h("div", { class: "k" }, k), h("div", { class: "v" }, String(v))]))),
-    h("h2", {}, "SMILES"),
-    table(data.smiles, [["block_id", "Block"], ["canonical_smiles", "Canonical SMILES"], ["warnings", "Warnings"], ["error", "Error"]],
-      (key, v) => key === "canonical_smiles" && v ? h("span", { class: "mono" }, v) : value(v)),
-    data.descriptors.length ? [h("h2", {}, "Descriptors"),
-      table(data.descriptors, [["comp_id", "Component"], ["type", "Type"], ["program", "Program"], ["descriptor", "Descriptor"]],
-        (key, v) => key === "descriptor" ? h("span", { class: "mono" }, v) : value(v))] : null,
-    h("h2", {}, "Entries"),
-    data.entries_known
-      ? h("div", {},
-        h("div", { class: "pager" },
-          `${data.entry_count.toLocaleString()} entries contain ${c.compound_id}` +
-            (data.entry_count > data.entries.length ? `; the first ${data.entries.length.toLocaleString()} are listed` : ""),
+    h("header", { class: "entry-head compound-page" },
+      h("div", {},
+        h("div", { class: "entry-id" }, h("span", { class: "mono" }, c.compound_id), h("span", { class: "tag" }, c.source.toUpperCase())),
+        h("h1", { class: "entry-title" }, c.name || ""),
+        facts([
+          ["Formula", present(c.formula) ? h("span", { class: "mono" }, c.formula) : null],
+          ["Formula Weight", present(cc.formula_weight) ? `${num(cc.formula_weight, 3)} g/mol` : null],
+          ["Type", term(cc.type)],
+          ["Status", releaseStatus[cc.pdbx_release_status] || cc.pdbx_release_status],
+          ["Released", cc.pdbx_initial_date],
+          ["Modified", cc.pdbx_modified_date],
+          ["Definitions", c.comp_ids.length > 1 || c.comp_ids[0] !== c.compound_id ? c.comp_ids.join(", ") : null],
+        ]),
+        h("div", { class: "entry-actions" },
+          data.entries_known && data.entry_count
+            ? h("button", { type: "button", class: "tool-button", onclick: () => findEntriesWith(entryAttribute, c.compound_id) },
+              icon("search", 16), `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"}`)
+            : null,
+          smiles ? h("button", { type: "button", class: "tool-button", onclick: () => copyText(smiles, "the SMILES") }, icon("copy", 16), "SMILES") : null,
           h("span", { class: "spacer" }),
-          data.entry_count ? h("button", { onclick: () => findEntriesWith(entryAttribute, c.compound_id) }, "Search these entries") : null),
-        h("div", { class: "tags" }, data.entries.map((pdbid) => h("a", { class: "tag mono", href: "#/entry/" + pdbid }, pdbid))))
-      : h("p", { class: "muted" }, "The entry schema does not load chem_comp or pdbx_molecule."),
+          c.source === "prd" ? null : h("span", { class: "elsewhere" },
+            h("span", { class: "muted small" }, "Also at"),
+            external(`https://www.rcsb.org/ligand/${encodeURIComponent(c.compound_id)}`, "RCSB PDB"),
+            external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe")))),
+      h("aside", { class: "entry-side" },
+        c.canonical_smiles ? h("div", { class: "panel compound-picture" }, structureImage(structureUrl(c.compound_id), c.compound_id, true)) : null)),
+    section("SMILES",
+      grid(data.smiles, [["Block", (r) => r.block_id], ["Canonical SMILES", (r) => present(r.canonical_smiles) ? h("span", { class: "mono" }, r.canonical_smiles) : null],
+        ["Warnings", (r) => r.warnings], ["Error", (r) => r.error]])),
+    data.descriptors.length ? section("Descriptors",
+      grid(data.descriptors, [["Component", (r) => r.comp_id], ["Type", (r) => r.type], ["Program", (r) => r.program],
+        ["Descriptor", (r) => h("span", { class: "mono descriptor" }, r.descriptor)]])) : null,
+    section("Entries",
+      data.entries_known
+        ? [h("p", { class: "muted small" }, `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry contains" : "entries contain"} ${c.compound_id}` +
+            (data.entry_count > data.entries.length ? `; the first ${data.entries.length.toLocaleString()} are listed` : "")),
+          h("div", { class: "tags" }, data.entries.map((pdbid) => h("a", { class: "tag mono", href: "#/entry/" + pdbid }, pdbid.toUpperCase())))]
+        : h("p", { class: "muted" }, "The entry schema does not load chem_comp or pdbx_molecule.")),
   );
   document.title = `${c.compound_id} · zmine`;
 }
