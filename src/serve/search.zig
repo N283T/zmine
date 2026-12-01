@@ -302,6 +302,52 @@ pub fn available(attribute: *const Attribute, selection: *const Selection) bool 
     return false;
 }
 
+/// A source's values for every entry at once, as `(pdbid, v)` rows: the
+/// source's SQL with its correlation to the entry `b` taken out. A
+/// condition then finds its entries with one scan and a join instead of a
+/// lookup per entry, which on the full archive is the difference between
+/// 0.1 s and 3 s. Null for a source whose values cannot be read so, such as
+/// a count, which is 0 for an entry without rows.
+fn sourceSet(allocator: std.mem.Allocator, sql: []const u8) !?[]const u8 {
+    if (std.mem.eql(u8, sql, "select b.pdbid as v")) return "select b.pdbid, b.pdbid as v from zmine_block b";
+    const marker = " where x.pdbid = b.pdbid";
+    const at = std.mem.indexOf(u8, sql, marker) orelse return null;
+    const head = sql[0..at];
+    const rest = sql[at + marker.len ..];
+    if (!std.mem.startsWith(u8, head, "select ")) return null;
+    const from = std.mem.indexOf(u8, head, " from ") orelse return null;
+    const list = head["select ".len..from];
+    if (std.mem.startsWith(u8, list, "count(")) return null;
+    const aggregate = std.mem.startsWith(u8, list, "min(");
+    if (aggregate and std.mem.indexOf(u8, rest, "order by") != null) return null;
+    return try std.fmt.allocPrint(allocator, "select x.pdbid, {s}{s}{s} where true{s}{s}", .{
+        list,
+        if (std.mem.endsWith(u8, list, " as v")) "" else " as v",
+        head[from..],
+        rest,
+        if (aggregate) " group by x.pdbid" else "",
+    });
+}
+
+/// An available attribute's values for every entry, as `(pdbid, v)` rows,
+/// or null where a source has no such form.
+fn valueSet(allocator: std.mem.Allocator, attribute: *const Attribute, selection: *const Selection) !?[]const u8 {
+    var parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (attribute.sources) |source| {
+        if (!sourceAvailable(source, selection)) continue;
+        try parts.append(allocator, (try sourceSet(allocator, source.sql)) orelse return null);
+    }
+    if (parts.items.len == 1) return parts.items[0];
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    try out.writer.writeAll(if (attribute.combine == .least) "select u.pdbid, min(u.v) as v from (" else "select u.pdbid, u.v from (");
+    for (parts.items, 0..) |part, index| {
+        if (index != 0) try out.writer.writeAll(" union all ");
+        try out.writer.print("({s})", .{part});
+    }
+    try out.writer.writeAll(if (attribute.combine == .least) ") u group by u.pdbid" else ") u");
+    return out.written();
+}
+
 /// Write the SQL of an available attribute's values, a subquery with the
 /// column `v`.
 fn writeValues(writer: *std.Io.Writer, attribute: *const Attribute, selection: *const Selection) !void {
@@ -375,6 +421,11 @@ pub const Request = struct {
     columns: []const []const u8 = &.{},
     /// For an export: the file format asked for.
     format: ExportFormat = .csv,
+    /// For a page with facets: the SQL of the facets alone, one text column
+    /// holding the facets object, and a key naming the hits it counts (the
+    /// condition with its values), under which the facets can be kept.
+    facets_sql: ?[]const u8 = null,
+    facets_key: []const u8 = "",
 };
 
 pub const ExportFormat = enum { csv, tsv };
@@ -495,10 +546,14 @@ const Builder = struct {
         };
 
         const writer = &self.where.writer;
-        if (negated) try writer.writeAll("not ");
-        try writer.writeAll("exists (select 1 from (");
-        try writeValues(writer, attribute, self.selection);
-        try writer.writeAll(") q where ");
+        if (try valueSet(self.allocator, attribute, self.selection)) |set| {
+            try writer.print("b.pdbid {s}in (select q.pdbid from ({s}) q where ", .{ if (negated) "not " else "", set });
+        } else {
+            if (negated) try writer.writeAll("not ");
+            try writer.writeAll("exists (select 1 from (");
+            try writeValues(writer, attribute, self.selection);
+            try writer.writeAll(") q where ");
+        }
         if (operator == .exists) {
             if (object.get("value") != null) return self.refuse("exists takes no value", null);
             try writer.writeAll("q.v is not null)");
@@ -796,9 +851,24 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         } else try writeColumn(writer, attribute, selection);
     }
     try writer.writeAll("\n    from page b\n) e), '[]'::json)");
-    if (want_facets) try writeFacets(writer, selection);
     try writer.writeAll(")::text");
-    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items, .columns = names.items, .format = format } };
+    var facets_sql: ?[]const u8 = null;
+    var facets_key: []const u8 = "";
+    if (want_facets) {
+        var text: std.Io.Writer.Allocating = .init(allocator);
+        try text.writer.print("with hits as materialized (select b.pdbid from zmine_block b where {s})\nselect json_build_object(", .{builder.where.written()});
+        try writeFacets(allocator, &text.writer, selection);
+        try text.writer.writeAll(")::text");
+        facets_sql = text.written();
+        var key: std.Io.Writer.Allocating = .init(allocator);
+        try key.writer.writeAll(builder.where.written());
+        for (builder.params.items) |param| {
+            try key.writer.writeByte(0);
+            try key.writer.writeAll(param);
+        }
+        facets_key = key.written();
+    }
+    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items, .columns = names.items, .format = format, .facets_sql = facets_sql, .facets_key = facets_key } };
 }
 
 /// The distribution of one attribute over the hits, as
@@ -837,17 +907,28 @@ fn aggregateSql(allocator: std.mem.Allocator, root: std.json.ObjectMap, selectio
 
     var sql: std.Io.Writer.Allocating = .init(allocator);
     const writer = &sql.writer;
-    try writer.print("with hits as materialized (select b.pdbid from zmine_block b where {s}),\nvals as (select ", .{builder.where.written()});
-    try writer.writeAll(switch (attribute.kind) {
-        .number => "q.v::double precision as v",
-        .date => "extract(year from q.v)::int as v",
-        .text, .keyword => "q.v",
-    });
-    try writer.writeAll(" from hits b cross join lateral (select distinct ");
-    try writer.writeAll(if (attribute.kind == .text or attribute.kind == .keyword) "on (lower(s.v::text)) s.v::text as v" else "s.v");
-    try writer.writeAll(" from (");
-    try writeValues(writer, attribute, selection);
-    try writer.writeAll(") s where s.v is not null) q)");
+    try writer.print("with hits as materialized (select b.pdbid from zmine_block b where {s}),\nvals as (", .{builder.where.written()});
+    // One row per entry and distinct value; text values differing only in
+    // case are one.
+    if (try valueSet(allocator, attribute, selection)) |set| {
+        try writer.writeAll(switch (attribute.kind) {
+            .number => "select distinct q.pdbid, q.v::double precision as v",
+            .date => "select distinct q.pdbid, extract(year from q.v)::int as v",
+            .text, .keyword => "select distinct on (q.pdbid, lower(q.v::text)) q.pdbid, q.v::text as v",
+        });
+        try writer.print(" from ({s}) q join hits h on h.pdbid = q.pdbid where q.v is not null)", .{set});
+    } else {
+        try writer.writeAll(switch (attribute.kind) {
+            .number => "select b.pdbid, q.v::double precision as v",
+            .date => "select b.pdbid, extract(year from q.v)::int as v",
+            .text, .keyword => "select b.pdbid, q.v",
+        });
+        try writer.writeAll(" from hits b cross join lateral (select distinct ");
+        try writer.writeAll(if (attribute.kind == .text or attribute.kind == .keyword) "on (lower(s.v::text)) s.v::text as v" else "s.v");
+        try writer.writeAll(" from (");
+        try writeValues(writer, attribute, selection);
+        try writer.writeAll(") s where s.v is not null) q)");
+    }
     if (attribute.kind == .number) {
         try writer.writeAll(",\nr0 as (select ");
         if (range[0]) |value| try writer.print("min({d}::double precision)", .{value}) else try writer.writeAll("percentile_cont(0.01) within group (order by v)");
@@ -856,13 +937,11 @@ fn aggregateSql(allocator: std.mem.Allocator, root: std.json.ObjectMap, selectio
         try writer.writeAll(" as hi from vals),\nr as (select lo, case when hi > lo then hi else lo + 1 end as hi from r0)");
     }
     try writer.writeAll("\nselect json_build_object('total', (select count(*) from hits), 'attribute', ");
-    try writer.print("'{s}', 'kind', '{s}', 'entries_with_value', (select count(distinct b.pdbid) from hits b where exists (select 1 from (", .{ attribute.name, switch (attribute.kind) {
+    try writer.print("'{s}', 'kind', '{s}', 'entries_with_value', (select count(distinct pdbid) from vals)", .{ attribute.name, switch (attribute.kind) {
         .number => "histogram",
         .date => "year",
         .text, .keyword => "values",
     } });
-    try writeValues(writer, attribute, selection);
-    try writer.writeAll(") s where s.v is not null))");
     switch (attribute.kind) {
         .number => try writer.print(
             \\, 'min', (select min(v) from vals), 'max', (select max(v) from vals),
@@ -970,11 +1049,11 @@ fn writeField(writer: *std.Io.Writer, text: []const u8, format: ExportFormat) !v
     }
 }
 
-/// `, 'facets', {attribute: [{"value": V, "count": N}, ...], ...}` over the
+/// The facets object's members, `'attribute', [{"value": V, "count": N}, ...]`, over the
 /// hits, with the facets whose attribute is available. Each entry counts
 /// once per value.
-fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
-    try writer.writeAll(", 'facets', json_build_object(");
+/// The members of the facets object: `'attribute', [...]` pairs.
+fn writeFacets(allocator: std.mem.Allocator, writer: *std.Io.Writer, selection: *const Selection) !void {
     var first = true;
     for (facets) |facet| {
         const attribute = findAttribute(facet.attribute).?;
@@ -989,6 +1068,19 @@ fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
         });
         // Values differing only in case are counted together, as the search
         // compares them, under the spelling with the most lower case.
+        if (try valueSet(allocator, attribute, selection)) |set| {
+            try writer.writeAll(switch (facet.kind) {
+                .values => "), '[]'::json) from (select max(q.v) as v, count(distinct q.pdbid) as n",
+                .year => "), '[]'::json) from (select extract(year from q.v)::int as v, count(distinct q.pdbid) as n",
+                .bins => "), '[]'::json) from (select width_bucket(q.v, array[" ++ resolution_bins ++ "]::double precision[]) as v, count(distinct q.pdbid) as n",
+            });
+            try writer.print(" from ({s}) q join hits h on h.pdbid = q.pdbid where q.v is not null group by {s} order by n desc, 1 limit {d}) f)", .{
+                set,
+                if (facet.kind == .values) "lower(q.v)" else "1",
+                facet.limit,
+            });
+            continue;
+        }
         try writer.writeAll(switch (facet.kind) {
             .values => "), '[]'::json) from (select max(q.v) as v, count(*) as n from hits b cross join lateral (select distinct on (lower(s.v)) ",
             else => "), '[]'::json) from (select q.v, count(*) as n from hits b cross join lateral (select distinct ",
@@ -1005,7 +1097,6 @@ fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
             facet.limit,
         });
     }
-    try writer.writeAll("\n)");
 }
 
 /// The result columns of an entry `b`, each prefixed with a comma, null
@@ -1163,7 +1254,9 @@ test "a query becomes parameterized SQL" {
     try std.testing.expectEqualStrings("hem", request.params[2]);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v ilike $1::text") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v <= $2::text::double precision") != null);
-    try std.testing.expect(std.mem.indexOf(u8, request.sql, "not exists (select 1 from (select x.\"comp_id\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "b.pdbid not in (select q.pdbid from (select x.pdbid, x.\"comp_id\" as v from \"pdbx_entity_nonpoly\" x where true) q where upper(q.v) = upper($3::text))") != null);
+    // A least of several sources becomes the least per entry.
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "b.pdbid in (select q.pdbid from (select u.pdbid, min(u.v) as v from ((select x.pdbid, min(x.ls_d_res_high) as v from refine x where true group by x.pdbid) union all (select x.pdbid, min(x.resolution) as v from em_3d_reconstruction x where true group by x.pdbid)) u group by u.pdbid) q where q.v <= $2::text::double precision)") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "desc nulls last, b.pdbid asc") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "offset 0 limit 10") != null);
     // No value reaches the SQL text.
@@ -1198,13 +1291,17 @@ test "a union attribute and facets" {
     const sql = result.request.sql;
     try std.testing.expect(std.mem.indexOf(u8, sql, "select u.v from ((select x.pdbx_gene_src_scientific_name as v from entity_src_gen x where x.pdbid = b.pdbid) union all (select x.organism_scientific") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "entity_src_nat") == null);
-    try std.testing.expect(std.mem.indexOf(u8, sql, "'facets', json_build_object(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sql, "'exptl.method', (select coalesce(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sql, "'zmine.organism', (select coalesce(") != null);
+    // Facets are their own query, kept under the condition and its values.
+    const facets_sql = result.request.facets_sql.?;
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'facets'") == null);
+    try std.testing.expect(std.mem.indexOf(u8, facets_sql, "with hits as materialized") != null);
+    try std.testing.expect(std.mem.indexOf(u8, facets_sql, "'exptl.method', (select coalesce(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, facets_sql, "'zmine.organism', (select coalesce(") != null);
+    try std.testing.expect(std.mem.endsWith(u8, result.request.facets_key, "\x00Homo sapiens"));
     // Facets of unavailable attributes are left out.
-    try std.testing.expect(std.mem.indexOf(u8, sql, "'zmine.resolution', (select") == null);
+    try std.testing.expect(std.mem.indexOf(u8, facets_sql, "'zmine.resolution', (select") == null);
     const plain = try build(arena.allocator(), "{}", &selection);
-    try std.testing.expect(std.mem.indexOf(u8, plain.request.sql, "'facets'") == null);
+    try std.testing.expect(plain.request.facets_sql == null);
     try std.testing.expect((try build(arena.allocator(), "{\"facets\": 1}", &selection)) == .refusal);
 }
 
@@ -1220,7 +1317,7 @@ test "any item of the catalog is an attribute" {
         \\ "sort": {"attribute": "cell.length_a", "direction": "desc"}, "columns": ["refine.pdbx_refine_id", "cell.volume"]}
     , &selection);
     const sql = result.request.sql;
-    try std.testing.expect(std.mem.indexOf(u8, sql, "select x.\"ls_number_reflns_obs\" as v from \"refine\" x") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "b.pdbid in (select q.pdbid from (select x.pdbid, x.\"ls_number_reflns_obs\" as v from \"refine\" x where true) q where") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "q.v > $1::text::double precision") != null);
     // cell has one row per entry, so it can be sorted by and is one value.
     try std.testing.expect(std.mem.indexOf(u8, sql, "(select x.\"length_a\" as v from \"cell\" x where x.pdbid = b.pdbid) desc nulls last") != null);
@@ -1275,10 +1372,27 @@ test "a search as SQL to read and run" {
     try std.testing.expect(std.mem.startsWith(u8, sql, "-- An entry search of zmine as SQL"));
     try std.testing.expect(std.mem.indexOf(u8, sql, "q.v ilike '%it''s%'::text") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "q.v < '2'::text::double precision") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sql, "\n    and exists") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "\n    and b.pdbid in (select q.pdbid") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "as \"struct.title\"\nfrom zmine_block b\nwhere (") != null);
     try std.testing.expect(std.mem.endsWith(u8, sql, "b.pdbid asc\nlimit 10 offset 0;\n"));
     try std.testing.expect(std.mem.indexOf(u8, sql, "$") == null);
+}
+
+test "values that a set cannot hold stay a lookup per entry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    // A count is 0 for an entry with no rows, which a set of rows lacks.
+    try std.testing.expectEqual(@as(?[]const u8, null), try sourceSet(allocator, "select count(*) as v from zmine_chain_summary x where x.pdbid = b.pdbid"));
+    try std.testing.expectEqualStrings(
+        "select x.pdbid, x.name as v from audit_author x where true order by x.pdbx_ordinal",
+        (try sourceSet(allocator, "select x.name as v from audit_author x where x.pdbid = b.pdbid order by x.pdbx_ordinal")).?,
+    );
+    const selection = defaultSelection();
+    const result = try build(allocator,
+        \\{"query": {"type": "terminal", "attribute": "zmine.chain_count", "operator": "equals", "value": "0"}}
+    , &selection);
+    try std.testing.expect(std.mem.indexOf(u8, result.request.sql, "exists (select 1 from (select count(*) as v from zmine_chain_summary") != null);
 }
 
 test "lists and aggregates" {

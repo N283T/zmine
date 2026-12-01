@@ -320,9 +320,9 @@ decided.
    search"). Advanced Search is its own page: any item of the loaded
    categories is an attribute, picked by label, name, or dictionary
    description, and results can be a table with chosen, sortable columns.
-   Untested on a full-archive database: free text is several
-   `ilike` scans per word (0.6 s on 20,000 entries) and may want trigram
-   indexes there.
+   Measured on the full archive (250,058 entries; `GUI.md`,
+   "Observations"): conditions are set lookups and facets are cached, so
+   searches answer in 0.05–3 s and repeats in under 2 s.
 
 Deliberately not next, with the reason:
 

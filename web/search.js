@@ -581,16 +581,25 @@ function activeRefinements(state, go) {
 
 // ---- Results ----------------------------------------------------------------------
 
+let lastFacets = { key: null, facets: null };
+
 async function runSearch(state, go, resultsBox, facetsBox) {
   resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
   let data;
   const started = performance.now();
+  // The facets count the hits, which a page, a sort, or a view does not
+  // change: ask for them only when the condition does.
+  const body = searchBody(state);
+  const facetKey = JSON.stringify(body.query || null);
+  if (lastFacets.key === facetKey) body.facets = false;
   try {
-    data = await api("/api/entries/search", searchBody(state));
+    data = await api("/api/entries/search", body);
   } catch (error) {
     resultsBox.replaceChildren(h("p", { class: "error" }, error.message));
     return;
   }
+  if (data.facets) lastFacets = { key: facetKey, facets: data.facets };
+  else data.facets = lastFacets.facets;
   const ms = Math.round(performance.now() - started);
   if (state.offset === 0) recordHistory(state, data.total);
   facetsBox.replaceChildren(...facetList(state, data.facets || {}, go));
