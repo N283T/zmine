@@ -70,6 +70,8 @@ const State = struct {
     attributes_json: []const u8,
     /// `/api/dictionary`.
     dictionary_json: []const u8,
+    /// Facets counted, kept until the data change.
+    facets: FacetCache = .{},
     /// The entry detail query; `$1` is the requested ID.
     entry_sql: []const u8,
     /// Present with `--chem-schema`.
@@ -175,6 +177,9 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         thread.* = try std.Thread.spawn(.{}, workerMain, .{ &state, @as(?pg.Conn, null) });
         spawned += 1;
     }
+    // Count the facets of every entry, the search page's first view, so
+    // that its first visitor does not wait for them.
+    if (std.Thread.spawn(.{}, warmFacets, .{&state})) |thread| thread.detach() else |err| logError("warm facets", err);
     // This thread is a worker too, with the connection that checked the schema.
     conn_owned = false;
     workerMain(&state, conn);
@@ -445,6 +450,20 @@ fn categorySqlAlloc(arena: std.mem.Allocator, category: *const catalog.Category,
     return sql.written();
 }
 
+fn warmFacets(state: *State) void {
+    var arena_state = std.heap.ArenaAllocator.init(state.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var conn: ?pg.Conn = null;
+    defer if (conn) |*open| open.deinit();
+    const built = search.build(arena, "{\"facets\": true}", &state.selection) catch |err| return logError("warm facets", err);
+    const request = switch (built) {
+        .request => |request| request,
+        .refusal => return,
+    };
+    _ = cachedFacets(state, arena, &conn, request.facets_sql.?, request.facets_key, &.{}) catch |err| logError("warm facets", err);
+}
+
 fn workerMain(state: *State, initial: ?pg.Conn) void {
     var conn: ?pg.Conn = initial;
     defer if (conn) |*open| open.deinit();
@@ -465,6 +484,64 @@ fn workerMain(state: *State, initial: ?pg.Conn) void {
 fn logError(what: []const u8, err: anyerror) void {
     std.debug.print("zmine serve: {s} failed: {s}\n", .{ what, @errorName(err) });
 }
+
+/// Facet counts by the condition they count, kept while the data are as
+/// they were: a load or a sync changes the generation, which empties it.
+/// Counting facets over many hits takes seconds on the full archive, and a
+/// page, a sort, or another view of the same search counts the same ones.
+const FacetCache = struct {
+    mutex: std.Io.Mutex = .init,
+    generation: []u8 = &.{},
+    entries: std.StringHashMapUnmanaged([]u8) = .empty,
+    bytes: usize = 0,
+
+    /// What the cache may hold before it starts again.
+    const max_bytes = 64 * 1024 * 1024;
+
+    fn clear(self: *FacetCache, gpa: std.mem.Allocator) void {
+        var iterator = self.entries.iterator();
+        while (iterator.next()) |entry| {
+            gpa.free(entry.key_ptr.*);
+            gpa.free(entry.value_ptr.*);
+        }
+        self.entries.clearRetainingCapacity();
+        self.bytes = 0;
+    }
+
+    /// The facets kept for `key` under `generation`, copied into `arena`.
+    fn get(self: *FacetCache, io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator, generation: []const u8, key: []const u8) !?[]const u8 {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!std.mem.eql(u8, self.generation, generation)) {
+            self.clear(gpa);
+            gpa.free(self.generation);
+            self.generation = try gpa.dupe(u8, generation);
+            return null;
+        }
+        const found = self.entries.get(key) orelse return null;
+        return try arena.dupe(u8, found);
+    }
+
+    fn put(self: *FacetCache, io: std.Io, gpa: std.mem.Allocator, generation: []const u8, key: []const u8, value: []const u8) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!std.mem.eql(u8, self.generation, generation)) return;
+        if (self.entries.contains(key)) return;
+        if (self.bytes + key.len + value.len > max_bytes) self.clear(gpa);
+        const owned_key = try gpa.dupe(u8, key);
+        errdefer gpa.free(owned_key);
+        const owned_value = try gpa.dupe(u8, value);
+        errdefer gpa.free(owned_value);
+        try self.entries.put(gpa, owned_key, owned_value);
+        self.bytes += key.len + value.len;
+    }
+};
+
+/// Changes whenever the entries do: a load or a sync records a run.
+const generation_sql =
+    \\select (select coalesce(max(run_id), 0) from zmine_import_run)::text || '/' ||
+    \\    (select count(*) from zmine_sync_run)::text
+;
 
 const Response = struct {
     status: std.http.Status = .ok,
@@ -903,7 +980,13 @@ fn route(
             .request => |request| {
                 const params = try arena.alloc(?[]const u8, request.params.len);
                 for (request.params, params) |value, *slot| slot.* = value;
-                return queryJson(state, arena, conn, request.sql, params) orelse unreachable;
+                const page = queryJson(state, arena, conn, request.sql, params) orelse unreachable;
+                const facets_sql = request.facets_sql orelse return page;
+                if (page.status != .ok) return page;
+                const facets = cachedFacets(state, arena, conn, facets_sql, request.facets_key, params) catch |err|
+                    return queryFailure(arena, conn, err, false);
+                // The page object with the facets as its last member.
+                return .{ .body = try std.fmt.allocPrint(arena, "{s},\"facets\":{s}}}", .{ page.body[0 .. page.body.len - 1], facets }) };
             },
         }
     }
@@ -1169,6 +1252,16 @@ fn queryInteger(query: []const u8, key: []const u8) ?usize {
 
 /// Run SQL returning at most one row of one text column of JSON. Null when
 /// there is no row. A failed query is a response with the server's message.
+/// The facets of a search, counted or kept from an earlier count of the
+/// same condition while the data are unchanged.
+fn cachedFacets(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sql: []const u8, key: []const u8, params: []const ?[]const u8) ![]const u8 {
+    const generation = (try queryJsonOrError(state, arena, conn_slot, generation_sql, &.{})).?.body;
+    if (try state.facets.get(state.io, state.gpa, arena, generation, key)) |kept| return kept;
+    const counted = (try queryJsonOrError(state, arena, conn_slot, sql, params)).?.body;
+    state.facets.put(state.io, state.gpa, generation, key, counted) catch {};
+    return counted;
+}
+
 fn queryJson(
     state: *State,
     arena: std.mem.Allocator,

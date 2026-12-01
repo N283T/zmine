@@ -577,9 +577,40 @@ become columns of an entry-level table.
 
 On 2026-12-01, the same 20,005 entries: every entry with facets 0.25 s
 (0.9 s cold), and the free text "kinase Homo sapiens" with facets 0.64 s.
-Free text is two to five `ilike` scans per word over every entry, so the
-full archive, about twelve times larger, may need trigram indexes on the
-text columns it reads; that waits for a full-archive measurement.
+The full-archive measurement follows.
+
+On 2026-12-01, the whole local mirror: 250,059 entries with their
+validation reports, loaded in three manifests of at most 90,000 (the
+manifest limit is 100,000) with `--jobs 10` in 947 seconds, 27 GB in an
+untuned PostgreSQL 18 (128 MB shared buffers). One entry failed (3zw1, whose
+validation report repeats a `pdbx_vrpt_asym` row). Times through `zmine
+serve` at first and, where it differs, on a repeat:
+
+| Request | First | Repeat |
+| --- | ---: | ---: |
+| every entry, a page | 0.46 s | |
+| every entry with facets (counted at startup) | 0.46 s | |
+| free text "kinase" with facets | 2.6 s | 0.64 s |
+| free text "kinase Homo sapiens" with facets | 4.7 s | 1.7 s |
+| X-ray and resolution ≤ 2 Å with facets | 2.7 s | 0.56 s |
+| ligand HEM with facets | 1.3 s | 0.11 s |
+| crystallization pH ≤ 4.5 (any item) | 0.06 s | |
+| sorted by R-free | 0.33 s | |
+| a list of 1,000 PDB IDs | 0.03 s | |
+| chart of resolution, of space groups, over every entry | 0.6 s, 0.4 s | |
+| export of 50,000 rows, 5 columns | 4 s | |
+| an entry page (4HHB, the 4V6X ribosome) | 0.1 s | |
+
+What made it so: a condition reads its attribute's values for every entry
+at once and keeps the entries that match (`b.pdbid in (select ...)`), one
+scan and a join, instead of looking each entry up; on the full archive a
+condition on molecule names took 2.9 s the first way and 0.12 s this way,
+and a list of 1,000 IDs timed out at 30 s. Values that need a row per entry
+(the counts of the summaries, which are 0 for an entry without rows) keep
+the lookup per entry. Facets are their own query, kept per condition until
+a load or a sync changes the data, and the browser asks for them only when
+the condition changes, so pages, sorts, and views of a search reuse them;
+those of every entry are counted when the server starts.
 
 ## Phases
 
