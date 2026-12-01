@@ -840,13 +840,18 @@ function resultCard(e, state) {
         : null) : null);
 }
 
+// Values the archive writes in capitals, shown in the usual spelling.
+const displayCase = { "exptl.method": titleCase, "struct_keywords.pdbx_keywords": titleCase, "zmine.organism": organismName };
+
 function cellValue(name, v) {
   if (name === "pdbx_entity_nonpoly.comp_id" && Array.isArray(v)) v = v.filter((c) => !waterIds.has(c));
   if (!present(v)) return h("span", { class: "null" }, "—");
+  const shape = displayCase[name] || String;
   if (Array.isArray(v)) {
-    const shown = v.slice(0, 4).map((x) => name === "exptl.method" ? titleCase(x) : String(x));
+    const shown = v.slice(0, 4).map((x) => shape(x));
     return shown.join(", ") + (v.length > 4 ? ` +${v.length - 4}` : "");
   }
+  if (displayCase[name]) return shape(v);
   if (name === "zmine.resolution") return Number(v).toFixed(2);
   if (typeof v === "number" && !Number.isInteger(v)) return String(Number(v.toPrecision(6)));
   return String(v);
