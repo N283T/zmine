@@ -456,3 +456,13 @@ pre.cif button.more { display: block; margin-top: 8px; font: 12px var(--sans); }
 .menu-list li { padding: 2px 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .templates { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .templates button.link { padding: 0; }
+.settings-link { font: 600 11px var(--mono); color: var(--muted); letter-spacing: .04em; }
+.settings-link.active { color: var(--accent-ink); }
+.settings { display: flex; flex-direction: column; gap: 10px; }
+.setting { display: grid; grid-template-columns: 180px auto 1fr; gap: 12px; align-items: center; }
+.setting-label { font: 600 12px var(--mono); text-transform: uppercase; color: var(--muted); }
+.command-input { width: 100%; min-width: 320px; }
+.open-in > summary { border: none; background: none; padding: 0; color: var(--accent-ink); }
+.open-in .menu-panel { left: 0; right: auto; }
+.open-in .menu-panel button { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.menu-command { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

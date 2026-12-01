@@ -124,6 +124,8 @@ function renderLibrary() {
         const tables = new Set(lib.tables.map((t) => t.name + t.columns.join()));
         for (const t of data.tables || []) if (!tables.has(t.name + t.columns.join())) lib.tables.push({ ...t, id: newId() });
       });
+      // Settings come along only where none were set here.
+      if (data.settings && localStorage.getItem(settingsKey) === null) storeSettings({ ...loadSettings(), ...data.settings });
       toast(`Imported ${data.searches.length} searches and ${(data.tables || []).length} templates`);
     } catch (error) {
       toast(`Could not import: ${error.message}`);
@@ -131,7 +133,7 @@ function renderLibrary() {
   });
   const exportFile = () => {
     const { searches, tables } = loadLibrary();
-    saveBlob(new Blob([JSON.stringify({ version: 1, kind: "zmine library", exported: new Date().toISOString(), searches, tables }, null, 2)], { type: "application/json" }),
+    saveBlob(new Blob([JSON.stringify({ version: 1, kind: "zmine library", exported: new Date().toISOString(), searches, tables, settings: loadSettings() }, null, 2)], { type: "application/json" }),
       `zmine-library-${new Date().toISOString().slice(0, 10)}.json`);
   };
   const asSql = async (hash) => {

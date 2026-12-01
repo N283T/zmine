@@ -362,6 +362,21 @@ viewer's own, kept in the browser (`localStorage`, decided with the owner on
   for a saved search, and export to and import from a JSON file, the way to
   keep them or pass them to a colleague. Importing adds to what is there.
 
+### Settings and external viewers
+
+`#/settings` keeps the viewer's display defaults (results as cards or a
+table, the sort, entries per page) and external viewers in the browser; the
+Library export carries them along. A browser cannot start a program, so a
+viewer is a command template that the entry page's **Open in** menu fills
+in and copies, to paste into a terminal or the viewer's own command line
+(decided with the owner on 2026-12-01). `{path}` is the entry's file on the
+server, for sites where the server's disks are shared; `{url}` is the file
+from `zmine serve` over HTTP, which PyMOL's `load` and ChimeraX's `open`
+read; `{id}` and `{ID}` are the PDB ID. The presets cover PyMOL and
+ChimeraX both ways. Because a viewer's HTTP client does not ask for gzip,
+`/api/entries/{pdbid}/file` sends a gzip file decompressed to a client
+whose `Accept-Encoding` lacks gzip.
+
 ### Categories
 
 `#/categories` lists the categories the database loaded with the

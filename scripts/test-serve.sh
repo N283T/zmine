@@ -351,13 +351,18 @@ has "\"source_path\":\"$mirror/cr/1crn.cif.gz\""
 [[ $(q "select source_path from $schema.zmine_block_source where pdbid = '1crn'") == "$mirror/cr/1crn.cif.gz" ]] || fail
 
 # The file an entry was loaded from, sent as stored: gzip with
-# Content-Encoding, which a browser undoes.
-[[ $(curl -sS -o "$work/raw" -D "$work/headers" -w '%{http_code}' "$base/api/entries/5PTI/file") == 200 ]] || fail
+# Content-Encoding to a client that accepts gzip, which a browser undoes,
+# and decompressed to one that does not, such as a viewer opening the URL.
+[[ $(curl -sS -H 'accept-encoding: gzip' -o "$work/raw" -D "$work/headers" -w '%{http_code}' "$base/api/entries/5PTI/file") == 200 ]] || fail
 grep -qi '^content-encoding: gzip' "$work/headers" || fail
 grep -qi '^content-disposition: inline; filename="5pti.cif"' "$work/headers" || fail
 cmp -s "$work/raw" tests/fixtures/pdb/5pti.cif.gz || fail
 [[ $(curl -sS --compressed -o "$work/plain" -w '%{http_code}' "$base/api/entries/5pti/file") == 200 ]] || fail
 gzip -dc tests/fixtures/pdb/5pti.cif.gz | cmp -s - "$work/plain" || fail
+[[ $(curl -sS -o "$work/plain" -D "$work/headers" -w '%{http_code}' "$base/api/entries/5pti/file") == 200 ]] || fail
+grep -qi '^content-encoding' "$work/headers" && fail
+gzip -dc tests/fixtures/pdb/5pti.cif.gz | cmp -s - "$work/plain" || fail
+[[ $(get /settings.js) == 200 ]] || fail
 [[ $(get /api/entries/9xyz/file) == 404 ]] || fail
 # After the sync, 1crn was loaded from the mirror; once that file is gone
 # there is nothing to send.

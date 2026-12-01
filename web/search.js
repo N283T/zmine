@@ -7,7 +7,7 @@
 // bookmarked and shared.
 "use strict";
 
-const pageSize = 25;
+let pageSize = Number(setting("pageSize")) || 25;
 
 // ---- Attributes ------------------------------------------------------------
 
@@ -93,9 +93,9 @@ function searchHash(state) {
     params.set("f", JSON.stringify(state.refinements.map((r) => [r.kind, r.attribute, r.value])));
   }
   if (state.advanced && state.advanced.rows.some(rowUsed)) params.set("a", JSON.stringify(state.advanced));
-  if (state.sort && state.sort !== "newest") params.set("sort", state.sort);
+  if (state.sort && state.sort !== setting("sort")) params.set("sort", state.sort);
   if (state.offset) params.set("page", String(Math.floor(state.offset / pageSize) + 1));
-  if (state.view === "table") params.set("view", "table");
+  if (state.view && state.view !== setting("view")) params.set("view", state.view);
   if (state.columns && state.columns.join() !== defaultColumns.join()) params.set("cols", state.columns.join(","));
   if (state.hidden && state.hidden.length) params.set("hide", state.hidden.join(","));
   const query = params.toString();
@@ -108,7 +108,7 @@ function parseState(params, page) {
   };
   const refinements = json("f", []).filter(Array.isArray).map(([kind, attribute, value]) => ({ kind, attribute, value: String(value) }));
   const advanced = json("a", null);
-  const sort = params.get("sort") || "newest";
+  const sort = params.get("sort") || setting("sort") || "newest";
   return {
     page,
     text: params.get("q") || "",
@@ -116,7 +116,7 @@ function parseState(params, page) {
     advanced: advanced && Array.isArray(advanced.rows) ? advanced : null,
     sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "newest",
     offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
-    view: params.get("view") === "table" ? "table" : "cards",
+    view: (params.get("view") || setting("view")) === "table" ? "table" : "cards",
     columns: params.has("cols") ? params.get("cols").split(",").filter((c) => attributeInfo(c)) : [...defaultColumns],
     hidden: params.has("hide") ? params.get("hide").split(",") : [],
   };

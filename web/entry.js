@@ -296,6 +296,7 @@ function entryHeader(e, c) {
         e.source && e.source.source_path
           ? h("button", { type: "button", class: "link", title: e.source.source_path, onclick: () => copyText(e.source.source_path, "the file path") }, "Copy file path")
           : null,
+        openInMenu(e),
         external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
         external(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
         external(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe"))),
