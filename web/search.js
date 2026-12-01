@@ -252,16 +252,30 @@ function searchBody(state) {
 // The attributes of the advanced conditions, shown with the results so that
 // what was searched on can be seen: as columns of the table and as rows of
 // the cards. One hidden from the table stays hidden for this search.
-function conditionColumns(state) {
+function searchedAttributes(state) {
   if (!state.advanced) return [];
-  const hidden = new Set(state.hidden || []);
   return unique(state.advanced.rows.filter(rowUsed).map((r) => r.attribute))
-    .filter((a) => a !== "pdbid" && isAvailable(a) && !hidden.has(a));
+    .filter((a) => a !== "pdbid" && isAvailable(a));
+}
+
+// Columns switched off in the Columns menu are kept in the URL (`hide`), so
+// that they can be switched on again.
+function isHidden(state, name) {
+  return (state.hidden || []).includes(name);
+}
+
+function conditionColumns(state) {
+  return searchedAttributes(state).filter((a) => !isHidden(state, a));
+}
+
+// Every column the table can show: the chosen ones, then those searched on.
+function allColumns(state) {
+  const chosen = state.columns.filter((c) => attributeInfo(c));
+  return [...chosen, ...searchedAttributes(state).filter((c) => !chosen.includes(c))];
 }
 
 function tableColumns(state) {
-  const chosen = state.columns.filter((c) => attributeInfo(c));
-  return [...chosen, ...conditionColumns(state).filter((c) => !chosen.includes(c))];
+  return allColumns(state).filter((c) => !isHidden(state, c));
 }
 
 // Columns to ask the server for beyond those every row has, at most its
@@ -652,9 +666,53 @@ function cellValue(name, v) {
   return String(v);
 }
 
-// Results as a table: PDB ID and the chosen columns. A column of one value
-// per entry sorts by clicking its heading; columns are added with the
-// attribute picker and removed with their ×.
+// The Columns menu: every column with a switch, so that a column switched
+// off can be switched on again; an added column can also be taken off the
+// list. It stays open while it is used, across the redraws its switches
+// cause.
+let columnsMenuOpen = false;
+
+document.addEventListener("mousedown", (e) => {
+  const menu = document.querySelector(".columns-menu[open]");
+  if (menu && !menu.contains(e.target)) menu.open = false;
+});
+
+function columnsMenu(state, go) {
+  const all = allColumns(state);
+  const searched = new Set(searchedAttributes(state));
+  const shown = all.filter((c) => !isHidden(state, c)).length;
+  const toggle = (name, on) => {
+    const hidden = (state.hidden || []).filter((c) => c !== name);
+    go({ ...state, hidden: on ? hidden : [...hidden, name] });
+  };
+  const adder = attributePicker(null, (name) => {
+    go({ ...state, columns: [...state.columns.filter((c) => c !== name), name], hidden: (state.hidden || []).filter((c) => c !== name) });
+  }, { placeholder: "+ Add a column", filter: (a) => a.name !== "pdbid" && !all.includes(a.name) });
+  return h("details", {
+    class: "columns-menu", open: columnsMenuOpen ? true : null,
+    ontoggle: (e) => { columnsMenuOpen = e.currentTarget.open; },
+  },
+  h("summary", {}, `Columns (${shown} of ${all.length})`),
+  h("div", { class: "columns-panel" },
+    h("ul", {}, all.map((name) => h("li", {},
+      h("label", { title: describe(name) || name },
+        h("input", { type: "checkbox", checked: !isHidden(state, name), onchange: (e) => toggle(name, e.target.checked) }),
+        " ", attributeLabel(name),
+        searched.has(name) ? h("span", { class: "searched-key", title: "Searched on" }) : null),
+      state.columns.includes(name) && !defaultColumns.includes(name)
+        ? h("button", {
+          type: "button", class: "link", title: "Take this column off the list",
+          onclick: () => go({ ...state, columns: state.columns.filter((c) => c !== name), hidden: (state.hidden || []).filter((c) => c !== name) }),
+        }, "remove")
+        : null))),
+    h("div", { class: "picker-host" }, adder),
+    h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Reset to the default columns")));
+}
+
+// Results as a table: PDB ID and the columns of the Columns menu. A column
+// of one value per entry sorts by clicking its heading. The table scrolls
+// inside a frame of the window's height, so that its horizontal scroll bar
+// is always in view, with the heading row and the PDB IDs kept in place.
 function entriesTable(state, entries, go) {
   const { attribute: sortAttribute, direction } = sortOf(state);
   const heading = (name) => {
@@ -671,26 +729,16 @@ function entriesTable(state, entries, go) {
       sortable
         ? h("button", { type: "button", class: active ? "sort on" : "sort", onclick: () => go({ ...state, sort: `${name}:${next}`, offset: 0 }) },
           label, active ? (direction === "asc" ? " ▲" : " ▼") : "")
-        : label,
-      name === "pdbid" ? null : h("button", {
-        type: "button", class: "remove-column", title: "Remove this column", "aria-label": `Remove ${label}`,
-        onclick: () => (state.columns.includes(name)
-          ? go({ ...state, columns: state.columns.filter((c) => c !== name) })
-          : go({ ...state, hidden: [...(state.hidden || []), name] })),
-      }, "×"));
+        : label);
   };
   const columns = tableColumns(state);
-  const fromConditions = new Set(conditionColumns(state).filter((c) => !state.columns.includes(c)));
   const { dropped } = requestedColumns(state);
-  const adder = attributePicker(null, (name) => {
-    if (!state.columns.includes(name)) go({ ...state, columns: [...state.columns, name] });
-  }, { placeholder: "+ Add column", filter: (a) => a.name !== "pdbid" && !state.columns.includes(a.name) });
   return h("div", {},
-    h("div", { class: "table-tools" }, h("div", { class: "picker-host" }, adder),
-      h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Default columns"),
-      fromConditions.size || conditionColumns(state).length ? h("span", { class: "muted small" }, h("span", { class: "searched-key" }), " searched on") : null,
+    h("div", { class: "table-tools" },
+      columnsMenu(state, go),
+      searchedAttributes(state).length ? h("span", { class: "muted small" }, h("span", { class: "searched-key" }), " searched on") : null,
       dropped.length ? h("span", { class: "muted small" }, `${dropped.length} more ${dropped.length === 1 ? "column" : "columns"} not shown (at most ${maxExtraColumns} beyond the standard ones): ${dropped.map(attributeLabel).join(", ")}`) : null),
-    h("div", { class: "scroll" }, h("table", { class: "results-table" },
+    h("div", { class: "table-frame" }, h("table", { class: "results-table" },
       h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
       h("tbody", {}, entries.map((e) => h("tr", {},
         h("td", { class: "id" }, entryLink(e.pdbid)),
