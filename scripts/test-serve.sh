@@ -158,6 +158,16 @@ has '"refine.pdbx_refine_id":["X-RAY DIFFRACTION"]'
 [[ $(post /api/entries/search '{"sort": {"attribute": "refine.ls_d_res_low"}}') == 400 ]] || fail
 [[ $(post /api/entries/search '{"columns": ["atom_site.cartn_x"]}') == 400 ]] || fail
 
+# Every hit as CSV or TSV, in the order asked for.
+[[ $(post /api/entries/export '{"format": "csv", "columns": ["struct.title", "cell.length_a", "struct.title"], "sort": {"attribute": "pdbid", "direction": "asc"}}') == 200 ]] || fail
+[[ $(head -n1 "$work/body" | tr -d '\r') == "pdbid,struct.title,cell.length_a" ]] || fail
+[[ $(($(wc -l < "$work/body") - 1)) == "$(q "select count(*) from $schema.zmine_block")" ]] || fail
+grep -q '^4hhb,THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS RESOLUTION,63.15' "$work/body" || fail
+[[ $(post /api/entries/export '{"format": "tsv", "query": {"type": "terminal", "attribute": "pdbid", "operator": "exact_match", "value": "1crn"}}') == 200 ]] || fail
+[[ $(sed -n 2p "$work/body") == "1crn" ]] || fail
+[[ $(post /api/entries/export '{"format": "xml"}') == 400 ]] || fail
+[[ $(get /api/entries/export) == 405 ]] || fail
+
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail
 has '"code":"bad_query"'

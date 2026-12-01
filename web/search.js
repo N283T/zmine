@@ -574,6 +574,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
         h("select", { onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
           named ? null : h("option", { value: state.sort, selected: true }, sortLabel(state.sort)),
           sortOptions.filter(([, , a]) => isAvailable(a)).map(([key, label]) => h("option", { value: key, selected: key === state.sort }, label)))),
+      exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
         ["cards", "table"].map((v) => h("button", {
           type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v),
@@ -584,6 +585,44 @@ async function runSearch(state, go, resultsBox, facetsBox) {
         h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement or condition."))
       : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map((e) => resultCard(e, state)), data.total > pageSize ? pager() : null],
   ].flat(Infinity).filter(Boolean));
+}
+
+// Download every hit, up to the server's 50,000, with the table's columns
+// (or the default ones from the cards), as CSV or TSV.
+const maxExport = 50000;
+
+function exportMenu(state, total) {
+  const columns = state.view === "table" ? tableColumns(state) : [...defaultColumns, ...conditionColumns(state).filter((c) => !defaultColumns.includes(c))];
+  const run = async (format, button) => {
+    const body = { ...searchBody(state), format, columns: columns.filter(isAvailable).slice(0, 40) };
+    delete body.offset; delete body.limit; delete body.facets;
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/entries/export", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error((data && data.error && data.error.message) || response.statusText);
+      }
+      const stamp = new Date().toISOString().slice(0, 10);
+      saveBlob(await response.blob(), `zmine-entries-${stamp}.${format}`);
+      if (total > maxExport) toast(`Saved the first ${maxExport.toLocaleString()} of ${total.toLocaleString()} entries`);
+    } catch (error) {
+      toast(`Download failed: ${error.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const item = (format, label) => {
+    const button = h("button", { type: "button", onclick: () => run(format, button) }, label);
+    return button;
+  };
+  return h("details", { class: "menu export-menu" },
+    h("summary", { title: "Download the results" }, "Download"),
+    h("div", { class: "menu-panel" },
+      item("csv", "CSV"), item("tsv", "TSV"),
+      h("p", { class: "muted small" }, `${state.view === "table" ? "The table's" : "The default"} columns, ${Math.min(total, maxExport).toLocaleString()} rows${total > maxExport ? " (the first)" : ""}.`)));
 }
 
 function sortLabel(sort) {
@@ -672,9 +711,11 @@ function cellValue(name, v) {
 // cause.
 let columnsMenuOpen = false;
 
+// An open menu closes on a click outside it.
 document.addEventListener("mousedown", (e) => {
-  const menu = document.querySelector(".columns-menu[open]");
-  if (menu && !menu.contains(e.target)) menu.open = false;
+  for (const menu of document.querySelectorAll(".columns-menu[open], details.menu[open]")) {
+    if (!menu.contains(e.target)) menu.open = false;
+  }
 });
 
 function columnsMenu(state, go) {

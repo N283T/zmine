@@ -367,7 +367,20 @@ pub const Sort = struct {
 pub const Request = struct {
     sql: []const u8,
     params: []const []const u8,
+    /// The attributes of each row in the order a table of them shows: the
+    /// PDB ID, then `columns` as requested.
+    columns: []const []const u8 = &.{},
+    /// For an export: the file format asked for.
+    format: ExportFormat = .csv,
 };
+
+pub const ExportFormat = enum { csv, tsv };
+
+/// What a request is for: a page of results, or every hit as a file.
+pub const Mode = enum { page, export_rows };
+
+/// The most rows an export returns.
+pub const max_export = 50_000;
 
 /// Why a query was refused. `detail` is a static description; `subject`, if
 /// any, borrows from the request.
@@ -378,6 +391,7 @@ pub const Refusal = struct {
 
 pub const max_limit = 100;
 pub const max_columns = 12;
+pub const max_export_columns = 40;
 pub const default_limit = 25;
 const max_nodes = 64;
 const max_depth = 8;
@@ -570,6 +584,12 @@ fn isDate(text: []const u8) bool {
 /// column holding `{"total": N, "entries": [...]}`. Everything returned is
 /// allocated with `allocator`, which should be an arena.
 pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const Selection) !Result {
+    return buildFor(allocator, body, selection, .page);
+}
+
+/// As `build`. For `export_rows`, `limit` may be up to `max_export` and
+/// defaults to it, `format` is "csv" or "tsv", and facets are not counted.
+pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *const Selection, mode: Mode) !Result {
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, body, .{}) catch
         return .{ .refusal = .{ .message = "the request body is not JSON" } };
     const root = switch (parsed) {
@@ -586,7 +606,9 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
         const known = [_][]const u8{ "query", "sort", "offset", "limit", "facets", "columns" };
         for (known) |name| {
             if (std.mem.eql(u8, member.key_ptr.*, name)) break;
-        } else return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
+        } else if (!(mode == .export_rows and std.mem.eql(u8, member.key_ptr.*, "format"))) {
+            return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
+        }
     }
 
     if (root.get("query")) |query| {
@@ -600,8 +622,21 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
 
     const offset = integerMember(root, "offset", 0, std.math.maxInt(i32)) orelse
         return .{ .refusal = .{ .message = "offset must be a non-negative integer" } };
-    const limit = integerMember(root, "limit", default_limit, max_limit) orelse
-        return .{ .refusal = .{ .message = "limit must be an integer from 0 to 100" } };
+    const limit = switch (mode) {
+        .page => integerMember(root, "limit", default_limit, max_limit) orelse
+            return .{ .refusal = .{ .message = "limit must be an integer from 0 to 100" } },
+        .export_rows => integerMember(root, "limit", max_export, max_export) orelse
+            return .{ .refusal = .{ .message = "limit must be an integer from 0 to 50000" } },
+    };
+    var format: ExportFormat = .csv;
+    if (root.get("format")) |value| {
+        const text = switch (value) {
+            .string => |text| text,
+            else => return .{ .refusal = .{ .message = "format must be csv or tsv" } },
+        };
+        format = std.meta.stringToEnum(ExportFormat, text) orelse
+            return .{ .refusal = .{ .message = "format must be csv or tsv", .subject = text } };
+    }
 
     var sort: Sort = .{ .attribute = findAttribute("pdbid").? };
     if (root.get("sort")) |value| {
@@ -639,7 +674,7 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
             .array => |array| array.items,
             else => return .{ .refusal = .{ .message = "columns must be an array of attribute names" } },
         };
-        if (list.len > max_columns) return .{ .refusal = .{ .message = "too many columns" } };
+        if (list.len > @as(usize, if (mode == .export_rows) max_export_columns else max_columns)) return .{ .refusal = .{ .message = "too many columns" } };
         for (list) |item| {
             const name = switch (item) {
                 .string => |text| text,
@@ -653,10 +688,17 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
         }
     }
 
-    const want_facets = switch (root.get("facets") orelse std.json.Value{ .bool = false }) {
+    const want_facets = mode == .page and switch (root.get("facets") orelse std.json.Value{ .bool = false }) {
         .bool => |flag| flag,
         else => return .{ .refusal = .{ .message = "facets must be true or false" } },
     };
+    var names: std.ArrayListUnmanaged([]const u8) = .empty;
+    try names.append(allocator, "pdbid");
+    for (columns.items) |attribute| {
+        for (names.items) |earlier| {
+            if (std.mem.eql(u8, earlier, attribute.name)) break;
+        } else try names.append(allocator, attribute.name);
+    }
 
     var sql: std.Io.Writer.Allocating = .init(allocator);
     const writer = &sql.writer;
@@ -679,11 +721,77 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
     });
     try writer.writeAll("select json_build_object('total', (select count(*) from hits), 'entries', coalesce((select json_agg(e) from (\n    select b.pdbid");
     try writeResultColumns(writer, selection);
-    for (columns.items) |attribute| try writeColumn(writer, attribute, selection);
+    for (columns.items, 0..) |attribute, index| {
+        // Every row has the standard columns already, and each column once.
+        if (isResultColumn(attribute.name)) continue;
+        for (columns.items[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.name, attribute.name)) break;
+        } else try writeColumn(writer, attribute, selection);
+    }
     try writer.writeAll("\n    from page b\n) e), '[]'::json)");
     if (want_facets) try writeFacets(writer, selection);
     try writer.writeAll(")::text");
-    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
+    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items, .columns = names.items, .format = format } };
+}
+
+/// Write the entries of a search answer (`{"entries": [...]}`) as CSV or
+/// TSV with a header row of the column names: an array as its values joined
+/// by "; ", null as nothing. TSV has no quoting, so tabs and line breaks in
+/// a value become spaces.
+pub fn writeExport(allocator: std.mem.Allocator, writer: *std.Io.Writer, answer: std.json.Value, columns: []const []const u8, format: ExportFormat) !void {
+    const separator: u8 = if (format == .csv) ',' else '\t';
+    for (columns, 0..) |name, index| {
+        if (index != 0) try writer.writeByte(separator);
+        try writeField(writer, name, format);
+    }
+    try writer.writeAll(if (format == .csv) "\r\n" else "\n");
+    const entries = answer.object.get("entries").?.array.items;
+    var buffer: std.Io.Writer.Allocating = .init(allocator);
+    defer buffer.deinit();
+    for (entries) |entry| {
+        for (columns, 0..) |name, index| {
+            if (index != 0) try writer.writeByte(separator);
+            buffer.clearRetainingCapacity();
+            try writeValueText(&buffer.writer, entry.object.get(name) orelse .null);
+            try writeField(writer, buffer.written(), format);
+        }
+        try writer.writeAll(if (format == .csv) "\r\n" else "\n");
+    }
+}
+
+fn writeValueText(writer: *std.Io.Writer, value: std.json.Value) !void {
+    switch (value) {
+        .null => {},
+        .string => |text| try writer.writeAll(text),
+        .number_string => |text| try writer.writeAll(text),
+        .integer => |number| try writer.print("{d}", .{number}),
+        .float => |number| try writer.print("{d}", .{number}),
+        .bool => |flag| try writer.writeAll(if (flag) "true" else "false"),
+        .array => |array| for (array.items, 0..) |item, index| {
+            if (index != 0) try writer.writeAll("; ");
+            try writeValueText(writer, item);
+        },
+        .object => try std.json.Stringify.value(value, .{}, writer),
+    }
+}
+
+fn writeField(writer: *std.Io.Writer, text: []const u8, format: ExportFormat) !void {
+    switch (format) {
+        .csv => {
+            const needs_quotes = std.mem.indexOfAny(u8, text, ",\"\r\n") != null;
+            if (!needs_quotes) return writer.writeAll(text);
+            try writer.writeByte('"');
+            for (text) |byte| {
+                if (byte == '"') try writer.writeByte('"');
+                try writer.writeByte(byte);
+            }
+            try writer.writeByte('"');
+        },
+        .tsv => for (text) |byte| try writer.writeByte(switch (byte) {
+            '\t', '\r', '\n' => ' ',
+            else => byte,
+        }),
+    }
 }
 
 /// `, 'facets', {attribute: [{"value": V, "count": N}, ...], ...}` over the
@@ -726,6 +834,14 @@ fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
 
 /// The result columns of an entry `b`, each prefixed with a comma, null
 /// where the attribute is unavailable. A multi-valued attribute is an array.
+fn isResultColumn(name: []const u8) bool {
+    if (std.mem.eql(u8, name, "pdbid")) return true;
+    for (result_columns) |standard| {
+        if (std.mem.eql(u8, standard, name)) return true;
+    }
+    return false;
+}
+
 pub fn writeResultColumns(writer: *std.Io.Writer, selection: *const Selection) !void {
     for (result_columns) |name| try writeColumn(writer, findAttribute(name).?, selection);
 }
@@ -939,6 +1055,33 @@ test "any item of the catalog is an attribute" {
     try std.testing.expect((try build(allocator, "{\"columns\": [\"exptl.method\"]}", &selection)) == .refusal);
     try std.testing.expect((try build(allocator, "{\"columns\": [\"refine.no_such_item\"]}", &selection)) == .refusal);
     try std.testing.expect((try build(allocator, "{\"columns\": [\"refine\\\"; drop\"]}", &selection)) == .refusal);
+}
+
+test "an export writes every row as CSV or TSV" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const selection = defaultSelection();
+    const result = try buildFor(allocator,
+        \\{"format": "tsv", "columns": ["struct.title", "exptl.method"], "facets": true}
+    , &selection, .export_rows);
+    const request = result.request;
+    try std.testing.expectEqual(ExportFormat.tsv, request.format);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "limit 50000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "'facets'") == null);
+    try std.testing.expectEqualStrings("exptl.method", request.columns[2]);
+    // A page has no format.
+    try std.testing.expect((try build(allocator, "{\"format\": \"csv\"}", &selection)) == .refusal);
+
+    const answer = try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+        \\{"entries": [{"pdbid": "1abc", "struct.title": "A, \"quoted\"\ttitle", "exptl.method": ["X", "Y"]}, {"pdbid": "2def", "struct.title": null, "exptl.method": []}]}
+    , .{});
+    var csv: std.Io.Writer.Allocating = .init(allocator);
+    try writeExport(allocator, &csv.writer, answer, request.columns, .csv);
+    try std.testing.expectEqualStrings("pdbid,struct.title,exptl.method\r\n1abc,\"A, \"\"quoted\"\"\ttitle\",X; Y\r\n2def,,\r\n", csv.written());
+    var tsv: std.Io.Writer.Allocating = .init(allocator);
+    try writeExport(allocator, &tsv.writer, answer, request.columns, .tsv);
+    try std.testing.expectEqualStrings("pdbid\tstruct.title\texptl.method\n1abc\tA, \"quoted\" title\tX; Y\n2def\t\t\n", tsv.written());
 }
 
 test "bad queries are refused with a reason" {

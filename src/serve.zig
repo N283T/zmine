@@ -472,6 +472,8 @@ const Response = struct {
     body: []const u8,
     /// A versioned file a browser may keep.
     immutable: bool = false,
+    /// A `Content-Disposition`, for a file to save.
+    disposition: ?[]const u8 = null,
 };
 
 fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !void {
@@ -785,14 +787,16 @@ fn sqlErrorResponse(arena: std.mem.Allocator, conn: *pg.Conn) Response {
 }
 
 fn respond(request: *std.http.Server.Request, response: Response) !void {
+    const headers = [_]std.http.Header{
+        .{ .name = "content-type", .value = response.content_type },
+        .{ .name = "cache-control", .value = if (response.immutable) "public, max-age=31536000, immutable" else "no-store" },
+        .{ .name = "x-content-type-options", .value = "nosniff" },
+        .{ .name = "content-disposition", .value = response.disposition orelse "" },
+    };
     try request.respond(response.body, .{
         .status = response.status,
         .keep_alive = false,
-        .extra_headers = &.{
-            .{ .name = "content-type", .value = response.content_type },
-            .{ .name = "cache-control", .value = if (response.immutable) "public, max-age=31536000, immutable" else "no-store" },
-            .{ .name = "x-content-type-options", .value = "nosniff" },
-        },
+        .extra_headers = if (response.disposition != null) &headers else headers[0..3],
     });
 }
 
@@ -881,6 +885,26 @@ fn route(
                 return queryJson(state, arena, conn, request.sql, params) orelse unreachable;
             },
         }
+    }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "export")) {
+        if (method != .POST) return methodNotAllowed(arena);
+        const built = try search.buildFor(arena, body, &state.selection, .export_rows);
+        const request = switch (built) {
+            .refusal => |refusal| return errorResponse(arena, .bad_request, "bad_query", refusal.message, refusal.subject),
+            .request => |request| request,
+        };
+        const params = try arena.alloc(?[]const u8, request.params.len);
+        for (request.params, params) |value, *slot| slot.* = value;
+        const answer = queryJson(state, arena, conn, request.sql, params) orelse unreachable;
+        if (answer.status != .ok) return answer;
+        const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, answer.body, .{});
+        var out: std.Io.Writer.Allocating = .init(arena);
+        try search.writeExport(arena, &out.writer, parsed, request.columns, request.format);
+        return .{
+            .body = out.written(),
+            .content_type = if (request.format == .csv) "text/csv; charset=utf-8" else "text/tab-separated-values; charset=utf-8",
+            .disposition = if (request.format == .csv) "attachment; filename=\"zmine-entries.csv\"" else "attachment; filename=\"zmine-entries.tsv\"",
+        };
     }
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "sync")) return syncRoute(state, arena, conn, method);
     if (parts.len >= 1 and (std.mem.eql(u8, parts[0], "runs") or std.mem.eql(u8, parts[0], "syncs"))) {
