@@ -136,8 +136,6 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         const names = try metadata.selection.namesAlloc(arena);
         for (names) |name| try stringify.write(name);
         try stringify.endArray();
-        try stringify.objectField("entries");
-        try stringify.write(metadata.entries);
         try stringify.objectField("chem_schema");
         try stringify.write(options.chem_schema);
         try stringify.objectField("structure_search");
@@ -962,7 +960,12 @@ fn route(
 
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "info")) {
         if (method != .GET) return methodNotAllowed(arena);
-        return .{ .body = state.info_json };
+        // The entry count follows loads and syncs while the server runs.
+        const counted = queryJsonOrError(state, arena, conn, "select count(*)::text from zmine_block", &.{}) catch |err|
+            return queryFailure(arena, conn, err, false);
+        const entries = if (counted) |value| value.body else "0";
+        const fixed = state.info_json;
+        return .{ .body = try std.mem.concat(arena, u8, &.{ fixed[0 .. fixed.len - 1], ",\"entries\":", entries, "}" }) };
     }
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "dictionary")) {
         if (method != .GET) return methodNotAllowed(arena);

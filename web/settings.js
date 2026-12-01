@@ -102,7 +102,7 @@ function renderSettings() {
     section("Display",
       h("div", { class: "settings" },
         select("Results as", "view", [["cards", "Cards"], ["table", "Table"]]),
-        select("Sort results by", "sort", sortOptions.map(([key, label]) => [key, label])),
+        select("Sort results by", "sort", sortOptions.filter(([key]) => key !== "relevance").map(([key, label]) => [key, label])),
         select("Entries per page", "pageSize", [[10, "10"], [25, "25"], [50, "50"], [100, "100"]]),
         h("label", { class: "setting" }, h("span", { class: "setting-label" }, "Theme"),
           h("span", { class: "muted small" }, "The AUTO / DARK / LIGHT switch at the top right.")))),

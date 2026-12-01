@@ -220,11 +220,17 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
 - **Refinements** beside the results, counted over the hits: experimental
   method, resolution range, organism, polymer type, classification, and
   release year. Refinements of one kind are alternatives; of different
-  kinds, all apply. Values that differ only in case count together.
+  kinds, all apply. Values that differ only in case count together, under
+  their most common spelling. Values the archive writes in capitals are
+  shown in the usual spelling: "Solution NMR", "Escherichia coli".
 - **Results as cards:** ID, classification, title, the first authors,
   release date, method and resolution, organisms, macromolecules, and
-  ligands (water left out), sorted by newest release, oldest release, best
-  resolution, or PDB ID.
+  ligands (water left out), sorted by relevance (the default for a
+  free-text search), newest release, oldest release, best resolution, or
+  PDB ID. Relevance ranks an entry the words name first, then by where the
+  words occur: the start of a word of the title counts most, then of a
+  molecule name, the classification, the keywords, an organism, or a
+  ligand ID, and a word inside a word counts less; ties go to the newest.
 - **Download** the results as CSV or TSV: every hit up to 50,000, with the
   table's columns, or from the cards the default and searched-on ones.
 - **Refinements can be hidden**, the whole column or each group, and stay
@@ -294,8 +300,12 @@ once per value. `columns`, at most 12 attribute names, adds those
 attributes to every result row. Without `query` every entry
 matches. A terminal matches an entry when any of the entry's values of the
 attribute satisfies it, as RCSB does for multi-valued attributes. Values are
-strings and bound as parameters; nothing the client sends becomes SQL text.
+strings and bound as parameters; the one exception is the words of a
+relevance sort, below.
 A query has at most 64 nodes and 8 levels; `limit` is at most 100.
+`"sort": {"attribute": "relevance", "terms": ["kinase", "Homo"]}`, with 1
+to 10 words, ranks as the free-text search does; the words go into the SQL
+as escaped literals, matched as text, never as patterns.
 
 Every item of every loaded category is an attribute, named
 `category.column` (the column name of the item, `CATALOG.md`): numbers and
@@ -593,6 +603,7 @@ serve` at first and, where it differs, on a repeat:
 | every entry with facets (counted at startup) | 0.46 s | |
 | free text "kinase" with facets | 2.6 s | 0.64 s |
 | free text "kinase Homo sapiens" with facets | 4.7 s | 1.7 s |
+| free text, a page by relevance instead of newest: "kinase", "protein" (146,749 hits), "kinase Homo sapiens" | 1.2 s, 2.4 s, 3.1 s (newest: 0.7 s, 1.2 s, 1.7 s) | |
 | X-ray and resolution ≤ 2 Å with facets | 2.7 s | 0.56 s |
 | ligand HEM with facets | 1.3 s | 0.11 s |
 | crystallization pH ≤ 4.5 (any item) | 0.06 s | |
