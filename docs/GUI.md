@@ -213,14 +213,16 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   so on that browser (`localStorage`).
 - **The attributes searched on are shown** with the results (decided with
   the owner on 2026-12-01): the advanced conditions' attributes become
-  highlighted columns of the table, which × hides for that search, and
-  rows of each card, three at most with a pointer to the table for the
+  highlighted columns of the table and rows of each card, three at most with a pointer to the table for the
   rest. The server returns at most 12 columns beyond the standard ones per
   request; the table names any it could not show.
-- **Results as a table**, as an alternative to cards: PDB ID and chosen
-  columns, any attribute among them, added with the attribute picker and
-  removed with their ×. A column with one value per entry sorts by its
-  heading.
+- **Results as a table**, as an alternative to cards: PDB ID and the
+  columns of the Columns menu, which lists the default, added, and
+  searched-on columns each with a switch, so that a column switched off can
+  be switched on again, and adds any attribute with the attribute picker. A
+  column with one value per entry sorts by its heading. The table scrolls
+  inside a frame of the window's height, so that its horizontal scroll bar
+  is always in view, with the heading row and PDB IDs fixed.
 - **Advanced Search is its own page** (`#/advanced`, decided with the owner
   on 2026-12-01), as RCSB's query builder is: conditions on any item of the
   loaded categories, combined with all or any, each negatable, with the same
