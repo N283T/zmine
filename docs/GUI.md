@@ -377,6 +377,23 @@ ways to go beyond a copy of RCSB):
   frequent values for text. A bar refines the results to it. `POST
   /api/entries/aggregate` takes a search body and `"aggregate":
   {"attribute": NAME, "bins": N, "top": N, "min": X, "max": X}`.
+- **Statistics** (asked for by the owner on 2026-12-01 once the whole
+  archive was loaded): a fourth results view groups the hits by one
+  attribute and optionally a second, and shows the entries in each group,
+  or the mean, median, least, or greatest of a numeric attribute with one
+  value per entry over them, as a chart (stacked bars for counts, lines for
+  a measure by two attributes) and a table whose cells shade with their
+  value. It opens on release year by experimental method. Numbers are
+  grouped into bins over their 1st to 99th percentile, dates by year, and
+  text by value, case folded, the most frequent kept (30 for rows, 8 for
+  columns) and the rest as "Other". A cell lists its entries; the table
+  downloads as CSV; "Open as SQL" puts the same pivot, as rows of SQL, in
+  the console. `POST /api/entries/aggregate` takes `"pivot": {"rows":
+  {"attribute": NAME, "bins": N, "top": N}, "columns": {...}, "measure":
+  {"op": "count"|"mean"|"median"|"min"|"max", "attribute": NAME}}` and
+  answers the groups of each dimension and `cells` as `[row key, column
+  key, entries, value]`; `POST /api/entries/sql` with the same body answers
+  the SQL. On the full archive a pivot of every entry takes 0.9-2 s.
 - **The database at a glance** on the search page before a search: entries,
   release years, categories, searchable items, size, and the last load, with
   links to what only a local database offers.

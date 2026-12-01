@@ -535,3 +535,15 @@ main { min-height: calc(100vh - 220px); }
   .nav { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
   .foot { padding-bottom: 80px; }
 }
+
+/* Statistics: a pivot table whose cells shade with their value, and a chart
+   with a legend of the column groups. */
+.stats-tools .picker-host { width: 260px; }
+.stats-table td.stat-cell { cursor: pointer; font-family: var(--mono); }
+.stats-table td.stat-cell:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
+.stats-table tbody th { text-align: left; font: 600 0.875rem var(--sans); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.stats-table .num { text-align: right; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: baseline; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 12px; color: var(--muted); }
+.stats-chart { margin-bottom: 8px; }
+.stats-table thead th { text-transform: none; letter-spacing: 0; }

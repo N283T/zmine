@@ -102,6 +102,11 @@ function searchHash(state) {
   if (state.hidden && state.hidden.length) params.set("hide", state.hidden.join(","));
   if (state.view === "chart" && state.chart) params.set("chart", state.chart);
   if (state.view === "chart" && state.bins && state.bins !== 20) params.set("bins", String(state.bins));
+  if (state.view === "stats") {
+    if (state.by && state.by !== statsDefaults.by) params.set("by", state.by);
+    if (state.by2 !== undefined && state.by2 !== statsDefaults.by2) params.set("by2", state.by2);
+    if (state.measure && state.measure !== "count") params.set("measure", state.measure);
+  }
   const query = params.toString();
   return `#/${state.page === "advanced" ? "advanced" : "search"}` + (query ? "?" + query : "");
 }
@@ -120,7 +125,10 @@ function parseState(params, page) {
     advanced: advanced && Array.isArray(advanced.rows) ? advanced : null,
     sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "",
     offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
-    view: ["table", "chart"].includes(params.get("view") || setting("view")) ? (params.get("view") || setting("view")) : "cards",
+    view: ["table", "chart", "stats"].includes(params.get("view") || setting("view")) ? (params.get("view") || setting("view")) : "cards",
+    by: params.get("by") || statsDefaults.by,
+    by2: params.has("by2") ? params.get("by2") : statsDefaults.by2,
+    measure: params.get("measure") || "count",
     chart: params.get("chart") || "",
     bins: Number(params.get("bins")) || 20,
     columns: params.has("cols") ? params.get("cols").split(",").filter((c) => attributeInfo(c)) : [...defaultColumns],
@@ -649,6 +657,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
   const chartBox = h("div", {});
   if (state.page === "advanced") missingIds(state, missingBox);
   if (state.view === "chart" && data.total) chartView(state, go, chartBox);
+  if (state.view === "stats" && data.total) statsView(state, go, chartBox);
   resultsBox.replaceChildren(...[
     h("div", { class: "results-head" },
       facetsToggle(resultsBox),
@@ -669,15 +678,16 @@ async function runSearch(state, go, resultsBox, facetsBox) {
       savedMenu(state),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
-        ["cards", "table", "chart"].map((v) => h("button", {
+        [["cards", "Cards"], ["table", "Table"], ["chart", "Chart"], ["stats", "Stats"]].map(([v, label]) => h("button", {
           type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v),
+          title: v === "stats" ? "Group the results by one or two attributes and count them, or measure a number over each group" : null,
           onclick: () => go({ ...state, view: v }),
-        }, v === "cards" ? "Cards" : v === "table" ? "Table" : "Chart")))),
+        }, label)))),
     missingBox,
     data.total === 0
       ? h("div", { class: "panel" }, h("p", {}, "No entries match."),
         h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement or condition."))
-      : state.view === "chart" ? chartBox
+      : state.view === "chart" || state.view === "stats" ? chartBox
         : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map((e) => resultCard(e, state)), data.total > pageSize ? pager() : null],
   ].flat(Infinity).filter(Boolean));
 }

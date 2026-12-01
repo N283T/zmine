@@ -143,6 +143,21 @@ expected=$(q "select string_agg(pdbid, ',' order by pdbid) from $schema.struct w
 [[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | head -n $(tr ',' '\n' <<<"$expected" | wc -l) | sort | paste -sd, -) == "$expected" ]] || fail
 [[ $(post /api/entries/search '{"sort": {"attribute": "relevance", "terms": []}}') == 400 ]] || fail
 
+# A pivot: entries by method and polymer type, and a measure by year, as
+# JSON and as SQL that the console runs.
+[[ $(post /api/entries/aggregate '{"pivot": {"rows": {"attribute": "exptl.method"}, "columns": {"attribute": "entity_poly.type"}}}') == 200 ]] || fail
+has '"total":5,"entries_with_value":5,"op":"count"'
+has '{"key":"x-ray diffraction","label":"X-RAY DIFFRACTION","count":'
+[[ $(post /api/entries/aggregate '{"pivot": {"rows": {"attribute": "zmine.initial_release_date"}, "measure": {"op": "max", "attribute": "zmine.resolution"}}}') == 200 ]] || fail
+has '"op":"max","rows":{"attribute":"zmine.initial_release_date","kind":"year","groups":[{"key":"1981","label":"1981","count":1},{"key":"1984"'
+has '["1984","",2,1.74]'
+[[ $(post /api/entries/sql '{"pivot": {"rows": {"attribute": "exptl.method"}}}') == 200 ]] || fail
+has '-- A pivot of an entry search'
+pivot_sql=$(body | python3 -c 'import json,sys; print(json.load(sys.stdin)["sql"])')
+[[ $(post /api/sql "$(python3 -c 'import json,sys; print(json.dumps({"sql": sys.argv[1]}))' "$pivot_sql")") == 200 ]] || fail
+has '"row_count":'
+[[ $(post /api/entries/aggregate '{"pivot": {"rows": {"attribute": "exptl.method"}, "measure": {"op": "mean", "attribute": "exptl.method"}}}') == 400 ]] || fail
+
 # The attributes of the free-text search, and the counts beside results.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.organism", "operator": "exact_match", "value": "homo sapiens"}}') == 200 ]] || fail
 has '"pdbid":"4hhb"'
