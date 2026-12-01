@@ -93,7 +93,7 @@ has '"kind":"number","single":true,"available":true,"operators":["equals","less"
 # Every item of the loaded categories is listed, and the dictionary of them.
 has '["cell",[["angle_alpha","number",true],'
 has '],["entry_id","pdbx_refine_id"]]'
-has '"operators":{"text":["exact_match","contains_phrase","exists"],'
+has '"operators":{"text":["exact_match","contains_phrase","exists","in"],'
 [[ $(get /api/dictionary) == 200 ]] || fail
 has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","items":{'
 has '"ls_d_res_high":{"description":"The smallest value(in angstroms) for the interplanar spacings for the reflection data used in the refinement.","units":"angstroms"}'
@@ -178,6 +178,25 @@ has "upper(q.v) = upper('HEM'::text)"
 sql=$(body | python3 -c 'import json,sys; print(json.dumps({"sql": json.load(sys.stdin)["sql"].rstrip().rstrip(";")}))')
 [[ $(post /api/sql "$sql") == 200 ]] || fail
 has '"4hhb"'
+
+# A pasted list, in either ID form, and IDs not loaded are simply absent.
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "pdbid", "operator": "in", "value": ["4HHB", "pdb_00001crn", "9zzz"]}}') == 200 ]] || fail
+has '"total":2,'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "pdbx_entity_nonpoly.comp_id", "operator": "in", "value": ["hem", "XYZ"]}}') == 200 ]] || fail
+has '"pdbid":"4hhb"'
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "pdbid", "operator": "in", "value": "4hhb"}}') == 400 ]] || fail
+
+# Distributions over the hits: a histogram, years, and values.
+[[ $(post /api/entries/aggregate '{"aggregate": {"attribute": "zmine.resolution", "bins": 4, "min": 0, "max": 4}}') == 200 ]] || fail
+has "\"total\":$(q "select count(*) from $schema.zmine_block"),\"attribute\":\"zmine.resolution\",\"kind\":\"histogram\""
+has '"range_min":0,"range_max":4,"bins":4,"buckets":[{"value":'
+[[ $(post /api/entries/aggregate '{"aggregate": {"attribute": "zmine.initial_release_date"}}') == 200 ]] || fail
+has '"kind":"year"'
+has '"min":1981,"max":1999,"buckets":[{"value":1981,"count":1},{"value":1984,"count":2}'
+[[ $(post /api/entries/aggregate '{"query": {"type": "terminal", "attribute": "pdbid", "operator": "in", "value": ["4hhb", "1crn"]}, "aggregate": {"attribute": "exptl.method"}}') == 200 ]] || fail
+has '"total":2,"attribute":"exptl.method","kind":"values","entries_with_value":2,"distinct_values":1,"buckets":[{"value":"X-RAY DIFFRACTION","count":2}]'
+[[ $(post /api/entries/aggregate '{}') == 400 ]] || fail
+[[ $(get /tools.js) == 200 ]] || fail
 
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail

@@ -36,6 +36,7 @@ pub const files = [_]File{
     .{ .path = "/app.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("app.js") },
     .{ .path = "/settings.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("settings.js") },
     .{ .path = "/search.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("search.js") },
+    .{ .path = "/tools.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("tools.js") },
     .{ .path = "/library.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("library.js") },
     .{ .path = "/categories.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("categories.js") },
     .{ .path = "/entry.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("entry.js") },

@@ -669,6 +669,7 @@ function route() {
         : parts[0] === "advanced" ? "advanced"
           : parts[0] === "categories" ? "categories"
             : parts[0] === "library" ? "library"
+              : parts[0] === "ids" ? "ids"
               : parts[0] === "settings" ? "settings" : "search";
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
@@ -676,6 +677,8 @@ function route() {
   if (parts[0] === "sql") return renderSql();
   if (parts[0] === "advanced") return renderAdvanced(new URLSearchParams(query));
   if (parts[0] === "library") return renderLibrary();
+  if (parts[0] === "ids") return renderIdList(new URLSearchParams(query));
+  if (parts[0] === "compare") return renderCompare(new URLSearchParams(query));
   if (parts[0] === "settings") return renderSettings();
   if (parts[0] === "categories") return parts[1] ? renderCategoryInfo(parts[1]) : renderCategories(new URLSearchParams(query));
   if (parts[0] === "ops") return renderOps();
@@ -723,6 +726,7 @@ window.addEventListener("hashchange", route);
     document.getElementById("info").textContent =
       `${info.schema || "default schema"} · ${info.entries.toLocaleString()} entries · schema v${info.schema_version} · zmine ${info.zmine_version}`;
     route();
+    drawSelectionBar();
   } catch (error) {
     showError(error);
   }

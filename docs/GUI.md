@@ -347,6 +347,30 @@ Each condition is an `exists` subquery on the attribute's table, keyed by
 `pdbid`, so no new index or schema change was needed. The speed on a
 full-mirror database is in "Observations" below.
 
+### Lists, comparison, charts, and the database
+
+What a local database makes easy (decided with the owner on 2026-12-01 as
+ways to go beyond a copy of RCSB):
+
+- **ID lists** (`#/ids`): paste up to 10,000 PDB IDs, UniProt accessions,
+  ligand, component, BIRD, or taxonomy IDs, or gene names; the result is an
+  advanced search with the `in` operator, as a table. For PDB IDs, the ones
+  not in the database are listed. `in` takes a JSON array of strings and
+  compares as `exact_match` does.
+- **Comparison** (`#/compare?ids=...`): entries selected with the boxes
+  beside results (kept for the browser tab, at most 50; a bar at the bottom
+  offers Compare) side by side, one row per attribute, rows whose values
+  differ marked; rows are added with the attribute picker.
+- **Charts:** a third results view draws how any attribute is distributed
+  over the hits: a histogram for numbers (by default over the 1st to 99th
+  percentile, values beyond in the end bars), years for dates, the most
+  frequent values for text. A bar refines the results to it. `POST
+  /api/entries/aggregate` takes a search body and `"aggregate":
+  {"attribute": NAME, "bins": N, "top": N, "min": X, "max": X}`.
+- **The database at a glance** on the search page before a search: entries,
+  release years, categories, searchable items, size, and the last load, with
+  links to what only a local database offers.
+
 ### Library
 
 Saved searches, table templates, and the search history are the

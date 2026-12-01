@@ -907,6 +907,18 @@ fn route(
             },
         }
     }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "aggregate")) {
+        if (method != .POST) return methodNotAllowed(arena);
+        const built = try search.buildFor(arena, body, &state.selection, .aggregate);
+        switch (built) {
+            .refusal => |refusal| return errorResponse(arena, .bad_request, "bad_query", refusal.message, refusal.subject),
+            .request => |request| {
+                const params = try arena.alloc(?[]const u8, request.params.len);
+                for (request.params, params) |value, *slot| slot.* = value;
+                return queryJson(state, arena, conn, request.sql, params) orelse unreachable;
+            },
+        }
+    }
     if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "sql")) {
         if (method != .POST) return methodNotAllowed(arena);
         const built = try search.buildFor(arena, body, &state.selection, .sql_text);

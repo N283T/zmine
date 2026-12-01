@@ -98,6 +98,8 @@ function searchHash(state) {
   if (state.view && state.view !== setting("view")) params.set("view", state.view);
   if (state.columns && state.columns.join() !== defaultColumns.join()) params.set("cols", state.columns.join(","));
   if (state.hidden && state.hidden.length) params.set("hide", state.hidden.join(","));
+  if (state.view === "chart" && state.chart) params.set("chart", state.chart);
+  if (state.view === "chart" && state.bins && state.bins !== 20) params.set("bins", String(state.bins));
   const query = params.toString();
   return `#/${state.page === "advanced" ? "advanced" : "search"}` + (query ? "?" + query : "");
 }
@@ -116,7 +118,9 @@ function parseState(params, page) {
     advanced: advanced && Array.isArray(advanced.rows) ? advanced : null,
     sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "newest",
     offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
-    view: (params.get("view") || setting("view")) === "table" ? "table" : "cards",
+    view: ["table", "chart"].includes(params.get("view") || setting("view")) ? (params.get("view") || setting("view")) : "cards",
+    chart: params.get("chart") || "",
+    bins: Number(params.get("bins")) || 20,
     columns: params.has("cols") ? params.get("cols").split(",").filter((c) => attributeInfo(c)) : [...defaultColumns],
     hidden: params.has("hide") ? params.get("hide").split(",") : [],
   };
@@ -189,6 +193,11 @@ function titleCase(v) {
 function refinementLabel(r) {
   const panel = facetPanels.find((p) => p.attribute === r.attribute && p.kind === r.kind);
   if (panel) return `${panel.title}: ${panel.label(r.value)}`;
+  if (r.kind === "range") {
+    const [lo, hi] = r.value.split("..").map((x) => (x ? String(Number(Number(x).toPrecision(3))) : ""));
+    return `${attributeLabel(r.attribute)}: ${lo && hi ? `${lo}–${hi}` : lo ? `≥ ${lo}` : `< ${hi}`}`;
+  }
+  if (r.kind === "year") return `${attributeLabel(r.attribute)}: ${r.value}`;
   return `${attributeLabel(r.attribute)}: ${r.value}`;
 }
 
@@ -198,6 +207,13 @@ function refinementNodes(r) {
       { type: "terminal", attribute: r.attribute, operator: "greater_or_equal", value: `${r.value}-01-01` },
       { type: "terminal", attribute: r.attribute, operator: "less_or_equal", value: `${r.value}-12-31` },
     ];
+  }
+  if (r.kind === "range") {
+    const [lo, hi] = r.value.split("..");
+    const nodes = [];
+    if (lo) nodes.push({ type: "terminal", attribute: r.attribute, operator: "greater_or_equal", value: lo });
+    if (hi) nodes.push({ type: "terminal", attribute: r.attribute, operator: "less", value: hi });
+    return nodes;
   }
   if (r.kind === "bin") {
     const i = Number(r.value);
@@ -231,7 +247,8 @@ function searchBody(state) {
   if (state.advanced) {
     const nodes = state.advanced.rows.filter(rowUsed).map((row) => {
       const node = { type: "terminal", attribute: row.attribute, operator: row.operator };
-      if (row.operator !== "exists") node.value = String(row.value).trim();
+      if (row.operator === "in") node.value = Array.isArray(row.value) ? row.value : splitList(row.value);
+      else if (row.operator !== "exists") node.value = String(row.value).trim();
       if (row.negation) node.negation = true;
       return node;
     });
@@ -409,6 +426,7 @@ const operatorLabels = {
   greater: ">",
   greater_or_equal: "≥",
   exists: "has a value",
+  in: "is one of",
 };
 
 function placeholder(attribute) {
@@ -441,7 +459,8 @@ function builderRow(advanced, row, index, rerender) {
   if (row.operator !== "exists") {
     const listId = dict && dict.values ? `values-${++datalistCount}` : null;
     input = h("input", {
-      class: "value", value: row.value || "", placeholder: placeholder(attribute), "aria-label": "Value",
+      class: "value", value: Array.isArray(row.value) ? row.value.join(" ") : (row.value || ""),
+      placeholder: row.operator === "in" ? "values separated by spaces or commas" : placeholder(attribute), "aria-label": "Value",
       type: attribute.kind === "date" ? "date" : "text", list: listId,
       oninput: (e) => { row.value = e.target.value; },
     });
@@ -541,7 +560,8 @@ function renderSearch(params) {
   show(
     blank ? h("div", { class: "hero" },
       h("h1", {}, "Search the ", h("span", { class: "accent" }, "PDB")),
-      h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`)) : null,
+      h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`),
+      (() => { const box = h("div", {}); overview(box); return box; })()) : null,
     searchBox(state, go),
     activeRefinements(state, go),
     searchLayout(facetsBox, resultsBox));
@@ -582,6 +602,10 @@ async function runSearch(state, go, resultsBox, facetsBox) {
     h("span", {}, `Page ${Math.floor(state.offset / pageSize) + 1} of ${pages.toLocaleString()}`),
     h("button", { disabled: last >= data.total, onclick: () => go({ ...state, offset: state.offset + pageSize }) }, "Next"));
   const named = sortOptions.some(([key]) => key === state.sort);
+  const missingBox = h("div", {});
+  const chartBox = h("div", {});
+  if (state.page === "advanced") missingIds(state, missingBox);
+  if (state.view === "chart" && data.total) chartView(state, go, chartBox);
   resultsBox.replaceChildren(...[
     h("div", { class: "results-head" },
       facetsToggle(resultsBox),
@@ -601,14 +625,16 @@ async function runSearch(state, go, resultsBox, facetsBox) {
       savedMenu(state),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
-        ["cards", "table"].map((v) => h("button", {
+        ["cards", "table", "chart"].map((v) => h("button", {
           type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v),
           onclick: () => go({ ...state, view: v }),
-        }, v === "cards" ? "Cards" : "Table")))),
+        }, v === "cards" ? "Cards" : v === "table" ? "Table" : "Chart")))),
+    missingBox,
     data.total === 0
       ? h("div", { class: "panel" }, h("p", {}, "No entries match."),
         h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement or condition."))
-      : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map((e) => resultCard(e, state)), data.total > pageSize ? pager() : null],
+      : state.view === "chart" ? chartBox
+        : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map((e) => resultCard(e, state)), data.total > pageSize ? pager() : null],
   ].flat(Infinity).filter(Boolean));
 }
 
@@ -752,7 +778,7 @@ function resultCard(e, state) {
   const resolution = present(e["zmine.resolution"]) ? `${Number(e["zmine.resolution"]).toFixed(2)} Å` : null;
   const href = "#/entry/" + encodeURIComponent(id);
   return h("article", { class: "result-card" },
-    h("div", { class: "result-id" }, h("a", { href, class: "mono" }, id.toUpperCase()),
+    h("div", { class: "result-id" }, selectBox(id), h("a", { href, class: "mono" }, id.toUpperCase()),
       present(e["struct_keywords.pdbx_keywords"]) ? h("span", { class: "tag" }, titleCase(e["struct_keywords.pdbx_keywords"])) : null),
     h("a", { href, class: "result-title" }, e["struct.title"] || "(no title)"),
     authors.length ? h("div", { class: "muted small" }, authors.slice(0, 4).join(", ") + (authors.length > 4 ? ", et al." : "")) : null,
@@ -771,6 +797,7 @@ function resultCard(e, state) {
 }
 
 function cellValue(name, v) {
+  if (name === "pdbx_entity_nonpoly.comp_id" && Array.isArray(v)) v = v.filter((c) => !waterIds.has(c));
   if (!present(v)) return h("span", { class: "null" }, "—");
   if (Array.isArray(v)) {
     const shown = v.slice(0, 4).map((x) => name === "exptl.method" ? titleCase(x) : String(x));
@@ -878,7 +905,7 @@ function entriesTable(state, entries, go) {
     framed(h("table", { class: "results-table" },
       h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
       h("tbody", {}, entries.map((e) => h("tr", {},
-        h("td", { class: "id" }, entryLink(e.pdbid)),
+        h("td", { class: "id" }, selectBox(e.pdbid), " ", entryLink(e.pdbid)),
         columns.map((c) => {
           const a = attributeInfo(c);
           if (dropped.includes(c)) return h("td", { class: "null" }, "…");
