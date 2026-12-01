@@ -69,10 +69,10 @@ function viewerBox(entry) {
       box.replaceChildren(h("p", { class: "error" }, String(error.message || error)));
     }
   };
-  const button = h("button", { type: "button", class: "primary", onclick: start }, "Show the structure in 3D");
+  const button = h("button", { type: "button", class: "primary", onclick: start }, "Show in 3D");
   box.append(h("div", { class: "viewer-placeholder" },
-    h("p", { class: "muted" }, "An interactive 3D view of the deposited model (Mol*)."),
-    button));
+    button,
+    h("span", { class: "muted small" }, "The deposited model in Mol*")));
   return box;
 }
 
@@ -272,7 +272,6 @@ function entryHeader(e, c) {
     ? (polymers.some((t) => present(t.mutation)) ? "Yes" : "No") : null;
   const classification = entry.keywords && entry.keywords.classification;
   const funding = (entry.funding || []).map((f) => f.country ? `${f.organization} (${f.country})` : f.organization);
-  const pid = encodeURIComponent(e.pdbid);
   return h("header", { class: "entry-head" },
     h("div", {},
       h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
@@ -283,24 +282,56 @@ function entryHeader(e, c) {
         ["Classification", present(classification)
           ? h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("struct_keywords.pdbx_keywords", classification); } }, titleCase(classification))
           : null],
-        ["Organism(s)", organisms.length ? organismLinks(organisms) : null],
+        ["Organisms", organisms.length ? organismLinks(organisms) : null],
         ["Expression System", hosts.length ? organismLinks(hosts) : null],
-        ["Mutation(s)", mutation],
+        ["Mutations", mutation],
         ["Deposited", entry.status && entry.status.deposited],
         ["Released", releaseDate(e)],
-        ["Deposition Author(s)", (entry.authors || []).map((a) => a.name).join(", ")],
-        ["Funding Organization(s)", funding.join(", ")],
+        ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
+        ["Funding", shortList(unique(funding), 2)],
       ]),
-      h("div", { class: "entry-links" },
-        h("a", { class: "icon-link", href: fileUrl(e), download: "", title: "Download the mmCIF file" }, icon("download", 16), "mmCIF"),
-        e.source && e.source.source_path
-          ? h("button", { type: "button", class: "link icon-link", title: `Copy the file path: ${e.source.source_path}`, onclick: () => copyText(e.source.source_path, "the file path") }, icon("copy", 16), "Path")
-          : null,
-        openInMenu(e),
-        external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
-        external(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
-        external(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe"))),
+      entryActions(e)),
     h("aside", { class: "entry-side" }, snapshot(e), validationSlider(e)));
+}
+
+// A list that shows its first `limit` items and the rest on a click. With a
+// separator the items run on as text; without one each is on its own line.
+function shortList(items, limit, separator) {
+  if (!items.length) return null;
+  const render = (list) => separator ? list.join(separator) : list.map((x) => h("div", {}, x));
+  if (items.length <= limit + 1) return h("div", {}, render(items));
+  const box = h("div", {}, render(items.slice(0, limit)));
+  const more = h("button", { type: "button", class: "link more" }, `+ ${items.length - limit} more`);
+  more.addEventListener("click", () => box.replaceChildren(render(items)));
+  if (separator) box.append(" ", more); else box.append(more);
+  return box;
+}
+
+// What can be done with the entry, as one row of buttons, and the same entry
+// at the other PDB sites.
+function entryActions(e) {
+  const id = e.pdbid.toUpperCase();
+  const pid = encodeURIComponent(e.pdbid);
+  return h("div", { class: "entry-actions" },
+    h("a", { class: "tool-button", href: fileUrl(e), download: "", title: "Download the mmCIF file" }, icon("download", 16), "mmCIF"),
+    e.source && e.source.source_path
+      ? h("button", { type: "button", class: "tool-button", title: `Copy the file path: ${e.source.source_path}`, onclick: () => copyText(e.source.source_path, "the file path") }, icon("copy", 16), "Path")
+      : null,
+    openInMenu(e),
+    h("span", { class: "spacer" }),
+    h("span", { class: "elsewhere" },
+      h("span", { class: "muted small" }, "Also at"),
+      external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
+      external(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
+      external(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe")));
+}
+
+// A value the PDB writes as an all-capital term ("SUBTOMOGRAM AVERAGING"),
+// in title case; mixed case and names are left alone by the callers.
+function term(v) {
+  if (!present(v)) return v;
+  const text = String(v);
+  return /[a-z]/.test(text) ? text : titleCase(text);
 }
 
 // The "Experimental Data Snapshot" box.
@@ -321,8 +352,8 @@ function snapshot(e) {
   } else if (em) {
     rows.push(
       ["Resolution", present(em.resolution) ? `${num(em.resolution, 2)} Å` : null],
-      ["Aggregation State", x.em_experiment && x.em_experiment.aggregation_state],
-      ["Reconstruction Method", x.em_experiment && x.em_experiment.reconstruction_method]);
+      ["Aggregation State", x.em_experiment && term(x.em_experiment.aggregation_state)],
+      ["Reconstruction", x.em_experiment && term(x.em_experiment.reconstruction_method)]);
   } else if (x.nmr_ensemble) {
     rows.push(
       ["Conformers Calculated", x.nmr_ensemble.calculated],
@@ -391,11 +422,10 @@ function validationSlider(e) {
     h("div", { class: "slider-scale small muted" }, h("span", {}, "Worse"), h("span", {}, "Percentile ranks"), h("span", {}, "Better")),
     rows,
     h("div", { class: "slider-legend small muted" },
-      h("span", {}, h("span", { class: "legend-chip" }, h("span", { class: "mark all" })), " all structures"),
-      h("span", {}, h("span", { class: "legend-chip" }, h("span", { class: "mark similar" })), similarRange && present(similarRange.resolution_high)
-        ? ` similar resolution (${num(similarRange.resolution_high, 2)}–${num(similarRange.resolution_low, 2)} Å)`
-        : " similar structures")),
-    h("p", { class: "small" }, external(validationReportUrl(e.pdbid), "Full validation report (PDF)")));
+      h("span", {}, h("span", { class: "legend-chip" }, h("span", { class: "mark all" })), "All structures"),
+      h("span", { title: similarRange && present(similarRange.resolution_high) ? `${num(similarRange.resolution_high, 2)}–${num(similarRange.resolution_low, 2)} Å` : null },
+        h("span", { class: "legend-chip" }, h("span", { class: "mark similar" })), similarRange && present(similarRange.resolution_high) ? "Similar resolution" : "Similar structures")),
+    h("p", { class: "small report-link" }, external(validationReportUrl(e.pdbid), "Full report (PDF)")));
 }
 
 function sliderRow(label, raw, all, similar) {
@@ -472,15 +502,36 @@ function macromolecules(e, c) {
         ["Entity", (t) => t.id],
         ["Molecule", (t) => h("div", {},
           h("div", { class: "molecule" }, t.description || t.names[0] || "—"),
-          t.names.length && t.description ? h("div", { class: "muted small" }, t.names.join("; ")) : null,
-          t.polymer && present(t.polymer.sequence) ? h("details", { class: "sequence" },
-            h("summary", {}, "Sequence"), sequenceViewer(e, t)) : null)],
+          t.names.length && t.description ? h("div", { class: "muted small" }, t.names.join("; ")) : null)],
         ["Chains", chainList],
         ["Length", (t) => count(t.summary && t.summary.sequence_length), true],
         ["Organism", (t) => t.organisms.length ? organismLinks(t.organisms) : null],
         ["Details", (t) => polymerDetails(t)],
+        ["", (t) => t.polymer && present(t.polymer.sequence) ? sequenceToggle(e, t) : null],
       ]),
     ]));
+}
+
+// A button that opens the entity's sequence in a row of its own under the
+// entity's row, across the whole table, so that the columns keep their
+// widths and the sequence has the room of the page.
+function sequenceToggle(e, t) {
+  let row = null;
+  const button = h("button", { type: "button", class: "tool-button small-tool", "aria-expanded": "false", title: "Show the sequence" }, icon("sequence", 16), "Sequence");
+  button.addEventListener("click", () => {
+    const tr = button.closest("tr");
+    if (row) {
+      row.remove();
+      row = null;
+    } else {
+      row = h("tr", { class: "seq-row" }, h("td", { colspan: String(tr.children.length) }, sequenceViewer(e, t)));
+      tr.after(row);
+    }
+    tr.classList.toggle("open", Boolean(row));
+    button.setAttribute("aria-expanded", String(Boolean(row)));
+    button.title = row ? "Hide the sequence" : "Show the sequence";
+  });
+  return button;
 }
 
 // ---- Sequences -------------------------------------------------------------
@@ -517,43 +568,69 @@ function fasta(e, t) {
 
 let sequenceColours = pref("sequenceColours", true);
 
-// One polymer entity's sequence in blocks of ten, numbered per line, with
-// copy and FASTA buttons and colouring by residue class.
+// One polymer entity's sequence in blocks of ten, as many blocks to a line
+// as the width holds, numbered per line, coloured by residue class, with
+// buttons to copy it or save it as FASTA.
 function sequenceViewer(e, t) {
   const seq = cleanSequence(t.polymer.sequence);
   const kind = /polypeptide|peptide/i.test(t.polymer.type || "") ? "protein" : "nucleic";
   const classes = residueClass[kind];
   const box = h("div", { class: "seq-view" });
+  let perLine = 0;
   const draw = () => {
+    const probe = h("span", { class: "seq-probe" }, "0000000000");
+    box.append(probe);
+    const ten = probe.getBoundingClientRect().width || 90;
+    probe.remove();
+    const room = box.clientWidth - ten * 0.8;
+    const blocks = Math.max(1, Math.min(10, Math.floor(room / (ten * 1.12))));
+    perLine = blocks * 10;
     const lines = [];
-    for (let i = 0; i < seq.length; i += 50) {
-      const blocks = [];
-      for (let j = i; j < Math.min(i + 50, seq.length); j += 10) {
+    for (let i = 0; i < seq.length; i += perLine) {
+      const parts = [];
+      for (let j = i; j < Math.min(i + perLine, seq.length); j += 10) {
         const chunk = seq.slice(j, Math.min(j + 10, seq.length));
-        blocks.push(h("span", { class: "seq-block" }, sequenceColours
+        parts.push(h("span", { class: "seq-block" }, sequenceColours
           ? [...chunk].map((r, k) => h("span", { class: "res " + (classes[r] || "other"), title: `${r}${j + k + 1}` }, r))
           : chunk));
       }
-      lines.push(h("div", { class: "seq-line" }, h("span", { class: "seq-num" }, String(i + 1)), blocks));
+      lines.push(h("div", { class: "seq-line" }, h("span", { class: "seq-num" }, String(i + 1)), parts));
     }
     box.replaceChildren(...lines);
   };
-  draw();
-  const legend = h("div", { class: "seq-legend small" }, residueLegend[kind].map(([cls, label]) =>
-    h("span", {}, h("span", { class: "res " + cls }, "■"), " ", label)));
+  const legend = h("span", { class: "seq-legend small" }, residueLegend[kind].map(([cls, label]) =>
+    h("span", {}, h("span", { class: "res-chip res " + cls }), label)));
   legend.hidden = !sequenceColours;
+  const colour = iconButton("palette", "Colour by residue class", () => {
+    sequenceColours = !sequenceColours;
+    setPref("sequenceColours", sequenceColours);
+    colour.classList.toggle("on", sequenceColours);
+    colour.setAttribute("aria-pressed", String(sequenceColours));
+    legend.hidden = !sequenceColours;
+    draw();
+  }, { class: sequenceColours ? "on" : "" });
+  colour.setAttribute("aria-pressed", String(sequenceColours));
   const name = `${e.pdbid.toUpperCase()}_${t.id}`;
-  return h("div", { class: "seq-panel" },
+  const panel = h("div", { class: "seq-panel" },
     h("div", { class: "seq-tools" },
-      h("span", { class: "muted small mono" }, `${seq.length} ${kind === "protein" ? "aa" : "nt"}`),
-      h("button", { type: "button", onclick: () => copyText(seq, "the sequence") }, "Copy"),
-      h("button", { type: "button", onclick: () => copyText(fasta(e, t), "FASTA") }, "Copy FASTA"),
-      h("button", { type: "button", onclick: () => saveBlob(new Blob([fasta(e, t)], { type: "text/plain" }), `${name}.fasta`) }, "FASTA file"),
-      h("label", { class: "muted small" }, h("input", {
-        type: "checkbox", checked: sequenceColours,
-        onchange: (ev) => { sequenceColours = ev.target.checked; setPref("sequenceColours", sequenceColours); legend.hidden = !sequenceColours; draw(); },
-      }), " colour")),
-    box, legend);
+      h("span", { class: "seq-length mono small" }, `${seq.length.toLocaleString()} ${kind === "protein" ? "aa" : "nt"}`),
+      iconButton("copy", "Copy the sequence", () => copyText(seq, "the sequence"), { text: "Copy" }),
+      iconButton("copy", "Copy as FASTA", () => copyText(fasta(e, t), "FASTA"), { text: "FASTA" }),
+      iconButton("download", "Save as a FASTA file", () => saveBlob(new Blob([fasta(e, t)], { type: "text/plain" }), `${name}.fasta`), { text: ".fasta" }),
+      colour, legend),
+    box);
+  // Drawn once it is in the page and has a width, and again when the width
+  // changes the number of blocks a line holds.
+  requestAnimationFrame(draw);
+  if (window.ResizeObserver) {
+    let width = 0;
+    new ResizeObserver(() => {
+      if (Math.abs(box.clientWidth - width) < 4) return;
+      width = box.clientWidth;
+      draw();
+    }).observe(box);
+  }
+  return panel;
 }
 
 function sequenceTab(e, c) {
@@ -562,8 +639,9 @@ function sequenceTab(e, c) {
   const all = polymers.map((t) => fasta(e, t)).join("");
   return [
     h("div", { class: "seq-tools" },
-      h("button", { type: "button", onclick: () => copyText(all, "every sequence as FASTA") }, "Copy all as FASTA"),
-      h("button", { type: "button", onclick: () => saveBlob(new Blob([all], { type: "text/plain" }), `${e.pdbid.toUpperCase()}.fasta`) }, "FASTA file of all")),
+      h("span", { class: "muted small" }, `${polymers.length} ${polymers.length === 1 ? "sequence" : "sequences"}`),
+      iconButton("copy", "Copy every sequence as FASTA", () => copyText(all, "every sequence as FASTA"), { text: "All as FASTA" }),
+      iconButton("download", "Save every sequence as one FASTA file", () => saveBlob(new Blob([all], { type: "text/plain" }), `${e.pdbid.toUpperCase()}.fasta`), { text: `${e.pdbid.toUpperCase()}.fasta` })),
     polymers.map((t) => section(`Entity ${t.id}: ${t.description || polymerKind(t)}`,
       h("p", { class: "muted small" }, [polymerKind(t), `Chains ${t.chains.join(", ")}`, t.organisms.map((o) => organismName(o.name)).join(", ")].filter(present).join(" · ")),
       sequenceViewer(e, t))),
@@ -842,7 +920,7 @@ function experimentTab(e) {
   const v = e.validation || {};
   const blocks = [];
   for (const r of x.refine || []) {
-    blocks.push(section(`Refinement (${r.method || "unknown method"})`, facts([
+    blocks.push(section(`Refinement (${term(r.method) || "unknown method"})`, facts([
       ["Resolution", present(r.resolution_high) ? `${num(r.resolution_high, 2)}${present(r.resolution_low) ? " – " + num(r.resolution_low, 2) : ""} Å` : null],
       ["R-Value Free", num(r.r_free, 3)],
       ["R-Value Work", num(r.r_work, 3)],
@@ -866,14 +944,14 @@ function experimentTab(e) {
   }
   if ((x.crystal_growth || []).length) {
     blocks.push(section("Crystallization", grid(x.crystal_growth, [
-      ["Method", (g) => g.method], ["pH", (g) => num(g.ph, 1), true], ["Temperature (K)", (g) => num(g.temperature, 0), true], ["Details", (g) => g.details],
+      ["Method", (g) => term(g.method)], ["pH", (g) => num(g.ph, 1), true], ["Temperature (K)", (g) => num(g.temperature, 0), true], ["Details", (g) => g.details],
     ])));
   }
   if ((x.sources || []).length || (x.detectors || []).length) {
     const detectors = x.detectors || [];
     const temperatures = new Map((x.diffraction || []).map((d) => [d.id, d.temperature]));
     blocks.push(section("Data Collection", grid(x.sources || [], [
-      ["Source", (s) => [s.source, s.type].filter(present).join(" · ")],
+      ["Source", (s) => [term(s.source), s.type].filter(present).join(" · ")],
       ["Site / Beamline", (s) => [s.site, s.beamline].filter(present).join(" ")],
       ["Wavelength (Å)", (s) => s.wavelengths],
       ["Detector", (s) => { const d = detectors.find((y) => y.diffrn_id === s.diffrn_id); return d ? [d.type, d.detector].filter(present).join(" · ") : null; }],
@@ -897,30 +975,30 @@ function experimentTab(e) {
     const ex = x.em_experiment || {};
     blocks.push(section("Electron Microscopy",
       facts([
-        ["Aggregation State", ex.aggregation_state],
-        ["Reconstruction Method", ex.reconstruction_method],
-        ["Specimen Type", ex.specimen_type],
+        ["Aggregation State", term(ex.aggregation_state)],
+        ["Reconstruction Method", term(ex.reconstruction_method)],
+        ["Specimen Type", term(ex.specimen_type)],
       ], true),
       (x.em_reconstruction || []).length ? h("h3", {}, "Reconstruction") : null,
       grid(x.em_reconstruction || [], [
         ["Resolution (Å)", (r) => num(r.resolution, 2), true],
-        ["Resolution Method", (r) => r.resolution_method],
+        ["Resolution Method", (r) => term(r.resolution_method)],
         ["Particles", (r) => count(r.particles), true],
-        ["Symmetry", (r) => r.symmetry],
+        ["Symmetry", (r) => term(r.symmetry)],
         ["Algorithm", (r) => r.algorithm],
       ]),
       (x.em_imaging || []).length ? h("h3", {}, "Imaging") : null,
       grid(x.em_imaging || [], [
         ["Microscope", (r) => r.microscope],
         ["Voltage (kV)", (r) => r.voltage, true],
-        ["Source", (r) => r.source],
-        ["Mode", (r) => [r.illumination, r.mode].filter(present).join(" · ")],
+        ["Source", (r) => term(r.source)],
+        ["Mode", (r) => [term(r.illumination), term(r.mode)].filter(present).join(" · ")],
         ["Defocus (nm)", (r) => present(r.defocus_min) ? `${r.defocus_min} – ${r.defocus_max}` : null],
       ]),
       (x.em_recording || []).length ? h("h3", {}, "Image Recording") : null,
       grid(x.em_recording || [], [["Detector", (r) => r.detector], ["Dose (e⁻/Å²)", (r) => num(r.dose, 1), true]]),
       (x.em_vitrification || []).length ? h("h3", {}, "Vitrification") : null,
-      grid(x.em_vitrification || [], [["Instrument", (r) => r.instrument], ["Cryogen", (r) => r.cryogen], ["Humidity (%)", (r) => r.humidity, true], ["Temperature (K)", (r) => r.temperature, true]])));
+      grid(x.em_vitrification || [], [["Instrument", (r) => r.instrument], ["Cryogen", (r) => term(r.cryogen)], ["Humidity (%)", (r) => r.humidity, true], ["Temperature (K)", (r) => r.temperature, true]])));
   }
   if (x.nmr_ensemble || (x.nmr_experiments || []).length) {
     blocks.push(section("NMR",
@@ -932,14 +1010,14 @@ function experimentTab(e) {
         ["Refinement", (x.nmr_refinement || []).map((r) => r.method).filter(present).join(", ")],
       ], true),
       (x.nmr_experiments || []).length ? h("h3", {}, "Experiments") : null,
-      grid(x.nmr_experiments || [], [["Experiment", (r) => r.type], ["Sample State", (r) => r.sample_state]]),
+      grid(x.nmr_experiments || [], [["Experiment", (r) => r.type], ["Sample State", (r) => term(r.sample_state)]]),
       (x.nmr_spectrometers || []).length ? h("h3", {}, "Spectrometers") : null,
       grid(x.nmr_spectrometers || [], [["Manufacturer", (r) => r.manufacturer], ["Model", (r) => r.model], ["Field (MHz)", (r) => r.field_strength, true]])));
   }
   const software = [...(x.software || []), ...(x.em_software || []).map((s) => ({ name: s.name, version: s.version, classification: s.category }))]
     .filter((s) => present(s.name));
   if (software.length) {
-    blocks.push(section("Software", grid(software, [["Name", (s) => s.name], ["Version", (s) => s.version], ["Purpose", (s) => s.classification]])));
+    blocks.push(section("Software", grid(software, [["Name", (s) => s.name], ["Version", (s) => s.version], ["Purpose", (s) => term(s.classification)]])));
   }
   if ((x.initial_models || []).length) {
     blocks.push(section("Starting Model", grid(x.initial_models, [

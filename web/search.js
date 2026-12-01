@@ -211,7 +211,7 @@ const facetPanels = [
 
 // Words that stay in capitals when a value written in capitals is shown in
 // title case: "SOLUTION NMR" is "Solution NMR", not "Solution Nmr".
-const keptCapitals = new Set(["NMR", "DNA", "RNA", "TRNA", "MRNA", "RRNA", "ATP", "ADP", "GTP", "NAD", "NADP", "FAD", "HIV", "SARS", "MHC", "ABC", "II", "III", "IV", "ATPASE", "GTPASE"]);
+const keptCapitals = new Set(["NMR", "DNA", "RNA", "TRNA", "MRNA", "RRNA", "ATP", "ADP", "GTP", "NAD", "NADP", "FAD", "HIV", "SARS", "MHC", "ABC", "II", "III", "IV", "FSC", "EM", "CCD", "CMOS", "FEG", "NMR", "ATPASE", "GTPASE"]);
 const keptSpellings = { TRNA: "tRNA", MRNA: "mRNA", RRNA: "rRNA", ATPASE: "ATPase", GTPASE: "GTPase" };
 
 // An organism written all in capitals, as older entries have it, in the
@@ -666,14 +666,14 @@ async function runSearch(state, go, resultsBox, facetsBox) {
       h("strong", {}, `${data.total.toLocaleString()} ${data.total === 1 ? "entry" : "entries"}`),
       data.total ? h("span", { class: "muted" }, ` · showing ${first}–${last} · ${ms} ms`) : null,
       h("span", { class: "spacer" }),
-      h("label", { class: "muted small" }, "Sort by ",
-        h("select", { onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
+      h("label", { class: "sort-control", title: "Sort by" }, icon("sort"),
+        h("select", { "aria-label": "Sort by", onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
           named ? null : h("option", { value: sort, selected: true }, sortLabel(sort)),
           sortOptions.filter(([key, , a]) => isAvailable(a) && (key !== "relevance" || words(state.text).length))
             .map(([key, label]) => h("option", { value: key, selected: key === sort }, label)))),
       iconButton("code", "The SQL of this search, in the SQL page", async () => {
         try { pendingSql = await searchSql(state); location.hash = "#/sql"; } catch (error) { toast(error.message); }
-      }, { class: "bare" }),
+      }),
       savedMenu(state),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
@@ -962,7 +962,7 @@ function entriesTable(state, entries, go) {
     framed(h("table", { class: "results-table" },
       h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
       h("tbody", {}, entries.map((e) => h("tr", {},
-        h("td", { class: "id" }, selectBox(e.pdbid), " ", entryLink(e.pdbid)),
+        h("td", { class: "id" }, selectBox(e.pdbid), " ", h("a", { href: "#/entry/" + encodeURIComponent(e.pdbid) }, e.pdbid.toUpperCase())),
         columns.map((c) => {
           const a = attributeInfo(c);
           if (dropped.includes(c)) return h("td", { class: "null" }, "…");
