@@ -666,12 +666,14 @@ function route() {
   const section = parts[0] === "sql" ? "sql"
     : parts[0] === "compounds" || parts[0] === "compound" ? "compounds"
       : ["ops", "run", "sync"].includes(parts[0]) ? "ops"
-        : parts[0] === "advanced" ? "advanced" : "search";
+        : parts[0] === "advanced" ? "advanced"
+          : parts[0] === "categories" ? "categories" : "search";
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
   if (parts[0] === "sql") return renderSql();
   if (parts[0] === "advanced") return renderAdvanced(new URLSearchParams(query));
+  if (parts[0] === "categories") return parts[1] ? renderCategoryInfo(parts[1]) : renderCategories(new URLSearchParams(query));
   if (parts[0] === "ops") return renderOps();
   if (parts[0] === "run" && parts[1]) return renderRun(parts[1]);
   if (parts[0] === "sync" && parts[1]) return renderSyncDetail(parts[1]);

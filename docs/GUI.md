@@ -341,6 +341,19 @@ Each condition is an `exists` subquery on the attribute's table, keyed by
 `pdbid`, so no new index or schema change was needed. The speed on a
 full-mirror database is in "Observations" below.
 
+### Categories
+
+`#/categories` lists the categories the database loaded with the
+dictionary's description, item count, and PostgreSQL's estimates of rows
+and size (from `/api/schema`), sortable by name, rows, or size. Its search
+finds categories and items by name or by words of their descriptions
+("resolution" lists every resolution item). A category's page lists its
+items with kind, units, description, enumerated values, and key items, and
+for each item finds the entries that have it (an advanced search) or shows
+it as a column of the results table; the category opens in the SQL console.
+`/api/attributes` lists each loaded category as `[name, items, key
+columns]`.
+
 ### SQL console
 
 Mine's own model: a text box, one read-only statement, a result table, and

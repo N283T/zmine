@@ -900,8 +900,8 @@ pub fn writeAttributes(writer: *std.Io.Writer, selection: *const Selection) !voi
         try stringify.endObject();
     }
     try stringify.endArray();
-    // Every item of the selected categories, as [column, kind, single]; the
-    // operators of a kind are in "operators".
+    // Every selected category as [name, [[column, kind, single], ...], key
+    // columns]; the operators of a kind are in "operators".
     try stringify.objectField("categories");
     try stringify.beginArray();
     var iterator = selection.included.iterator(.{});
@@ -918,6 +918,7 @@ pub fn writeAttributes(writer: *std.Io.Writer, selection: *const Selection) !voi
             try stringify.endArray();
         }
         try stringify.endArray();
+        try stringify.write(category.keys);
         try stringify.endArray();
     }
     try stringify.endArray();
