@@ -18,6 +18,7 @@ const defaultSettings = {
   view: "cards",
   sort: "newest",
   pageSize: 25,
+  textScale: 1,
   viewers: viewerPresets.map((v) => ({ ...v })),
 };
 
@@ -41,6 +42,13 @@ function storeSettings(settings) {
 function setting(name) {
   return loadSettings()[name];
 }
+
+// Every text size of the stylesheet is in rem, so one root size scales them.
+function applyTextScale(scale = setting("textScale")) {
+  const value = Number(scale);
+  document.documentElement.style.setProperty("--text-scale", String(value > 0 ? value : 1));
+}
+applyTextScale();
 
 // A viewer's command for an entry. {path} is the file the entry was loaded
 // from on the server, {url} the file over HTTP from this server, {id} and
@@ -73,6 +81,7 @@ function openInMenu(entry) {
 function renderSettings() {
   const settings = loadSettings();
   const save = () => {
+    applyTextScale(settings.textScale);
     if (storeSettings(settings)) { pageSize = settings.pageSize; toast("Saved"); } else toast("This browser did not keep it");
   };
   const select = (label, key, options, help) => h("label", { class: "setting" },
@@ -104,6 +113,8 @@ function renderSettings() {
         select("Results as", "view", [["cards", "Cards"], ["table", "Table"]]),
         select("Sort results by", "sort", sortOptions.filter(([key]) => key !== "relevance").map(([key, label]) => [key, label])),
         select("Entries per page", "pageSize", [[10, "10"], [25, "25"], [50, "50"], [100, "100"]]),
+        select("Text size", "textScale", [[0.9, "Small (90%)"], [1, "Normal"], [1.125, "Large (112%)"], [1.25, "Larger (125%)"], [1.4, "Largest (140%)"]],
+          "Scales every text of the pages. The browser's zoom (Ctrl or ⌘ and +) enlarges everything instead."),
         h("label", { class: "setting" }, h("span", { class: "setting-label" }, "Theme"),
           h("span", { class: "muted small" }, "The AUTO / DARK / LIGHT switch at the top right.")))),
     section("External viewers",

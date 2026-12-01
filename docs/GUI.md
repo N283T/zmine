@@ -399,7 +399,8 @@ viewer's own, kept in the browser (`localStorage`, decided with the owner on
 ### Settings and external viewers
 
 `#/settings` keeps the viewer's display defaults (results as cards or a
-table, the sort, entries per page) and external viewers in the browser; the
+table, the sort, entries per page, the text size) and external viewers in
+the browser; the
 Library export carries them along. A browser cannot start a program, so a
 viewer is a command template that the entry page's **Open in** menu fills
 in and copies, to paste into a terminal or the viewer's own command line
@@ -410,6 +411,12 @@ read; `{id}` and `{ID}` are the PDB ID. The presets cover PyMOL and
 ChimeraX both ways. Because a viewer's HTTP client does not ask for gzip,
 `/api/entries/{pdbid}/file` sends a gzip file decompressed to a client
 whose `Accept-Encoding` lacks gzip.
+
+Text sizes are in rem: body text is 16 px and nothing is under 11 px,
+after the owner found the first sizes (15 px body, labels of 11-13 px in
+grey) hard to read on 2026-12-01. The text size setting scales the root
+size from 90% to 140%, which scales every text and leaves the rest of the
+layout as it is; the browser's own zoom scales everything.
 
 ### Categories
 
