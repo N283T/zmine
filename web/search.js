@@ -15,12 +15,15 @@ const pageSize = 25;
 // the loaded categories as `category.column`.
 const attributeIndex = new Map();
 let operatorsByKind = {};
+// The loaded categories as /api/attributes lists them: [name, items, keys].
+let catalogCategories = [];
 let dictionary = null;
 let dictionaryLoading = null;
 
 function indexAttributes(data) {
   attributes = data.attributes;
   operatorsByKind = data.operators || {};
+  catalogCategories = data.categories || [];
   for (const a of data.attributes) attributeIndex.set(a.name, a);
   for (const [category, items] of data.categories || []) {
     for (const [column, kind, single] of items) {

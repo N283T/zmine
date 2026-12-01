@@ -73,6 +73,7 @@ has() { grep -qF -- "$1" "$work/body" || { echo "missing in response: $1" >&2; b
 has '<script src="/app.js"></script>'
 [[ $(get /app.js) == 200 ]] || fail
 [[ $(get /search.js) == 200 ]] || fail
+[[ $(get /categories.js) == 200 ]] || fail
 [[ $(get /assets/v1/fonts/ChakraPetch-600.ttf) == 200 ]] || fail
 [[ $(get /assets/v1/brand/zmine-on-dark.svg) == 200 ]] || fail
 has 'aria-label="zmine"'
@@ -90,6 +91,7 @@ has '{"name":"zmine.resolution","label":"Resolution (Å)","group":"Experiment","
 has '"kind":"number","single":true,"available":true,"operators":["equals","less","less_or_equal","greater","greater_or_equal","exists"]}'
 # Every item of the loaded categories is listed, and the dictionary of them.
 has '["cell",[["angle_alpha","number",true],'
+has '],["entry_id","pdbx_refine_id"]]'
 has '"operators":{"text":["exact_match","contains_phrase","exists"],'
 [[ $(get /api/dictionary) == 200 ]] || fail
 has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","items":{'

@@ -442,3 +442,6 @@ pre.cif button.more { display: block; margin-top: 8px; font: 12px var(--sans); }
   .file-layout { grid-template-columns: 1fr; }
   .file-side { position: static; max-height: 240px; }
 }
+.key-tag { margin-left: 6px; font-size: 10px; padding: 0 6px; }
+.item-actions { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.item-actions button.link { padding: 0; text-align: left; }
