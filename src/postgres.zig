@@ -1866,7 +1866,7 @@ const WarningSource = struct {
 fn importWarningCount(warnings: []const ImportWarning, results: *const ingest.Results) usize {
     var total = warnings.len;
     for (results.blocks) |*block| {
-        total += block.categories.issues.len;
+        total += block.categories.issues.len + block.categories.duplicates.len;
         for (block.categories.unknown_items, 0..) |_, index| {
             if (firstSpelling(block.categories.unknown_items, index)) total += 1;
         }
@@ -1940,6 +1940,26 @@ fn writeImportWarnings(copy: anytype, source: WarningSource) !void {
             });
             ordinal += 1;
         }
+        for (block.categories.duplicates) |duplicate| {
+            const category = catalog.categories[duplicate.category];
+            const message = std.fmt.bufPrint(
+                &message_buffer,
+                "{d} row(s) of {s} repeat an earlier row exactly and were not stored",
+                .{ duplicate.count, category.name },
+            ) catch return error.WarningTooLong;
+            try copy.writeRow(.{
+                run_id,
+                try toI64(ordinal),
+                @as([]const u8, duplicate_rows_code),
+                @as([]const u8, message),
+                @as(?[]const u8, block.key),
+                @as(?[]const u8, null),
+                try toI64(duplicate.count),
+                @as(?i64, null),
+                @as(?i64, null),
+            });
+            ordinal += 1;
+        }
         const unknown = block.categories.unknown_items;
         for (unknown, 0..) |name, index| {
             if (!firstSpelling(unknown, index)) continue;
@@ -1964,6 +1984,7 @@ fn writeImportWarnings(copy: anytype, source: WarningSource) !void {
 }
 
 pub const undefined_data_name_code = "undefined_data_name";
+pub const duplicate_rows_code = "duplicate_rows";
 
 /// Whether no earlier name is the same data name, compared ASCII
 /// case-insensitively.

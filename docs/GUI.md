@@ -583,7 +583,8 @@ On 2026-12-01, the whole local mirror: 250,059 entries with their
 validation reports, loaded in three manifests of at most 90,000 (the
 manifest limit is 100,000) with `--jobs 10` in 947 seconds, 27 GB in an
 untuned PostgreSQL 18 (128 MB shared buffers). One entry failed (3zw1, whose
-validation report repeats a `pdbx_vrpt_asym` row). Times through `zmine
+validation report repeats a `pdbx_vrpt_asym` row); loads now drop such
+exact repeats with a `duplicate_rows` warning, and 3zw1 loads. Times through `zmine
 serve` at first and, where it differs, on a repeat:
 
 | Request | First | Repeat |
