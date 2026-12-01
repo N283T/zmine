@@ -500,3 +500,35 @@ a.button.primary { background: var(--accent); color: var(--on-accent); font: 700
 /* The database at a glance. */
 .overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 6px; }
 .overview-links { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+/* Balance: a footer with the database line, the selection bar on result
+   pages only, a header that scrolls sideways on narrow screens. */
+.foot {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  max-width: 1200px; margin: 40px auto 0; padding: 16px 16px 72px;
+  border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);
+}
+.foot .info { margin: 0; font-family: var(--mono); font-size: 12px; }
+.foot .spacer { flex: 1; }
+.foot a { color: var(--muted); }
+.foot a:hover { color: var(--accent-ink); }
+.foot-icon { height: 28px; width: auto; }
+body:not(.results-page) .selection-bar { display: none; }
+.bar { gap: 14px; }
+.nav { gap: 14px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 0 1 auto; }
+.nav::-webkit-scrollbar { display: none; }
+.nav a { white-space: nowrap; }
+.quick { margin-left: auto; }
+.empty-help { margin-top: 14px; }
+.empty-help ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.empty-help button.link { padding: 0; font: inherit; color: var(--accent-ink); }
+main { min-height: calc(100vh - 220px); }
+@media (max-width: 900px) {
+  .quick { display: none; }
+}
+@media (max-width: 640px) {
+  .selection-bar { gap: 8px; padding: 6px 10px; bottom: 8px; }
+  .selection-ids { display: none; }
+  .selection-bar strong { white-space: nowrap; font-size: 13px; }
+  .nav { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
+  .foot { padding-bottom: 80px; }
+}
