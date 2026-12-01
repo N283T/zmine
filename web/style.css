@@ -547,3 +547,36 @@ main { min-height: calc(100vh - 220px); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 12px; color: var(--muted); }
 .stats-chart { margin-bottom: 8px; }
 .stats-table thead th { text-transform: none; letter-spacing: 0; }
+
+/* The SQL workbench: the schema tree beside tabs, editor, and results. */
+.sql-workbench { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+.sql-tree { position: sticky; top: 64px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; padding: 8px; }
+.tree-filter { width: 100%; margin-bottom: 6px; }
+.tree-list { overflow: auto; flex: 1; font-size: 0.875rem; }
+.tree-schema > summary { font-weight: 600; padding: 4px 2px; cursor: pointer; }
+.tree-table { margin-left: 10px; }
+.tree-table > summary { display: flex; align-items: baseline; gap: 6px; padding: 2px; cursor: pointer; }
+.tree-table > summary:hover { background: var(--panel-2); }
+.tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-rows { margin-left: auto; font-size: 0.75rem; }
+.tree-action { visibility: hidden; white-space: nowrap; }
+.tree-table > summary:hover .tree-action { visibility: visible; }
+.tree-table ul { list-style: none; margin: 0 0 4px 14px; padding: 0; }
+.tree-table li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.6; }
+.sql-tabs { display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 6px; overflow-x: auto; }
+.sql-tab { display: flex; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid transparent; border-bottom: none; }
+.sql-tab.on { border-color: var(--line); background: var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
+.sql-tab-name { background: none; border: none; color: inherit; padding: 6px 2px; font: 600 0.875rem var(--sans); cursor: pointer; white-space: nowrap; }
+.sql-tab:not(.on) .sql-tab-name { color: var(--muted); }
+.sql-tab-add { padding: 0 10px; font-size: 1.125rem; }
+.sql-output { margin-top: 8px; }
+.sql-grid th .sort { font: inherit; text-transform: none; }
+.plan-tree, .plan-tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px solid var(--line); }
+.plan-tree { padding-left: 0; border-left: none; }
+.plan-node { padding: 4px 8px; margin: 3px 0; }
+.chart-svg .dot { fill: var(--accent); }
+.chart-svg .line { stroke: var(--accent); stroke-width: 2; }
+@media (max-width: 900px) {
+  .sql-workbench { grid-template-columns: 1fr; }
+  .sql-tree { position: static; max-height: 260px; }
+}

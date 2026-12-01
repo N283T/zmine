@@ -450,9 +450,36 @@ columns]`.
 
 ### SQL console
 
-Mine's own model: a text box, one read-only statement, a result table, and
-CSV download. `POST /api/sql` takes `{"sql": "...", "format": "json"}` or
-`"csv"`.
+Mine's own model, one read-only statement at a time, grown into a small
+workbench (asked for by the owner as "a mini pgAdmin" on 2026-12-01; the
+owner chose a vendored CodeMirror over a hand-written editor):
+
+- **Schema tree:** every schema, table, and view the console can read, with
+  estimated rows, columns, types, and primary keys, filtered by name; the
+  dictionary's description on hover. A column inserts its name, a table's
+  "100 rows" opens `select * ... limit 100` in a new tab and runs it. `GET
+  /api/sql/catalog` answers `{"current": SCHEMA, "schemas": [{"name",
+  "tables": [{"name", "kind", "rows", "description", "columns": [[name,
+  type, key position or null]]}]}]}`, the current schema first.
+- **Editor:** CodeMirror 6 with PostgreSQL highlighting and completion of
+  keywords, tables, and columns (also after a table alias), vendored as one
+  bundle (`web/vendor/codemirror/`, built from `tools/codemirror/`, MIT) and
+  loaded only on this page. ⌘/Ctrl+Enter runs, ⌘/Ctrl+Shift+Enter
+  explains, ⌘/Ctrl+S saves. Query tabs, renamed by a double click, are kept
+  in the browser.
+- **Results:** a grid sorted by a heading and filtered by text (PDB IDs link
+  to their entries); per-column statistics (values, NULLs, distinct, least,
+  greatest, mean, median, most frequent); and a chart (bars, line,
+  histogram, scatter) of chosen columns, all over the rows returned.
+- **Plan:** Explain runs the statement as `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` through the same console and draws the plan as a tree with
+  actual against estimated rows and the time of each step, shading the
+  slow ones. ANALYZE executes the statement, inside the same read-only,
+  rolled-back transaction and timeout.
+- **Saved queries and history** (the last 100 statements run) are in the
+  Library with the saved searches, and travel in its JSON export.
+
+`POST /api/sql` takes `{"sql": "...", "format": "json"}` or `"csv"`.
 
 - The statement goes through the extended query protocol, which accepts
   only one statement; `$1` parameters are refused.
@@ -582,6 +609,7 @@ later phase are not implemented.
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` | the source file, gzip as stored with `Content-Encoding` |
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
+| `GET /api/sql/catalog` | the schemas, tables, views, columns, and keys the console can read |
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |
 | `GET /api/compounds/{id}` | one compound, its definitions, descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |

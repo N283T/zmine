@@ -111,6 +111,31 @@ pub const schema_sql =
     \\)::text
 ;
 
+/// Every table and view the console can read, by schema, with its columns,
+/// their types, and the primary key: the SQL page's schema tree and the
+/// names its editor completes. The current schema comes first.
+pub const sql_catalog_sql =
+    \\select json_build_object('current', current_schema(), 'schemas', coalesce((
+    \\    select json_agg(json_build_object('name', n.nspname, 'tables', (
+    \\        select coalesce(json_agg(json_build_object(
+    \\            'name', c.relname,
+    \\            'kind', case c.relkind when 'v' then 'view' when 'm' then 'materialized view' else 'table' end,
+    \\            'rows', greatest(c.reltuples, 0)::bigint,
+    \\            'description', obj_description(c.oid, 'pg_class'),
+    \\            'columns', (select json_agg(json_build_array(a.attname, format_type(a.atttypid, a.atttypmod),
+    \\                    array_position(k.conkey, a.attnum)) order by a.attnum)
+    \\                from pg_attribute a
+    \\                left join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
+    \\                where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped))
+    \\            order by c.relname), '[]'::json)
+    \\        from pg_class c
+    \\        where c.relnamespace = n.oid and c.relkind in ('r', 'v', 'm') and has_table_privilege(c.oid, 'select')))
+    \\        order by n.nspname <> current_schema(), n.nspname)
+    \\    from pg_namespace n
+    \\    where has_schema_privilege(n.oid, 'usage') and n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema', 'public')
+    \\        and exists (select 1 from pg_class c where c.relnamespace = n.oid and c.relkind in ('r', 'v', 'm'))), '[]'::json))::text
+;
+
 test "the queries are well formed" {
     try std.testing.expect(std.mem.indexOf(u8, run_sql, "limit 1000") != null);
     try std.testing.expect(std.mem.indexOf(u8, sync_sql, "'{}'::json") != null);
