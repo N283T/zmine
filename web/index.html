@@ -16,7 +16,7 @@
   <a class="brand" href="#/" aria-label="zmine home"><img class="logo-dark" src="/assets/v1/brand/zmine-on-dark.svg" alt="zmine"><img class="logo-light" src="/assets/v1/brand/zmine-on-light.svg" alt="zmine"></a>
   <nav class="nav">
     <a href="#/" data-nav="search">Search</a>
-    <a href="#/advanced" data-nav="advanced">Advanced Search</a>
+    <a href="#/advanced" data-nav="advanced">Advanced</a>
     <a href="#/ids" data-nav="ids">ID Lists</a>
     <a href="#/compounds" data-nav="compounds" hidden>Compounds</a>
     <a href="#/categories" data-nav="categories">Categories</a>
@@ -27,11 +27,19 @@
   <form id="quick" class="quick" role="search">
     <input id="quick-id" name="q" placeholder="Search entries" aria-label="Search entries" autocomplete="off" spellcheck="false">
   </form>
-  <span id="info" class="info"></span>
   <a href="#/settings" class="settings-link" data-nav="settings" title="Settings">SETTINGS</a>
   <button id="theme" class="theme-toggle" type="button" title="Switch between dark, light, and the system's theme">AUTO</button>
 </header>
 <main id="main" tabindex="-1"></main>
+<footer class="foot">
+  <img class="foot-icon" src="/assets/v1/brand/zmine-icon-dark.svg" alt="" width="28" height="28">
+  <span id="info" class="info"></span>
+  <span class="spacer"></span>
+  <a href="#/categories">Categories</a>
+  <a href="#/ops">Loads and syncs</a>
+  <a href="/assets/v1/fonts/OFL-chakrapetch.txt">Font licences</a>
+  <span class="muted">part of ZBioKit</span>
+</footer>
 <script src="/settings.js"></script>
 <script src="/search.js"></script>
 <script src="/entry.js"></script>

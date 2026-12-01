@@ -218,6 +218,13 @@ function renderCompounds() {
       (info.structure_search ? "" : " Structure search needs the zchem extension in the database.")),
     form, resultsBox);
   if (compoundState.query.trim()) run();
+  else {
+    resultsBox.replaceChildren(h("div", { class: "empty-help" },
+      h("p", { class: "muted" }, "Search by name or ID, or by structure written as SMILES or SMARTS. Try one:"),
+      h("ul", {}, compoundModes.filter(([mode]) => mode === "text" || info.structure_search).map(([mode, label, example]) =>
+        h("li", {}, h("button", { type: "button", class: "link", onclick: () => { compoundState.mode = mode; compoundState.query = example.split(",")[0].trim(); renderCompounds(); } },
+          label), h("span", { class: "mono muted small" }, "  ", example))))));
+  }
 }
 
 async function renderCompound(id) {
@@ -671,6 +678,8 @@ function route() {
             : parts[0] === "library" ? "library"
               : parts[0] === "ids" ? "ids"
               : parts[0] === "settings" ? "settings" : "search";
+  // The selection of entries to compare belongs to the result pages.
+  document.body.classList.toggle("results-page", ["search", "advanced", "ids", "compare"].includes(section) || parts[0] === "compare" || parts[0] === "");
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
@@ -724,7 +733,7 @@ window.addEventListener("hashchange", route);
     indexAttributes(catalogInfo);
     if (info.chem_schema) document.querySelector('[data-nav="compounds"]').hidden = false;
     document.getElementById("info").textContent =
-      `${info.schema || "default schema"} · ${info.entries.toLocaleString()} entries · schema v${info.schema_version} · zmine ${info.zmine_version}`;
+      `zmine ${info.zmine_version} · schema ${info.schema || "default"} v${info.schema_version} · ${info.entries.toLocaleString()} entries`;
     route();
     drawSelectionBar();
   } catch (error) {
