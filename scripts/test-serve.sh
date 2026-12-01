@@ -27,7 +27,7 @@ q() { psql -X -Atqc "$1"; }
 
 ls tests/fixtures/pdb/*.cif.gz >"$work/manifest.txt"
 sed -i.bak "s|^|$root/|" "$work/manifest.txt"
-"$zmine" load --manifest "$work/manifest.txt" --schema "$schema" >/dev/null
+"$zmine" load --manifest "$work/manifest.txt" --schema "$schema" --validation "$root/tests/fixtures/validation" >/dev/null
 
 # The chemistry reference data, without the zchem extension.
 chem=zmine_serve_chem
@@ -128,13 +128,34 @@ has '"message":"the value is not a number"'
 # One entry.
 [[ $(get /api/entries/4HHB) == 200 ]] || fail
 has '"pdbid":"4hhb"'
-has '"entities":[{'
+has '"entity_summary":[{'
 has '"chains":[{'
-has '"assemblies":[{'
+has '"assembly_summary":[{'
+# The page's sections, read from the categories.
+has '"struct":{"title":"THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS RESOLUTION",'
+has '"keywords":{"classification":"OXYGEN TRANSPORT",'
+has '"doi":"10.2210/pdb4hhb/pdb"'
+has '"status":{"status_code":"REL","deposited":"1984-03-07"}'
+has '"revisions":[{"ordinal":1,"data_content_type":"Structure model","major":1,"minor":0,"date":"1984-07-17"}'
+has '"citations":[{"id":"primary","title":"The crystal structure of human deoxyhaemoglobin at 1.74 A resolution",'
+has '"methods":["X-RAY DIFFRACTION"]'
+has '"space_group":"P 1 21 1"'
+has '{"entity_id":"1","organism":"Homo sapiens","taxonomy_id":"9606",'
+has '{"entity_id":"1","db_name":"UNP","db_code":"HBA_HUMAN","accession":"P69905"}'
+has '{"entity_id":"3","comp_id":"HEM","name":"PROTOPORPHYRIN IX CONTAINING FE"}'
+has '"assemblies":[{"id":"1","details":"author_and_software_defined_assembly","method":"PISA","oligomeric_details":"tetrameric","oligomeric_count":4}]'
+# No validation report was loaded for 4hhb: the categories are, so the list is empty.
+has '"validation":{"percentiles":[],'
 has '{"name":"entity","rows":'
 has "\"source_path\":\"$root/tests/fixtures/pdb/4hhb.cif.gz\""
 chains=$(q "select count(*) from $schema.zmine_chain_summary where pdbid = '4hhb'")
 [[ $(body | grep -o '"label_asym_id":' | wc -l | tr -d ' ') == "$chains" ]] || fail
+# 1crn's validation report, and an NMR entry.
+[[ $(get /api/entries/1crn) == 200 ]] || fail
+has '{"type":"all_atom_clashscore","method":"x-ray","range":"all","rank":'
+has '"geometry":{"clashscore":'
+[[ $(get /api/entries/1d3z) == 200 ]] || fail
+has '"nmr_ensemble":{"calculated":'
 [[ $(get /api/entries/9xyz) == 404 ]] || fail
 [[ $(get '/api/entries/1crn%27') == 404 ]] || fail
 
