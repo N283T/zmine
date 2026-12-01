@@ -214,8 +214,8 @@ function renderCompounds() {
   drawForm();
   updatePreview();
   show(h("h1", {}, "Compounds"),
-    h("p", { class: "sub" }, `Chemical components and BIRD molecules in ${info.chem_schema}.` +
-      (info.structure_search ? "" : " Structure search needs the zchem extension in the database.")),
+    h("p", { class: "sub" }, "Chemical components and BIRD molecules",
+      help(`From the ${info.chem_schema} schema.` + (info.structure_search ? " Search by name or ID, or by structure as SMILES or SMARTS." : " Structure search needs the zchem extension in the database."))),
     form, resultsBox);
   if (compoundState.query.trim()) run();
   else {
@@ -603,7 +603,14 @@ window.addEventListener("hashchange", route);
 // The header's theme switch: the system's, dark, light, in turn.
 (function themeSwitch() {
   const button = document.getElementById("theme");
-  const label = () => { button.textContent = (document.documentElement.dataset.theme || "auto").toUpperCase(); };
+  const names = { auto: "the system's", dark: "dark", light: "light" };
+  const label = () => {
+    const theme = document.documentElement.dataset.theme || "auto";
+    button.replaceChildren(icon(theme === "dark" ? "moon" : theme === "light" ? "sun" : "auto"));
+    button.title = `Theme: ${names[theme]}; click to switch`;
+    button.setAttribute("aria-label", button.title);
+  };
+  document.querySelector(".settings-link").replaceChildren(icon("settings"));
   label();
   button.addEventListener("click", () => {
     const order = ["auto", "dark", "light"];

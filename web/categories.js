@@ -78,7 +78,8 @@ async function renderCategories(params) {
   const link = (name) => h("a", { class: "mono", href: "#/categories/" + encodeURIComponent(name) }, name);
   show(
     h("h1", {}, "mmCIF Categories"),
-    h("p", { class: "sub" }, `The ${categories.length} categories this database loaded, each a table of the same name, with what the PDBx/mmCIF dictionary says about them. Rows and sizes are PostgreSQL's estimates.`),
+    h("p", { class: "sub" }, `${categories.length} categories loaded`,
+      help("Each category is a table of the same name. Descriptions come from the PDBx/mmCIF dictionary; rows and sizes are PostgreSQL's estimates.")),
     h("form", { class: "search-box", onsubmit: (e) => { e.preventDefault(); go(input.value.trim(), sort); } },
       h("div", { class: "search-row" }, input)),
     items.length ? section(`Items (${items.length.toLocaleString()})`,

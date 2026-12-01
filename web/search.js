@@ -379,11 +379,12 @@ function facetsToggle(resultsBox) {
       const now = !pref("facetsHidden", false);
       setPref("facetsHidden", now);
       resultsBox.parentElement.classList.toggle("no-facets", now);
-      e.currentTarget.textContent = now ? "▸ Refinements" : "◂ Hide refinements";
       e.currentTarget.setAttribute("aria-expanded", String(!now));
       e.currentTarget.title = now ? "Show the refinements" : "Hide the refinements";
+      e.currentTarget.setAttribute("aria-label", e.currentTarget.title);
     },
-  }, hidden ? "▸ Refinements" : "◂ Hide refinements");
+    "aria-label": hidden ? "Show the refinements" : "Hide the refinements",
+  }, icon("panel"));
 }
 
 // ---- Attribute picker ------------------------------------------------------------
@@ -564,7 +565,8 @@ function renderAdvanced(params) {
   const facetsBox = h("aside", { class: "facets" });
   show(
     h("div", { class: "page-head" }, h("h1", {}, "Advanced Search"), modeSwitch),
-    h("p", { class: "sub" }, "Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first. Switch to SQL to see the query these conditions make."),
+    h("p", { class: "sub" }, "Conditions on any item of the loaded categories",
+      help("Pick an attribute by its name or by what it means; the labeled ones come first. Switch to SQL to see, and edit, the query these conditions make.")),
     form, sqlBox,
     state.advanced ? [activeRefinements(state, go), searchLayout(facetsBox, resultsBox)] : null);
   document.title = "Advanced Search · zmine";
@@ -600,8 +602,8 @@ function renderSearch(params) {
   const blank = !state.text && !state.refinements.length;
   show(
     blank ? h("div", { class: "hero" },
-      h("h1", {}, "Search the ", h("span", { class: "accent" }, "PDB")),
-      h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`),
+      h("h1", {}, "Search the ", h("span", { class: "accent" }, "PDB"),
+        help("Search by any word, then narrow the results with the refinements on the left. Advanced Search sets conditions on any item.")),
       (() => { const box = h("div", {}); overview(box); return box; })()) : null,
     searchBox(state, go),
     activeRefinements(state, go),
@@ -669,20 +671,16 @@ async function runSearch(state, go, resultsBox, facetsBox) {
           named ? null : h("option", { value: sort, selected: true }, sortLabel(sort)),
           sortOptions.filter(([key, , a]) => isAvailable(a) && (key !== "relevance" || words(state.text).length))
             .map(([key, label]) => h("option", { value: key, selected: key === sort }, label)))),
-      h("button", {
-        type: "button", class: "link small", title: "The SQL of this search, in the SQL console",
-        onclick: async () => {
-          try { pendingSql = await searchSql(state); location.hash = "#/sql"; } catch (error) { toast(error.message); }
-        },
-      }, "View SQL"),
+      iconButton("code", "The SQL of this search, in the SQL page", async () => {
+        try { pendingSql = await searchSql(state); location.hash = "#/sql"; } catch (error) { toast(error.message); }
+      }, { class: "bare" }),
       savedMenu(state),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
-        [["cards", "Cards"], ["table", "Table"], ["chart", "Chart"], ["stats", "Stats"]].map(([v, label]) => h("button", {
-          type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v),
-          title: v === "stats" ? "Group the results by one or two attributes and count them, or measure a number over each group" : null,
+        [["cards", "Cards"], ["table", "Table"], ["chart", "Chart: how one attribute is distributed"], ["stats", "Stats: the results grouped by one or two attributes"]].map(([v, label]) => h("button", {
+          type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v), title: label, "aria-label": label,
           onclick: () => go({ ...state, view: v }),
-        }, label)))),
+        }, icon(v), h("span", { class: "toggle-text" }, label.split(":")[0]))))),
     missingBox,
     data.total === 0
       ? h("div", { class: "panel" }, h("p", {}, "No entries match."),
@@ -724,7 +722,7 @@ function exportMenu(state, total) {
     return button;
   };
   return h("details", { class: "menu export-menu" },
-    h("summary", { title: "Download the results" }, "Download"),
+    h("summary", { title: "Download the results", "aria-label": "Download the results" }, icon("download")),
     h("div", { class: "menu-panel" },
       item("csv", "CSV"), item("tsv", "TSV"),
       h("p", { class: "muted small" }, `${state.view === "table" ? "The table's" : "The default"} columns, ${Math.min(total, maxExport).toLocaleString()} rows${total > maxExport ? " (the first)" : ""}.`)));

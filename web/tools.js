@@ -105,7 +105,8 @@ function renderIdList(params) {
   };
   show(
     h("h1", {}, "Look up a list"),
-    h("p", { class: "sub" }, "Paste up to 10,000 IDs to get every entry that has any of them, as a table you can add columns to, download, or compare. For PDB IDs, the ones not in this database are listed."),
+    h("p", { class: "sub" }, "Paste up to 10,000 IDs",
+      help("Every entry that has any of them comes back as a table you can add columns to, download, or compare. For PDB IDs, the ones not in this database are listed.")),
     h("form", { class: "panel list-form", onsubmit: submit },
       h("label", { class: "setting" }, h("span", { class: "setting-label" }, "The list holds"), select),
       area,
@@ -181,7 +182,7 @@ async function renderCompare(params) {
       h("div", { class: "picker-host" }, adder),
       h("a", { href: compareHash(ids, compareDefaults) }, "Default rows"),
       h("a", { href: listHash("pdbid", ids) }, "As a table")),
-    h("p", { class: "sub" }, "Rows whose values differ are marked. Add any attribute as a row; ", h("span", { class: "mono" }, "×"), " removes one."),
+    h("p", { class: "sub" }, "Differences are marked", help("Rows whose values differ are marked. Add any attribute as a row; × removes a row or an entry.")),
     framed(h("table", { class: "results-table compare-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "Attribute"), entries.map((e) => h("th", {},
         entryLink(e.pdbid),
@@ -313,11 +314,11 @@ function drawChart(data, state, go) {
   const counted = data.entries_with_value;
   return h("div", {},
     chart,
-    h("p", { class: "muted small" },
-      `${counted.toLocaleString()} of ${data.total.toLocaleString()} entries have a value; an entry with several values counts once for each. `,
+    h("p", { class: "muted small" }, `${counted.toLocaleString()} of ${data.total.toLocaleString()} entries have a value`, help(
+      "An entry with several values counts once for each. ",
       data.kind === "values" && data.distinct_values > buckets.length ? `The ${buckets.length} most frequent of ${data.distinct_values.toLocaleString()} values. ` : "",
       data.kind === "histogram" && (data.min < data.range_min || data.max > data.range_max) ? `Values below ${Number(data.range_min.toPrecision(3))} or above ${Number(data.range_max.toPrecision(3))} count in the end bars. ` : "",
-      "Click a bar to refine the results to it."));
+      "Click a bar to refine the results to it.")));
 }
 
 // ---- The database ----------------------------------------------------------------
@@ -487,13 +488,13 @@ function drawStats(data, state, go, body) {
   return h("div", {},
     statsChart(data, rows, cols, colGroups, get, valueOf, measured, narrow),
     h("div", { class: "sql-bar" },
-      h("button", { type: "button", onclick: asSql }, "Open as SQL"),
-      h("button", { type: "button", onclick: download }, "Download CSV")),
-    framed(table),
-    h("p", { class: "muted small" },
-      `${data.entries_with_value.toLocaleString()} of ${data.total.toLocaleString()} entries have a value to group by; an entry with several values is in each of their groups. `,
-      rows.kind === "histogram" || (cols && cols.kind === "histogram") ? "Numbers are grouped over their 1st to 99th percentile; the end groups hold the rest. " : "",
-      "Click a cell to list its entries."));
+      iconButton("code", "Open as SQL", asSql, { text: "SQL" }),
+      iconButton("download", "Download the table as CSV", download, { text: "CSV" }),
+      h("span", { class: "muted small" }, `${data.entries_with_value.toLocaleString()} of ${data.total.toLocaleString()} entries have a value`,
+        help("An entry with several values is in each of their groups. ",
+          rows.kind === "histogram" || (cols && cols.kind === "histogram") ? "Numbers are grouped over their 1st to 99th percentile; the end groups hold the rest. " : "",
+          "Click a cell to list its entries."))),
+    framed(table));
 }
 
 // Bars of the first dimension; with a second, stacked for counts and lines

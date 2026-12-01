@@ -228,6 +228,7 @@ has '"total":2,"attribute":"exptl.method","kind":"values","entries_with_value":2
 # what the console can read, the current schema first, with columns and
 # the primary key.
 [[ $(get /workbench.js) == 200 ]] || fail
+[[ $(get /icons.js) == 200 ]] || fail
 [[ $(get /vendor/codemirror-6.0.2/codemirror.js) == 200 ]] || fail
 [[ $(get /vendor/codemirror-6.0.2/LICENSES.txt) == 200 ]] || fail
 [[ $(get /api/sql/catalog) == 200 ]] || fail

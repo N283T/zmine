@@ -74,7 +74,7 @@ function savedMenu(state) {
   };
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   return h("details", { class: "menu saved-menu" },
-    h("summary", { title: "Save this search, or open a saved one" }, "Saved"),
+    h("summary", { title: "Save this search, or open a saved one", "aria-label": "Saved searches" }, icon("bookmark")),
     h("div", { class: "menu-panel wide" },
       h("div", { class: "row-form" }, name, h("button", { type: "button", class: "primary", onclick: save }, "Save")),
       library.searches.length ? h("ul", { class: "menu-list" }, library.searches.slice(0, 12).map((s) =>
@@ -156,7 +156,8 @@ function renderLibrary() {
     h("div", { class: "page-head" }, h("h1", {}, "Library"), h("span", { class: "spacer" }),
       h("button", { type: "button", onclick: exportFile }, "Export as JSON"),
       h("button", { type: "button", onclick: () => fileInput.click() }, "Import JSON"), fileInput),
-    h("p", { class: "sub" }, "Saved searches, table templates, SQL queries, and your history, kept in this browser. Export them as a JSON file to keep them or share them; importing adds to what is here."),
+    h("p", { class: "sub" }, "Kept in this browser",
+      help("Saved searches, table templates, SQL queries, and your history live in this browser only. Export them as a JSON file to keep them or share them; importing adds to what is here.")),
     section(`Saved searches (${library.searches.length})`,
       library.searches.length ? grid(library.searches, [
         ["Name", (s) => h("a", { href: s.hash }, s.name)],
