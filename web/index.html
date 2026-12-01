@@ -4,11 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zmine</title>
+<link rel="icon" href="/assets/v1/brand/zmine-icon-dark.svg" type="image/svg+xml">
+<script>
+  // The colour theme chosen with the header's switch, before the page draws.
+  try { const t = localStorage.getItem("zmine.theme"); if (t === "\"light\"" || t === "\"dark\"") document.documentElement.dataset.theme = JSON.parse(t); } catch {}
+</script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#/">zmine</a>
+  <a class="brand" href="#/" aria-label="zmine home"><img class="logo-dark" src="/assets/v1/brand/zmine-on-dark.svg" alt="zmine"><img class="logo-light" src="/assets/v1/brand/zmine-on-light.svg" alt="zmine"></a>
   <nav class="nav">
     <a href="#/" data-nav="search">Search</a>
     <a href="#/advanced" data-nav="advanced">Advanced Search</a>
@@ -20,6 +25,7 @@
     <input id="quick-id" name="q" placeholder="Search entries" aria-label="Search entries" autocomplete="off" spellcheck="false">
   </form>
   <span id="info" class="info"></span>
+  <button id="theme" class="theme-toggle" type="button" title="Switch between dark, light, and the system's theme">AUTO</button>
 </header>
 <main id="main" tabindex="-1"></main>
 <script src="/search.js"></script>

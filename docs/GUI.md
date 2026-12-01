@@ -64,6 +64,12 @@ Decided with the owner on 2026-12-01, after trying the first version:
     PubMed, DOI, EMDB, BMRB, and the wwPDB validation report are shown. They
     are links only: the server makes no request outside.
 11. **No structure thumbnails** for now; zmine has no images to show.
+12. **The ZBioKit look** (decided with the owner on 2026-12-01): the zmine
+    logo, colours, and fonts of `zbiokit-projects/brand`, dark by default
+    with a light theme by the system or the header's switch, and square
+    edges with cut corners in place of rounded ones. The fonts (OFL) and
+    logos are copied unchanged into `web/fonts/` and `web/brand/` and served
+    from the binary under `/assets/v1/`.
 
 ## Consequences of decisions 4 and 6 together
 

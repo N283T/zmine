@@ -73,6 +73,9 @@ has() { grep -qF -- "$1" "$work/body" || { echo "missing in response: $1" >&2; b
 has '<script src="/app.js"></script>'
 [[ $(get /app.js) == 200 ]] || fail
 [[ $(get /search.js) == 200 ]] || fail
+[[ $(get /assets/v1/fonts/ChakraPetch-600.ttf) == 200 ]] || fail
+[[ $(get /assets/v1/brand/zmine-on-dark.svg) == 200 ]] || fail
+has 'aria-label="zmine"'
 [[ $(get /entry.js) == 200 ]] || fail
 [[ $(get /style.css) == 200 ]] || fail
 [[ $(get /nothing) == 404 ]] || fail

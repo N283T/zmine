@@ -14,7 +14,24 @@ pub const File = struct {
 /// The vendored Mol* (`vendor/molstar/README.md`).
 pub const molstar_version = "5.13.1";
 
+/// Fonts and logos of the ZBioKit brand, served under a versioned path.
+fn brand(comptime path: []const u8, comptime content_type: []const u8) File {
+    return .{ .path = "/assets/v1/" ++ path, .content_type = content_type, .body = @embedFile(path), .immutable = true };
+}
+
 pub const files = [_]File{
+    brand("fonts/ChakraPetch-600.ttf", "font/ttf"),
+    brand("fonts/ChakraPetch-700.ttf", "font/ttf"),
+    brand("fonts/InstrumentSans-400.ttf", "font/ttf"),
+    brand("fonts/InstrumentSans-600.ttf", "font/ttf"),
+    brand("fonts/JetBrainsMono-400.ttf", "font/ttf"),
+    brand("fonts/JetBrainsMono-700.ttf", "font/ttf"),
+    brand("fonts/OFL-chakrapetch.txt", "text/plain; charset=utf-8"),
+    brand("fonts/OFL-instrumentsans.txt", "text/plain; charset=utf-8"),
+    brand("fonts/OFL-jetbrainsmono.txt", "text/plain; charset=utf-8"),
+    brand("brand/zmine-on-dark.svg", "image/svg+xml"),
+    brand("brand/zmine-on-light.svg", "image/svg+xml"),
+    brand("brand/zmine-icon-dark.svg", "image/svg+xml"),
     .{ .path = "/", .content_type = "text/html; charset=utf-8", .body = @embedFile("index.html") },
     .{ .path = "/app.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("app.js") },
     .{ .path = "/search.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("search.js") },
