@@ -257,6 +257,24 @@ CIF
     grep -q 'operation failed (PG): 23505 duplicate key value violates unique constraint "entity_pkey": Key (pdbid, id)=(dupkey, 1) already exists' "$work/duplicate-key.error"
     [[ $(psql -X -Atqc "select count(*) from zmine_block where pdbid = 'dupkey'") == 0 ]] || fail
     [[ $(psql -X -Atqc "select string_agg(attname, ',' order by k.ordinality) from pg_index i cross join lateral unnest(i.indkey) with ordinality as k(attnum, ordinality) join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum where i.indrelid = 'struct_conn'::regclass and i.indisprimary") == 'pdbid,id' ]] || fail
+
+    # A row that repeats an earlier row exactly is not a break of the key:
+    # it is dropped with a warning and the input loads.
+    cat >"$work/duplicate-row.cif" <<'CIF'
+data_DUPROW
+_entry.id DUPROW
+loop_
+_entity.id
+_entity.type
+1 polymer
+2 water
+1 polymer
+1 polymer
+CIF
+    ./zig-out/bin/zmine load "$work/duplicate-row.cif" >"$work/duplicate-row.json"
+    grep -q '"warnings":1}' "$work/duplicate-row.json"
+    [[ $(psql -X -Atqc "select string_agg(id || ':' || type, ',' order by id) from entity where pdbid = 'duprow'") == '1:polymer,2:water' ]] || fail
+    [[ $(psql -X -Atqc "select code || '|' || pdbid || '|' || occurrences || '|' || message from zmine_import_warning where pdbid = 'duprow'") == 'duplicate_rows|duprow|2|2 row(s) of entity repeat an earlier row exactly and were not stored' ]] || fail
 ) || fail
 
 # The chem profile keeps block names as written, keys every table by

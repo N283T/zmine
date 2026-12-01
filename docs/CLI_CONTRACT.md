@@ -240,8 +240,9 @@ The object has `type: "category_survey"`, `schema_version` 3, and:
   that have such rows: `absent_rows` (the block reports the category without
   one of the key items), `null_rows` (a key item is `.`, `?`, or a rejected
   value), and `duplicate_rows` (the complete key repeats an earlier row of
-  the block), plus the `source` of the first input with any of them. Keys
-  are compared as stored: integers by value, text by exact bytes.
+  the block, after rows that repeat an earlier row of their loop exactly
+  were dropped as a load drops them), plus the `source` of the first input
+  with any of them. Keys are compared as stored: integers by value, text by exact bytes.
   `key_max_bytes` is the most bytes the key items of one row hold together,
   which bounds the size of an index entry for the key, with
   `key_max_bytes_source`;
@@ -273,7 +274,9 @@ SQLSTATE, message, and detail, for example
 `operation failed (PG): 23505 duplicate key value violates unique constraint
 "entity_pkey": Key (pdbid, id)=(1abc, 1) already exists.` An input whose rows
 break a category key fails this way, with exit 5, and nothing of it is
-loaded.
+loaded. A row that repeats an earlier row of its loop exactly is not a
+break: it is dropped with a `duplicate_rows` warning (see
+`POSTGRES_LIFECYCLE.md`).
 
 | Exit | Meaning |
 | ---: | --- |

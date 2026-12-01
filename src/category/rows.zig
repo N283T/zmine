@@ -10,6 +10,12 @@
 //! A category normally yields one `Table`. It yields more than one when a
 //! block reports it in several loops, or as both scalar items and a loop;
 //! each table then lists the items its own rows carry.
+//!
+//! Within a table of a category that has a key, a row that repeats an
+//! earlier row exactly, as stored, is dropped and counted in a `Duplicate`.
+//! Such a row adds nothing, and some wwPDB files carry them: the validation
+//! report of 3zw1 lists one `pdbx_vrpt_asym` row four times. Rows that
+//! share a key but differ elsewhere are kept, and the load refuses them.
 
 const std = @import("std");
 const catalog = @import("../catalog.zig");
@@ -75,6 +81,13 @@ pub const Issue = struct {
     example: []u8,
 };
 
+/// Rows of one category dropped because they repeated an earlier row of
+/// their table exactly.
+pub const Duplicate = struct {
+    category: u16,
+    count: u64,
+};
+
 pub const BlockRows = struct {
     allocator: std.mem.Allocator,
     /// Ordered by category, then by first appearance in the block. Their
@@ -88,6 +101,9 @@ pub const BlockRows = struct {
     /// The storage of the rows merged in from each supplementary source.
     supplement_storage: []const []align(@alignOf(u16)) u8 = &.{},
     issues: []Issue,
+    /// Exact duplicate rows dropped, one entry per category, in category
+    /// order within each source.
+    duplicates: []Duplicate = &.{},
     /// Data names the catalog does not define, once per scalar item or loop
     /// header that used them. Names of a category that is in the catalog but
     /// not selected are not examined.
@@ -104,6 +120,7 @@ pub const BlockRows = struct {
         self.allocator.free(self.tables);
         for (self.issues) |issue| self.allocator.free(issue.example);
         self.allocator.free(self.issues);
+        self.allocator.free(self.duplicates);
         for (self.unknown_items) |name| self.allocator.free(name);
         self.allocator.free(self.unknown_items);
         self.* = undefined;
@@ -126,6 +143,8 @@ pub const BlockRows = struct {
         errdefer allocator.free(tables);
         const issues = try std.mem.concat(allocator, Issue, &.{ self.issues, supplement.issues });
         errdefer allocator.free(issues);
+        const duplicates = try std.mem.concat(allocator, Duplicate, &.{ self.duplicates, supplement.duplicates });
+        errdefer allocator.free(duplicates);
         const unknown_items = try std.mem.concat(allocator, []u8, &.{ self.unknown_items, supplement.unknown_items });
         errdefer allocator.free(unknown_items);
         const supplements = try std.mem.concat(
@@ -143,14 +162,17 @@ pub const BlockRows = struct {
 
         allocator.free(self.tables);
         allocator.free(self.issues);
+        allocator.free(self.duplicates);
         allocator.free(self.unknown_items);
         self.tables = tables;
         self.issues = issues;
+        self.duplicates = duplicates;
         self.unknown_items = unknown_items;
         allocator.free(self.supplement_storage);
         self.supplement_storage = supplements;
         supplement.allocator.free(supplement.tables);
         supplement.allocator.free(supplement.issues);
+        supplement.allocator.free(supplement.duplicates);
         supplement.allocator.free(supplement.unknown_items);
         supplement.* = undefined;
     }
@@ -332,6 +354,18 @@ pub const Collector = struct {
             }
         }.lessThan);
 
+        var duplicates: std.ArrayListUnmanaged(Duplicate) = .empty;
+        defer duplicates.deinit(self.allocator);
+        for (self.loops.items) |*builder| {
+            const dropped = try dropDuplicateRows(self.allocator, builder);
+            if (dropped == 0) continue;
+            if (duplicates.items.len != 0 and duplicates.items[duplicates.items.len - 1].category == builder.category) {
+                duplicates.items[duplicates.items.len - 1].count += dropped;
+            } else {
+                try duplicates.append(self.allocator, .{ .category = builder.category, .count = dropped });
+            }
+        }
+
         const tables = try self.allocator.alloc(Table, self.loops.items.len);
         errdefer self.allocator.free(tables);
         var item_count: usize = 0;
@@ -367,6 +401,8 @@ pub const Collector = struct {
         for (self.loops.items) |*builder| builder.deinit(self.allocator);
         self.loops.clearRetainingCapacity();
 
+        const duplicate_slice = try duplicates.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(duplicate_slice);
         const issues = try self.issues.toOwnedSlice(self.allocator);
         errdefer {
             for (issues) |issue| self.allocator.free(issue.example);
@@ -377,6 +413,7 @@ pub const Collector = struct {
             .tables = tables,
             .storage = storage,
             .issues = issues,
+            .duplicates = duplicate_slice,
             .unknown_items = try self.unknown_items.toOwnedSlice(self.allocator),
         };
     }
@@ -439,6 +476,84 @@ pub const Collector = struct {
         });
     }
 };
+
+/// Removes the rows of `builder` that repeat an earlier row byte for byte,
+/// keeping the first, and returns how many it removed. Only a table that
+/// carries every key item of its category takes part, and only rows whose
+/// key items are all present: a row without its key fails the load anyway,
+/// and two such rows may differ in values that were rejected. Rows are
+/// compacted in place, so a kept row never moves past where it was read.
+fn dropDuplicateRows(allocator: std.mem.Allocator, builder: *Builder) !u64 {
+    if (builder.row_count < 2) return 0;
+    const category = &catalog.categories[builder.category];
+    if (category.keys.len == 0) return 0;
+    // Whether each field after the entry identifier is a key item.
+    var is_key_buffer: [256]bool = undefined;
+    if (builder.items.items.len > is_key_buffer.len) return 0;
+    const is_key = is_key_buffer[0..builder.items.items.len];
+    @memset(is_key, false);
+    for (category.keys) |column| {
+        const item = category.findColumn(column) orelse return 0;
+        const field = std.mem.indexOfScalar(u16, builder.items.items, @intCast(item)) orelse return 0;
+        is_key[field] = true;
+    }
+    const bytes = builder.bytes.items;
+    const Span = struct { start: usize, len: usize };
+    const Context = struct {
+        bytes: []const u8,
+        pub fn hash(self: @This(), span: Span) u64 {
+            return std.hash.Wyhash.hash(0, self.bytes[span.start..][0..span.len]);
+        }
+        pub fn eql(self: @This(), a: Span, b: Span) bool {
+            return std.mem.eql(u8, self.bytes[a.start..][0..a.len], self.bytes[b.start..][0..b.len]);
+        }
+    };
+    const Adapter = struct {
+        bytes: []const u8,
+        pub fn hash(_: @This(), row: []const u8) u64 {
+            return std.hash.Wyhash.hash(0, row);
+        }
+        pub fn eql(self: @This(), row: []const u8, span: Span) bool {
+            return std.mem.eql(u8, row, self.bytes[span.start..][0..span.len]);
+        }
+    };
+    var seen: std.HashMapUnmanaged(Span, void, Context, std.hash_map.default_max_load_percentage) = .empty;
+    defer seen.deinit(allocator);
+    try seen.ensureTotalCapacityContext(allocator, @intCast(builder.row_count), .{ .bytes = bytes });
+
+    var read: usize = 0;
+    var write: usize = 0;
+    var dropped: u64 = 0;
+    while (read < bytes.len) {
+        const start = read;
+        const count: usize = @intCast(std.mem.readInt(i16, bytes[read..][0..2], .big));
+        read += 2;
+        var keyed = true;
+        for (0..count) |field| {
+            const length = std.mem.readInt(i32, bytes[read..][0..4], .big);
+            read += 4;
+            if (length != value.null_length) {
+                read += @intCast(length);
+            } else if (field != 0 and is_key[field - 1]) {
+                keyed = false;
+            }
+        }
+        const row = bytes[start..read];
+        if (keyed) {
+            const entry = seen.getOrPutAssumeCapacityAdapted(row, Adapter{ .bytes = bytes });
+            if (entry.found_existing) {
+                dropped += 1;
+                continue;
+            }
+            entry.key_ptr.* = .{ .start = write, .len = row.len };
+        }
+        if (write != start) std.mem.copyForwards(u8, bytes[write..][0..row.len], row);
+        write += row.len;
+    }
+    builder.bytes.shrinkRetainingCapacity(write);
+    builder.row_count -= dropped;
+    return dropped;
+}
 
 fn appendRowStart(
     allocator: std.mem.Allocator,
@@ -628,6 +743,48 @@ test "a value that does not fit its column is NULL and counted once per item" {
     try std.testing.expectEqual(@as(u64, 8), looped.line);
     try std.testing.expectEqual(@as(u64, 3), looped.column);
     try std.testing.expectEqualStrings("1a", looped.example);
+}
+
+test "a row that repeats an earlier row of its loop exactly is dropped and counted" {
+    const selection = try select(&.{ "entity_poly_seq", "struct_asym" });
+    var results = try collect(&selection,
+        \\data_dup
+        \\loop_
+        \\_entity_poly_seq.entity_id
+        \\_entity_poly_seq.num
+        \\_entity_poly_seq.mon_id
+        \\1 1 ALA
+        \\1 2 GLY
+        \\1 01 ALA
+        \\1 2 gly
+        \\1 ? SER
+        \\1 ? SER
+        \\1 1 ALA
+        \\loop_
+        \\_struct_asym.id
+        \\_struct_asym.entity_id
+        \\A 1
+        \\B 1
+        \\
+    );
+    defer results.deinit();
+    const block = &results.blocks[0].categories;
+
+    // Integers compare as stored, so `01` repeats `1`; text compares by
+    // bytes, so `gly` stays. Rows without their key are all kept.
+    try expectTable(&block.tables[0], "entity_poly_seq", &.{ "entity_id", "num", "mon_id" }, 5);
+    var sequence = block.tables[0].reader();
+    try expectRow(&sequence, &.{ "dup", "1", &bigEndian(i64, 1), "ALA" });
+    try expectRow(&sequence, &.{ "dup", "1", &bigEndian(i64, 2), "GLY" });
+    try expectRow(&sequence, &.{ "dup", "1", &bigEndian(i64, 2), "gly" });
+    try expectRow(&sequence, &.{ "dup", "1", null, "SER" });
+    try expectRow(&sequence, &.{ "dup", "1", null, "SER" });
+    try std.testing.expectEqual(@as(?usize, null), sequence.nextRow());
+    try expectTable(&block.tables[1], "struct_asym", &.{ "id", "entity_id" }, 2);
+
+    try std.testing.expectEqual(@as(usize, 1), block.duplicates.len);
+    try std.testing.expectEqualStrings("entity_poly_seq", catalog.categories[block.duplicates[0].category].name);
+    try std.testing.expectEqual(@as(u64, 2), block.duplicates[0].count);
 }
 
 test "names the catalog does not define are reported and unselected ones ignored" {

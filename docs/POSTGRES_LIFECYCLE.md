@@ -411,15 +411,23 @@ A load produces a warning, and still loads the input, for:
 | Code | Meaning | `data_name` | Position |
 | --- | --- | --- | --- |
 | `invalid_integer`, `integer_out_of_range`, `invalid_float`, `invalid_date`, `invalid_boolean`, `invalid_text` | values of one item of one block did not fit the item's column type and were stored as NULL | the item, as `_category.item` in dictionary spelling | the first such value |
+| `duplicate_rows` | rows of one category of one block repeated an earlier row of the same loop exactly, as stored, and were not stored | none; the message names the category | none |
 | `undefined_data_name` | a data name that the mmCIF dictionary does not define was not stored | the name as first written | none |
 
 There is one warning per item and reason per block, with `occurrences`
-counting the values, and one per undefined name per block, with
+counting the values, one per category per block with duplicate rows, with
+`occurrences` counting the rows dropped, and one per undefined name per block, with
 `occurrences` counting its scalar items and loop headers. The message of a
 type warning ends with the first rejected value, cut to 64 source bytes and
 with non-printable bytes shown as `\xNN`. A data name of a category that is
 in the dictionary but not selected is not examined and produces nothing. The
 PDB archive produced no warning of either kind in the survey of 2026-10-09.
+Duplicate rows are dropped only in categories with a key, and only when the
+whole row matches: integers and other typed values compare as stored, so
+`1` and `01` match, and text compares by exact bytes. Rows that share a key
+but differ elsewhere are kept and the load fails on the key, as before. The
+first full-archive load of 2026-12-01 found one such input: the validation
+report of 3zw1 lists the `pdbx_vrpt_asym` row of chain E four times.
 
 The parser and the summaries still report what they reject as fatal
 diagnostics, not as warnings. The sink API also accepts warnings from its

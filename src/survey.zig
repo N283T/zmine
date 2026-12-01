@@ -629,12 +629,13 @@ test "survey counts rows that break the category key" {
 
     const json = try survey.jsonAlloc(std.testing.allocator, .{ .total = 3, .completed = 3, .succeeded = 3 });
     defer std.testing.allocator.free(json);
-    // `01` and `1` are one integer, `ALA` and `ala` two texts, and the key
-    // spans both loops of the block.
+    // `01` and `1` are one integer, so that row repeats an earlier one
+    // exactly and is dropped as a load drops it; `ALA` and `ala` are two
+    // texts; and the key spans both loops of the block.
     try std.testing.expect(std.mem.indexOf(u8, json, "{\"name\":\"entity_poly_seq\",\"key\":[\"entity_id\",\"num\",\"mon_id\"]," ++
         "\"key_violations\":{\"absent_rows\":0,\"absent_blocks\":0,\"null_rows\":1,\"null_blocks\":1," ++
-        "\"duplicate_rows\":2,\"duplicate_blocks\":1,\"source\":\"keys.cif\"}," ++
-        "\"key_max_bytes\":12,\"key_max_bytes_source\":\"clean.cif\",\"blocks\":3,\"rows\":10,") != null);
+        "\"duplicate_rows\":1,\"duplicate_blocks\":1,\"source\":\"keys.cif\"}," ++
+        "\"key_max_bytes\":12,\"key_max_bytes_source\":\"clean.cif\",\"blocks\":3,\"rows\":9,") != null);
     // A table without its key item cannot satisfy the key at all.
     try std.testing.expect(std.mem.indexOf(u8, json, "{\"name\":\"struct_asym\",\"key\":[\"id\"]," ++
         "\"key_violations\":{\"absent_rows\":2,\"absent_blocks\":1,\"null_rows\":0,\"null_blocks\":0," ++
