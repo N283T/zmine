@@ -411,7 +411,90 @@ pub const Operator = enum {
 pub const Sort = struct {
     attribute: *const Attribute,
     descending: bool = false,
+    /// Words of a free-text search, for `"attribute": "relevance"`: entries
+    /// are ranked by where the words occur, then by release, newest first.
+    terms: []const []const u8 = &.{},
 };
+
+const max_relevance_terms = 10;
+const max_relevance_term_bytes = 100;
+
+/// Where a word of a free-text search counts toward an entry's relevance:
+/// as the start of a word of the value, or anywhere in it.
+const relevance_fields = [_]struct { attribute: []const u8, word: u8, anywhere: u8 }{
+    .{ .attribute = "struct.title", .word = 8, .anywhere = 3 },
+    .{ .attribute = "entity.pdbx_description", .word = 6, .anywhere = 2 },
+    .{ .attribute = "struct_keywords.pdbx_keywords", .word = 3, .anywhere = 1 },
+    .{ .attribute = "struct_keywords.text", .word = 2, .anywhere = 0 },
+    .{ .attribute = "zmine.organism", .word = 2, .anywhere = 0 },
+    .{ .attribute = "pdbx_entity_nonpoly.comp_id", .word = 6, .anywhere = 0 },
+};
+
+/// A text as an SQL string literal.
+fn writeLiteral(writer: *std.Io.Writer, prefix: []const u8, text: []const u8, suffix: []const u8, comptime escape: []const u8) !void {
+    try writer.writeAll("'");
+    try writer.writeAll(prefix);
+    for (text) |byte| {
+        if (byte == '\'') try writer.writeByte('\'');
+        if (std.mem.indexOfScalar(u8, escape, byte) != null) try writer.writeByte('\\');
+        try writer.writeByte(byte);
+    }
+    try writer.writeAll(suffix);
+    try writer.writeAll("'");
+}
+
+/// For a relevance sort, a join that gives each entry with a word of the
+/// search its `r.score`, computed over each field's rows at once: a word
+/// that starts a word of the value counts more than one inside a word, and
+/// a field counts once per word however many of its values hold it.
+fn writeRelevanceJoin(allocator: std.mem.Allocator, writer: *std.Io.Writer, sort: Sort, selection: *const Selection) !void {
+    if (sort.terms.len == 0) return;
+    try writer.writeAll("\n    left join (select t.pdbid, sum(t.score) as score from (");
+    var first = true;
+    for (sort.terms) |term| {
+        // An entry the word names outranks every other.
+        if (!first) try writer.writeAll("\n        union all ");
+        first = false;
+        try writer.writeAll("select lower(");
+        try writeLiteral(writer, "", term, "", "");
+        try writer.writeAll(") as pdbid, 100 as score");
+        for (relevance_fields) |field| {
+            const attribute = findAttribute(field.attribute) orelse continue;
+            if (!available(attribute, selection)) continue;
+            const set = (try valueSet(allocator, attribute, selection)) orelse continue;
+            try writer.writeAll("\n        union all select q.pdbid, max(case when q.v::text ~* ");
+            // \m is the start of a word; the term is matched literally.
+            try writeLiteral(writer, "\\m", term, "", ".^$*+?()[]{}|\\");
+            try writer.print(" then {d} else {d} end) from ({s}) q where q.v::text ilike ", .{ field.word, field.anywhere, set });
+            try writeLiteral(writer, "%", term, "%", "%_\\");
+            try writer.writeAll(" group by q.pdbid");
+        }
+    }
+    try writer.writeAll(") t group by t.pdbid) r on r.pdbid = b.pdbid");
+}
+
+/// The ORDER BY of a search, without the keyword, for rows of `zmine_block b`
+/// joined as `writeRelevanceJoin` joins them.
+fn writeOrder(writer: *std.Io.Writer, sort: Sort, selection: *const Selection) !void {
+    const pdbid = findAttribute("pdbid").?;
+    if (sort.terms.len != 0) {
+        try writer.writeAll("coalesce(r.score, 0) desc, ");
+        if (findAttribute("zmine.initial_release_date")) |release| {
+            if (available(release, selection)) {
+                try writer.writeAll("(");
+                try writeValues(writer, release, selection);
+                try writer.writeAll(") desc nulls last, ");
+            }
+        }
+        return writer.writeAll("b.pdbid asc");
+    }
+    if (sort.attribute != pdbid) {
+        try writer.writeAll("(");
+        try writeValues(writer, sort.attribute, selection);
+        try writer.print(") {s} nulls last, ", .{if (sort.descending) "desc" else "asc"});
+    }
+    try writer.print("b.pdbid {s}", .{if (sort.descending and sort.attribute == pdbid) "desc" else "asc"});
+}
 
 pub const Request = struct {
     sql: []const u8,
@@ -749,21 +832,39 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
             .string => |text| text,
             else => return .{ .refusal = .{ .message = "the sort attribute must be a string" } },
         };
-        const attribute = try resolve(allocator, name) orelse
-            return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
-        if (!attribute.single) return .{ .refusal = .{ .message = "an attribute with several values per entry cannot be sorted by", .subject = name } };
-        if (!available(attribute, selection))
-            return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
-        sort.attribute = attribute;
-        if (object.get("direction")) |direction| {
-            const text = switch (direction) {
-                .string => |text| text,
-                else => return .{ .refusal = .{ .message = "the sort direction must be asc or desc" } },
+        if (std.mem.eql(u8, name, "relevance")) {
+            const list = switch (object.get("terms") orelse return .{ .refusal = .{ .message = "a relevance sort needs terms" } }) {
+                .array => |array| array.items,
+                else => return .{ .refusal = .{ .message = "terms must be an array of words" } },
             };
-            if (std.mem.eql(u8, text, "desc")) {
-                sort.descending = true;
-            } else if (!std.mem.eql(u8, text, "asc")) {
-                return .{ .refusal = .{ .message = "the sort direction must be asc or desc", .subject = text } };
+            if (list.len == 0 or list.len > max_relevance_terms) return .{ .refusal = .{ .message = "a relevance sort takes 1 to 10 terms" } };
+            const terms = try allocator.alloc([]const u8, list.len);
+            for (list, terms) |item, *term| {
+                term.* = switch (item) {
+                    .string => |text| text,
+                    else => return .{ .refusal = .{ .message = "terms must be an array of words" } },
+                };
+                if (term.len == 0 or term.len > max_relevance_term_bytes or !std.unicode.utf8ValidateSlice(term.*))
+                    return .{ .refusal = .{ .message = "a term must be 1 to 100 bytes of text", .subject = term.* } };
+            }
+            sort.terms = terms;
+        } else {
+            const attribute = try resolve(allocator, name) orelse
+                return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+            if (!attribute.single) return .{ .refusal = .{ .message = "an attribute with several values per entry cannot be sorted by", .subject = name } };
+            if (!available(attribute, selection))
+                return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+            sort.attribute = attribute;
+            if (object.get("direction")) |direction| {
+                const text = switch (direction) {
+                    .string => |text| text,
+                    else => return .{ .refusal = .{ .message = "the sort direction must be asc or desc" } },
+                };
+                if (std.mem.eql(u8, text, "desc")) {
+                    sort.descending = true;
+                } else if (!std.mem.eql(u8, text, "asc")) {
+                    return .{ .refusal = .{ .message = "the sort direction must be asc or desc", .subject = text } };
+                }
             }
         }
     }
@@ -806,17 +907,11 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         const out = &text.writer;
         try out.writeAll("-- An entry search of zmine as SQL: one row per entry, in the current schema.\nselect b.pdbid");
         for (names.items[1..]) |name| try writeColumn(out, (try resolve(allocator, name)).?, selection);
-        try out.print("\nfrom zmine_block b\nwhere {s}\norder by ", .{builder.where.written()});
-        if (sort.attribute != findAttribute("pdbid").?) {
-            try out.writeAll("(");
-            try writeValues(out, sort.attribute, selection);
-            try out.print(") {s} nulls last, ", .{if (sort.descending) "desc" else "asc"});
-        }
-        try out.print("b.pdbid {s}\nlimit {d} offset {d};\n", .{
-            if (sort.descending and sort.attribute == findAttribute("pdbid").?) "desc" else "asc",
-            limit,
-            offset,
-        });
+        try out.writeAll("\nfrom zmine_block b");
+        try writeRelevanceJoin(allocator, out, sort, selection);
+        try out.print("\nwhere {s}\norder by ", .{builder.where.written()});
+        try writeOrder(out, sort, selection);
+        try out.print("\nlimit {d} offset {d};\n", .{ limit, offset });
         return .{ .request = .{ .sql = try inlineParams(allocator, text.written(), builder.params.items), .params = &.{}, .columns = names.items } };
     }
 
@@ -829,18 +924,11 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         \\    select b.pdbid from zmine_block b where {s}
         \\), page as (
         \\    select b.pdbid from hits b
-        \\    order by
     , .{builder.where.written()});
-    if (sort.attribute != findAttribute("pdbid").?) {
-        try writer.writeAll(" (");
-        try writeValues(writer, sort.attribute, selection);
-        try writer.print(") {s} nulls last,", .{if (sort.descending) "desc" else "asc"});
-    }
-    try writer.print(" b.pdbid {s}\n    offset {d} limit {d}\n)\n", .{
-        if (sort.descending and sort.attribute == findAttribute("pdbid").?) "desc" else "asc",
-        offset,
-        limit,
-    });
+    try writeRelevanceJoin(allocator, writer, sort, selection);
+    try writer.writeAll("\n    order by ");
+    try writeOrder(writer, sort, selection);
+    try writer.print("\n    offset {d} limit {d}\n)\n", .{ offset, limit });
     try writer.writeAll("select json_build_object('total', (select count(*) from hits), 'entries', coalesce((select json_agg(e) from (\n    select b.pdbid");
     try writeResultColumns(writer, selection);
     for (columns.items, 0..) |attribute, index| {
@@ -958,7 +1046,7 @@ fn aggregateSql(allocator: std.mem.Allocator, root: std.json.ObjectMap, selectio
         .text, .keyword => try writer.print(
             \\, 'distinct_values', (select count(distinct lower(v)) from vals),
             \\ 'buckets', (select coalesce(json_agg(json_build_object('value', x.v, 'count', x.n) order by x.n desc, x.v), '[]'::json) from (
-            \\    select max(v) as v, count(*) as n from vals group by lower(v) order by n desc, 1 limit {d}) x)
+            \\    select mode() within group (order by v) as v, count(*) as n from vals group by lower(v) order by n desc, 1 limit {d}) x)
         , .{top}),
     }
     try writer.writeAll(")::text");
@@ -1067,10 +1155,10 @@ fn writeFacets(allocator: std.mem.Allocator, writer: *std.Io.Writer, selection: 
             .bins => "f.v",
         });
         // Values differing only in case are counted together, as the search
-        // compares them, under the spelling with the most lower case.
+        // compares them, under their most common spelling.
         if (try valueSet(allocator, attribute, selection)) |set| {
             try writer.writeAll(switch (facet.kind) {
-                .values => "), '[]'::json) from (select max(q.v) as v, count(distinct q.pdbid) as n",
+                .values => "), '[]'::json) from (select mode() within group (order by q.v) as v, count(distinct q.pdbid) as n",
                 .year => "), '[]'::json) from (select extract(year from q.v)::int as v, count(distinct q.pdbid) as n",
                 .bins => "), '[]'::json) from (select width_bucket(q.v, array[" ++ resolution_bins ++ "]::double precision[]) as v, count(distinct q.pdbid) as n",
             });
@@ -1082,7 +1170,7 @@ fn writeFacets(allocator: std.mem.Allocator, writer: *std.Io.Writer, selection: 
             continue;
         }
         try writer.writeAll(switch (facet.kind) {
-            .values => "), '[]'::json) from (select max(q.v) as v, count(*) as n from hits b cross join lateral (select distinct on (lower(s.v)) ",
+            .values => "), '[]'::json) from (select mode() within group (order by q.v) as v, count(*) as n from hits b cross join lateral (select distinct on (lower(s.v)) ",
             else => "), '[]'::json) from (select q.v, count(*) as n from hits b cross join lateral (select distinct ",
         });
         try writer.writeAll(switch (facet.kind) {
@@ -1378,6 +1466,28 @@ test "a search as SQL to read and run" {
     try std.testing.expect(std.mem.indexOf(u8, sql, "$") == null);
 }
 
+test "a free-text search ranks by relevance" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const selection = defaultSelection();
+    const body =
+        \\{"query": {"type": "terminal", "attribute": "struct.title", "operator": "contains_phrase", "value": "it's"},
+        \\ "sort": {"attribute": "relevance", "terms": ["it's", "a.b"]}, "limit": 10}
+    ;
+    const page = (try build(arena.allocator(), body, &selection)).request.sql;
+    try std.testing.expect(std.mem.indexOf(u8, page, "select b.pdbid from hits b\n    left join (select t.pdbid, sum(t.score) as score from (select lower('it''s') as pdbid, 100 as score") != null);
+    // Words are matched literally: quotes doubled, regex and LIKE characters escaped.
+    try std.testing.expect(std.mem.indexOf(u8, page, "~* '\\mit''s' then 8 else 3 end") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page, "~* '\\ma\\.b'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page, "ilike '%it''s%' group by q.pdbid") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page, ") r on r.pdbid = b.pdbid\n    order by coalesce(r.score, 0) desc, (") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page, "desc nulls last, b.pdbid asc\n    offset 0 limit 10") != null);
+
+    const text = (try buildFor(arena.allocator(), body, &selection, .sql_text)).request.sql;
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nfrom zmine_block b\n    left join (select t.pdbid") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "order by coalesce(r.score, 0) desc") != null);
+}
+
 test "values that a set cannot hold stay a lookup per entry" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1437,6 +1547,9 @@ test "bad queries are refused with a reason" {
         .{ .body = "{\"query\": {\"type\": \"group\", \"logical_operator\": \"and\", \"nodes\": []}}", .message = "a group must have at least one node" },
         .{ .body = "{\"limit\": 101}", .message = "limit must be an integer from 0 to 100" },
         .{ .body = "{\"sort\": {\"attribute\": \"exptl.method\"}}", .message = "an attribute with several values per entry cannot be sorted by" },
+        .{ .body = "{\"sort\": {\"attribute\": \"relevance\"}}", .message = "a relevance sort needs terms" },
+        .{ .body = "{\"sort\": {\"attribute\": \"relevance\", \"terms\": []}}", .message = "a relevance sort takes 1 to 10 terms" },
+        .{ .body = "{\"sort\": {\"attribute\": \"relevance\", \"terms\": [\"\"]}}", .message = "a term must be 1 to 100 bytes of text" },
         .{ .body = "{\"query\": {\"type\": \"terminal\", \"attribute\": \"pdbid\", \"operator\": \"exists\", \"value\": \"1abc\"}}", .message = "exists takes no value" },
     };
     for (cases) |case| {

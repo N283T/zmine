@@ -204,8 +204,8 @@ function dedupe(organisms) {
 
 function organismLinks(list) {
   return joined(list.map((o) => present(o.taxonomy_id)
-    ? external(`https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=${encodeURIComponent(o.taxonomy_id)}`, o.name)
-    : h("span", {}, o.name)));
+    ? external(`https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=${encodeURIComponent(o.taxonomy_id)}`, organismName(o.name))
+    : h("span", {}, organismName(o.name))));
 }
 
 function isPolymer(t) {
@@ -281,7 +281,7 @@ function entryHeader(e, c) {
       facts([
         ["PDB DOI", present(entry.doi) ? external("https://doi.org/" + entry.doi, entry.doi) : null],
         ["Classification", present(classification)
-          ? h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("struct_keywords.pdbx_keywords", classification); } }, classification)
+          ? h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("struct_keywords.pdbx_keywords", classification); } }, titleCase(classification))
           : null],
         ["Organism(s)", organisms.length ? organismLinks(organisms) : null],
         ["Expression System", hosts.length ? organismLinks(hosts) : null],
@@ -309,7 +309,7 @@ function snapshot(e) {
   const o = e.overview || {};
   const methods = x.methods || o["exptl.method"] || [];
   const refine = x.refine || [];
-  const rows = [["Method", methods.length ? methods.join(", ") : null]];
+  const rows = [["Method", methods.length ? methods.map(titleCase).join(", ") : null]];
   const xray = refine.find((r) => /X-RAY|NEUTRON|ELECTRON CRYSTALLOGRAPHY|FIBER|POWDER/i.test(r.method || "")) || null;
   const em = (x.em_reconstruction || [])[0];
   if (xray) {
@@ -565,7 +565,7 @@ function sequenceTab(e, c) {
       h("button", { type: "button", onclick: () => copyText(all, "every sequence as FASTA") }, "Copy all as FASTA"),
       h("button", { type: "button", onclick: () => saveBlob(new Blob([all], { type: "text/plain" }), `${e.pdbid.toUpperCase()}.fasta`) }, "FASTA file of all")),
     polymers.map((t) => section(`Entity ${t.id}: ${t.description || polymerKind(t)}`,
-      h("p", { class: "muted small" }, [polymerKind(t), `Chains ${t.chains.join(", ")}`, t.organisms.map((o) => o.name).join(", ")].filter(present).join(" · ")),
+      h("p", { class: "muted small" }, [polymerKind(t), `Chains ${t.chains.join(", ")}`, t.organisms.map((o) => organismName(o.name)).join(", ")].filter(present).join(" · ")),
       sequenceViewer(e, t))),
   ];
 }

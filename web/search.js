@@ -76,6 +76,7 @@ function describe(name) {
 // ---- State in the URL --------------------------------------------------------
 
 const sortOptions = [
+  ["relevance", "Relevance", "struct.title", "desc"],
   ["newest", "Newest release", "zmine.initial_release_date", "desc"],
   ["oldest", "Oldest release", "zmine.initial_release_date", "asc"],
   ["resolution", "Best resolution", "zmine.resolution", "asc"],
@@ -85,7 +86,8 @@ const sortOptions = [
 const defaultColumns = ["struct.title", "exptl.method", "zmine.resolution", "zmine.initial_release_date", "zmine.organism"];
 
 // state: {page: "search" | "advanced", text, refinements, advanced, sort, offset, view, columns}
-// `sort` is a key of sortOptions or "attribute:asc|desc".
+// `sort` is a key of sortOptions or "attribute:asc|desc"; empty is the
+// default: relevance for a free-text search, otherwise the setting.
 function searchHash(state) {
   const params = new URLSearchParams();
   if (state.text) params.set("q", state.text);
@@ -93,7 +95,7 @@ function searchHash(state) {
     params.set("f", JSON.stringify(state.refinements.map((r) => [r.kind, r.attribute, r.value])));
   }
   if (state.advanced && state.advanced.rows.some(rowUsed)) params.set("a", JSON.stringify(state.advanced));
-  if (state.sort && state.sort !== setting("sort")) params.set("sort", state.sort);
+  if (state.sort && state.sort !== defaultSort(state)) params.set("sort", state.sort);
   if (state.offset) params.set("page", String(Math.floor(state.offset / pageSize) + 1));
   if (state.view && state.view !== setting("view")) params.set("view", state.view);
   if (state.columns && state.columns.join() !== defaultColumns.join()) params.set("cols", state.columns.join(","));
@@ -110,13 +112,13 @@ function parseState(params, page) {
   };
   const refinements = json("f", []).filter(Array.isArray).map(([kind, attribute, value]) => ({ kind, attribute, value: String(value) }));
   const advanced = json("a", null);
-  const sort = params.get("sort") || setting("sort") || "newest";
+  const sort = params.get("sort") || "";
   return {
     page,
     text: params.get("q") || "",
     refinements,
     advanced: advanced && Array.isArray(advanced.rows) ? advanced : null,
-    sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "newest",
+    sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "",
     offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
     view: ["table", "chart"].includes(params.get("view") || setting("view")) ? (params.get("view") || setting("view")) : "cards",
     chart: params.get("chart") || "",
@@ -126,9 +128,22 @@ function parseState(params, page) {
   };
 }
 
+function defaultSort(state) {
+  return state.text && words(state.text).length ? "relevance" : (setting("sort") || "newest");
+}
+
+// The sort in effect: the chosen one, or the default. Relevance needs words
+// to rank by; without them it is the newest first.
+function currentSort(state) {
+  const sort = state.sort || defaultSort(state);
+  return sort === "relevance" && !(state.text && words(state.text).length) ? "newest" : sort;
+}
+
 function sortOf(state) {
-  const named = sortOptions.find(([key]) => key === state.sort);
-  const [attribute, direction] = named ? [named[2], named[3]] : state.sort.split(":");
+  const sort = currentSort(state);
+  if (sort === "relevance") return { attribute: "relevance", direction: "desc", terms: words(state.text) };
+  const named = sortOptions.find(([key]) => key === sort);
+  const [attribute, direction] = named ? [named[2], named[3]] : sort.split(":");
   return isAvailable(attribute) ? { attribute, direction } : { attribute: "pdbid", direction: "asc" };
 }
 
@@ -180,14 +195,32 @@ function binLabel(i) {
 const facetPanels = [
   { attribute: "exptl.method", title: "Experimental Method", kind: "is", label: titleCase },
   { attribute: "zmine.resolution", title: "Resolution", kind: "bin", label: binLabel },
-  { attribute: "zmine.organism", title: "Organism", kind: "is", label: (v) => v },
+  { attribute: "zmine.organism", title: "Organism", kind: "is", label: organismName },
   { attribute: "entity_poly.type", title: "Polymer Type", kind: "is", label: (v) => polymerTypes[String(v).toLowerCase()] || v },
   { attribute: "struct_keywords.pdbx_keywords", title: "Classification", kind: "is", label: titleCase },
   { attribute: "zmine.initial_release_date", title: "Release Year", kind: "year", label: (v) => String(v) },
 ];
 
+// Words that stay in capitals when a value written in capitals is shown in
+// title case: "SOLUTION NMR" is "Solution NMR", not "Solution Nmr".
+const keptCapitals = new Set(["NMR", "DNA", "RNA", "TRNA", "MRNA", "RRNA", "ATP", "ADP", "GTP", "NAD", "NADP", "FAD", "HIV", "SARS", "MHC", "ABC", "II", "III", "IV", "ATPASE", "GTPASE"]);
+const keptSpellings = { TRNA: "tRNA", MRNA: "mRNA", RRNA: "rRNA", ATPASE: "ATPase", GTPASE: "GTPase" };
+
+// An organism written all in capitals, as older entries have it, in the
+// usual spelling: "ESCHERICHIA COLI" is "Escherichia coli". Mixed case is
+// kept as written.
+function organismName(v) {
+  const t = String(v);
+  return /[a-z]/.test(t) ? t : t.charAt(0) + t.slice(1).toLowerCase();
+}
+
 function titleCase(v) {
-  return String(v).toLowerCase().replace(/(^|[\s(/-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+  return String(v).toLowerCase()
+    .replace(/(^|[\s(/-])([a-z])/g, (_, a, b) => a + b.toUpperCase())
+    .replace(/[A-Za-z]+/g, (word) => {
+      const upper = word.toUpperCase();
+      return keptCapitals.has(upper) ? (keptSpellings[upper] || upper) : word;
+    });
 }
 
 function refinementLabel(r) {
@@ -610,7 +643,8 @@ async function runSearch(state, go, resultsBox, facetsBox) {
     h("button", { disabled: state.offset === 0, onclick: () => go({ ...state, offset: state.offset - pageSize }) }, "Previous"),
     h("span", {}, `Page ${Math.floor(state.offset / pageSize) + 1} of ${pages.toLocaleString()}`),
     h("button", { disabled: last >= data.total, onclick: () => go({ ...state, offset: state.offset + pageSize }) }, "Next"));
-  const named = sortOptions.some(([key]) => key === state.sort);
+  const sort = currentSort(state);
+  const named = sortOptions.some(([key]) => key === sort);
   const missingBox = h("div", {});
   const chartBox = h("div", {});
   if (state.page === "advanced") missingIds(state, missingBox);
@@ -623,8 +657,9 @@ async function runSearch(state, go, resultsBox, facetsBox) {
       h("span", { class: "spacer" }),
       h("label", { class: "muted small" }, "Sort by ",
         h("select", { onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
-          named ? null : h("option", { value: state.sort, selected: true }, sortLabel(state.sort)),
-          sortOptions.filter(([, , a]) => isAvailable(a)).map(([key, label]) => h("option", { value: key, selected: key === state.sort }, label)))),
+          named ? null : h("option", { value: sort, selected: true }, sortLabel(sort)),
+          sortOptions.filter(([key, , a]) => isAvailable(a) && (key !== "relevance" || words(state.text).length))
+            .map(([key, label]) => h("option", { value: key, selected: key === sort }, label)))),
       h("button", {
         type: "button", class: "link small", title: "The SQL of this search, in the SQL console",
         onclick: async () => {
@@ -794,7 +829,7 @@ function resultCard(e, state) {
     facts([
       ["Released", e["zmine.initial_release_date"]],
       ["Method", [method, resolution].filter(present).join(" · ")],
-      ["Organism", organisms.slice(0, 3).join(", ") + (organisms.length > 3 ? ` and ${organisms.length - 3} more` : "")],
+      ["Organism", organisms.slice(0, 3).map(organismName).join(", ") + (organisms.length > 3 ? ` and ${organisms.length - 3} more` : "")],
       ["Macromolecule", molecules.slice(0, 3).join("; ") + (molecules.length > 3 ? ` and ${molecules.length - 3} more` : "")],
       ["Ligands", ligands.length ? joined(ligands.slice(0, 12).map((c) => compoundCell(c))) : null],
     ], true),

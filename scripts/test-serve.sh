@@ -132,6 +132,17 @@ expected=$(q "select string_agg(pdbid, ',') from (select pdbid from $schema.pdbx
 [[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
 has '"total":5'
 
+# A relevance sort ranks the entry a word names first, then the entries
+# whose title holds a word, then the rest; words are taken literally.
+[[ $(post /api/entries/search '{"sort": {"attribute": "relevance", "terms": ["5pti", "it'"'"'s", "a.b(%"]}, "limit": 1}') == 200 ]] || fail
+has '"total":5'
+has '"entries":[{"pdbid":"5pti"'
+expected=$(q "select string_agg(pdbid, ',' order by pdbid) from $schema.struct where title ~* '\\mubiquitin'")
+[[ -n $expected ]] || fail
+[[ $(post /api/entries/search '{"sort": {"attribute": "relevance", "terms": ["ubiquitin"]}, "limit": 5}') == 200 ]] || fail
+[[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | head -n $(tr ',' '\n' <<<"$expected" | wc -l) | sort | paste -sd, -) == "$expected" ]] || fail
+[[ $(post /api/entries/search '{"sort": {"attribute": "relevance", "terms": []}}') == 400 ]] || fail
+
 # The attributes of the free-text search, and the counts beside results.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.organism", "operator": "exact_match", "value": "homo sapiens"}}') == 200 ]] || fail
 has '"pdbid":"4hhb"'
