@@ -347,6 +347,21 @@ Each condition is an `exists` subquery on the attribute's table, keyed by
 `pdbid`, so no new index or schema change was needed. The speed on a
 full-mirror database is in "Observations" below.
 
+### Library
+
+Saved searches, table templates, and the search history are the
+viewer's own, kept in the browser (`localStorage`, decided with the owner on
+2026-12-01) so that the server stays read-only and needs no accounts:
+
+- **Saved searches:** the Saved menu beside results names and saves the
+  search (its URL, which holds the whole search) and opens recent ones.
+- **Table templates:** the Columns menu saves the table's columns under a
+  name and applies a saved set.
+- **History:** every search run, the last 200, newest first.
+- **Library page** (`#/library`): all three, with rename, delete, "As SQL"
+  for a saved search, and export to and import from a JSON file, the way to
+  keep them or pass them to a colleague. Importing adds to what is there.
+
 ### Categories
 
 `#/categories` lists the categories the database loaded with the

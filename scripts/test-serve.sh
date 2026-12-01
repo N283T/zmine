@@ -74,6 +74,7 @@ has '<script src="/app.js"></script>'
 [[ $(get /app.js) == 200 ]] || fail
 [[ $(get /search.js) == 200 ]] || fail
 [[ $(get /categories.js) == 200 ]] || fail
+[[ $(get /library.js) == 200 ]] || fail
 [[ $(get /assets/v1/fonts/ChakraPetch-600.ttf) == 200 ]] || fail
 [[ $(get /assets/v1/brand/zmine-on-dark.svg) == 200 ]] || fail
 has 'aria-label="zmine"'
