@@ -16,6 +16,7 @@ const zmine = @import("zmine");
 const web = @import("web");
 const build_options = @import("build_options");
 const search = @import("serve/search.zig");
+const entry_page = @import("serve/entry.zig");
 const sql_console = @import("serve/sql.zig");
 const compound = @import("serve/compound.zig");
 const depict = @import("serve/depict.zig");
@@ -336,15 +337,19 @@ fn entrySqlAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const
     try search.writeResultColumns(writer, selection);
     try writer.writeAll(
         \\
-        \\    ) o),
+        \\    ) o)
+    );
+    try entry_page.writeGroups(writer, selection);
+    try writer.writeAll(
+        \\,
         \\    'atom_site', (select to_jsonb(x) - 'pdbid' from zmine_atom_site_summary x where x.pdbid = b.pdbid),
         \\    'elements', (select coalesce(json_agg(json_build_object('type_symbol', x.type_symbol, 'atom_count', x.atom_count) order by x.type_symbol), '[]'::json)
         \\        from zmine_atom_site_element x where x.pdbid = b.pdbid),
-        \\    'entities', (select coalesce(json_agg(to_jsonb(x) - 'pdbid' order by length(x.entity_id), x.entity_id), '[]'::json)
+        \\    'entity_summary', (select coalesce(json_agg(to_jsonb(x) - 'pdbid' order by length(x.entity_id), x.entity_id), '[]'::json)
         \\        from zmine_entity_summary x where x.pdbid = b.pdbid),
         \\    'chains', (select coalesce(json_agg(to_jsonb(x) - 'pdbid' order by length(x.label_asym_id), x.label_asym_id), '[]'::json)
         \\        from zmine_chain_summary x where x.pdbid = b.pdbid),
-        \\    'assemblies', (select coalesce(json_agg(
+        \\    'assembly_summary', (select coalesce(json_agg(
         \\            to_jsonb(x) - 'pdbid' || jsonb_build_object('entities', (
         \\                select coalesce(jsonb_agg(jsonb_build_object('entity_id', e.entity_id, 'copy_count', e.copy_count)
         \\                    order by length(e.entity_id), e.entity_id), '[]'::jsonb)
@@ -1205,6 +1210,7 @@ test "identifiers and query integers" {
 
 test {
     _ = search;
+    _ = entry_page;
     _ = sql_console;
     _ = compound;
     _ = depict;

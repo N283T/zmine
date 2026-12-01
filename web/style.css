@@ -106,6 +106,7 @@ td.id { font-family: var(--mono); white-space: nowrap; }
 @media (max-width: 640px) {
   .builder .row select.attr { min-width: 0; flex: 1 1 100%; }
   .quick input { width: 100px; }
+  .info { display: none; }
 }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .card {
@@ -142,3 +143,52 @@ td.id { font-family: var(--mono); white-space: nowrap; }
 details > summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .viewer { position: relative; width: 100%; height: 520px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 @media (max-width: 640px) { .viewer { height: 380px; } }
+/* Entry pages, after the layout of RCSB PDB structure pages. */
+.small { font-size: 12px; }
+a.external::after { content: "↗"; font-size: 10px; margin-left: 2px; color: var(--muted); }
+.entry-head { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; margin: 4px 0 12px; }
+.entry-id { display: flex; gap: 10px; align-items: baseline; font-size: 22px; font-weight: 700; }
+.entry-title { font-size: 17px; font-weight: 600; margin: 2px 0 10px; line-height: 1.35; }
+.entry-side { display: flex; flex-direction: column; gap: 10px; }
+.entry-side h3, .entry-section h3 { font-size: 13px; margin: 0 0 8px; }
+.entry-section h3 { margin: 14px 0 6px; color: var(--muted); }
+.entry-links { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; }
+.facts dt { color: var(--muted); font-weight: 600; font-size: 12px; padding-top: 1px; }
+.facts dd { margin: 0; word-break: break-word; }
+.facts.wide { grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 8px 0 4px; overflow-x: auto; }
+.tabs a { padding: 8px 14px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs a:hover { text-decoration: none; color: var(--text); }
+.tabs a.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.entry-section { margin: 18px 0 8px; }
+.entry-section > h2 { font-size: 16px; margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.entry-table td { font-size: 13px; }
+.molecule { font-weight: 600; }
+.content-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-bottom: 4px; }
+details.sequence > summary { margin: 2px 0; font-size: 12px; }
+pre.seq { font: 12px/1.5 var(--mono); margin: 4px 0; white-space: pre; overflow-x: auto; }
+.citation p { margin: 2px 0; }
+.citation-title { font-weight: 600; }
+.ligand-image { width: 120px; }
+.ligand-image .structure { aspect-ratio: 4 / 3; }
+.assemblies { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.viewer-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 120px; border: 1px dashed var(--line); border-radius: 8px; }
+.snapshot .facts dd { font-weight: 600; }
+.slider-scale { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.slider-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px; align-items: center; margin: 5px 0; font-size: 12px; }
+.slider-track { position: relative; height: 12px; border-radius: 3px; background: linear-gradient(to right, #d7301f, #fc8d59, #fee08b, #d9ef8b, #91bfdb, #4575b4); }
+.slider-track .mark { position: absolute; top: -3px; width: 8px; height: 18px; margin-left: -4px; border-radius: 2px; }
+.mark { display: inline-block; width: 8px; height: 12px; border-radius: 2px; vertical-align: -1px; box-sizing: border-box; }
+.legend-chip { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 16px; border-radius: 3px; background: #b8b8bc; vertical-align: -3px; }
+.mark.all { background: #1d1d1f; border: 1px solid #fff; }
+.mark.similar { background: #fff; border: 2px solid #1d1d1f; }
+.slider-legend { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+@media (max-width: 860px) {
+  .entry-head { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .slider-row { grid-template-columns: 110px minmax(0, 1fr); }
+  .facts, .facts.wide { grid-template-columns: 1fr; }
+  .facts dd { margin-bottom: 4px; }
+}

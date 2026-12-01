@@ -34,7 +34,9 @@ Decided with the owner on 2026-11-29:
 1. **Users.** Members of one laboratory, in a browser, against a zmine
    database on a lab server. Running it on one's own machine is the same
    program bound to `127.0.0.1`. A public service in the manner of PDBj Mine
-   is not a goal.
+   is not a goal. zmine is for any lab to run for its own members, most of
+   whom are structural biologists rather than informatics people and know
+   RCSB PDB (clarified by the owner on 2026-12-01).
 2. **Architecture.** A new subcommand, `zmine serve`, in Zig: an HTTP/JSON
    API over PostgreSQL plus the static front end, served from the same
    binary. No second language runtime is added to run it.
@@ -49,6 +51,19 @@ Decided with the owner on 2026-11-29:
    is the network's (lab LAN, VPN) or a reverse proxy's.
 7. **3D view.** The entry page embeds Mol* and shows the file the entry was
    loaded from.
+
+Decided with the owner on 2026-12-01, after trying the first version:
+
+8. **Pages present the science, not the tables.** The first version showed
+   the database's tables as they are, which left its users with no idea
+   what to look at. Pages follow the layout of RCSB PDB's, which most users
+   know, as far as the loaded data allows; the tables stay one tab away for
+   those who want them.
+9. **English**, as RCSB's pages are.
+10. **External links** to RCSB PDB, PDBj, PDBe, UniProt, NCBI Taxonomy,
+    PubMed, DOI, EMDB, BMRB, and the wwPDB validation report are shown. They
+    are links only: the server makes no request outside.
+11. **No structure thumbnails** for now; zmine has no images to show.
 
 ## Consequences of decisions 4 and 6 together
 
@@ -125,17 +140,57 @@ schema.
   on 2026-11-29): conditions on attributes, combined with all or any, each
   negatable; see "Entry search" below. The result is a paged, sortable
   table of PDB ID, title, method, resolution, and initial release date.
-- The entry page shows the summaries (`zmine_atom_site_summary`,
-  `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`,
-  and the views over category tables that exist), the block's provenance
-  (`zmine_block_source`, the run that loaded it, its warnings), and a list
-  of the selected categories that have rows for the entry; each opens as a
-  table.
+- The entry page is laid out after RCSB PDB's structure page (see "Entry
+  page" below).
 - Mol* shows the source file (see "Structure files").
 
 A PDB ID typed in the header opens its entry page directly. Each category
 page lists the key columns first and hides columns with no value in any
 row unless asked.
+
+### Entry page
+
+A header and four tabs, after RCSB PDB's structure page:
+
+- **Header:** PDB ID, title, PDB DOI, classification, organisms,
+  expression systems, whether any polymer has a mutation, deposition and
+  release dates, deposition authors, and funding; links to the mmCIF file
+  and the entry at RCSB PDB, PDBj, and PDBe. Beside it, the experimental
+  data snapshot (method; resolution and R-values for crystallography;
+  resolution, aggregation state, and reconstruction method for EM;
+  conformers for NMR) and the wwPDB validation slider: per metric, the
+  entry's percentile rank among all entries and among entries of similar
+  resolution, from `pdbx_vrpt_percentile_*`, with a link to the full report
+  PDF at wwPDB.
+- **Structure Summary:** the Mol* view, the primary citation (others
+  folded), macromolecules grouped by polymer type (molecule, chains,
+  length, organism, gene, UniProt, mutation, EC; the sequence folded) under
+  RCSB's "macromolecule content" figures, oligosaccharides, ligands (water
+  left out; drawn when a chem schema is configured), modified residues,
+  BIRD molecules, biological assemblies with their stoichiometry, and
+  related entries.
+- **Experiment:** per method, refinement, crystal and crystallization, data
+  collection and processing, EM sample, reconstruction, imaging, and
+  vitrification, NMR ensemble, experiments, and spectrometers, software,
+  starting models, and the validation report's figures.
+- **Versions:** the revision history with each revision's changes.
+- **All Data:** zmine's summaries and every category with rows, each a
+  table, as the first version showed them.
+
+The figures RCSB derives are derived the same way here: total structure
+weight is the sum of entity formula weight times count, water left out;
+the modeled residue count sums the polymer chains of
+`zmine_chain_summary`; the deposited residue count is sequence length times
+chains per polymer entity; stoichiometry letters go to polymer entities by
+copy number, then entity ID (`A2B2`).
+
+`GET /api/entries/{pdbid}` returns the page's data in four groups,
+`entry`, `experiment`, `molecules`, and `validation`, besides the overview,
+summaries, and provenance. Each field reads named columns of one or a few
+categories (`src/serve/entry.zig`). A field whose categories are not all
+selected is `null`, so that the page can say "not loaded" rather than
+"none"; a selected category without rows gives `[]`. Sections whose data
+is missing are left out of the page.
 
 ### Entry search
 
@@ -319,7 +374,7 @@ later phase are not implemented.
 | `GET /api/info` | zmine version, schema, schema version, layout, loaded categories, entry count |
 | `GET /api/attributes` | the search attributes, their kinds and operators, and whether they are available |
 | `POST /api/entries/search` | search, paged (see "Entry search") |
-| `GET /api/entries/{pdbid}` | overview, summaries, provenance, warning count, and the categories with rows |
+| `GET /api/entries/{pdbid}` | the entry page's data (see "Entry page"), overview, summaries, provenance, warning count, and the categories with rows |
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` | the source file, gzip as stored with `Content-Encoding` |
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
@@ -369,6 +424,9 @@ become columns of an entry-level table.
    `zmine sync` needed no `--progress`.
 5. Done: `/api/entries/{pdbid}/file` and the vendored Mol* on the entry
    page.
+
+After the owner tried the first version (2026-12-01), the pages are being
+reworked after RCSB PDB's, entry page first (done).
 
 Each phase ships with integration tests against the ephemeral PostgreSQL
 (`pixi run test-integration`) that call the API over HTTP. Front-end

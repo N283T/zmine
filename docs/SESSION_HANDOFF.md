@@ -310,7 +310,12 @@ decided.
    done too, and phase 4, the operations page with a sync job that the
    page starts and a sync lock (`zmine sync` refuses while another runs).
    Phase 5, the entry's source file and the vendored Mol* viewer, completes
-   the first version. What comes next is the owner's review of it.
+   the first version. The owner's review (2026-12-01): it showed the
+   database rather than the science, which leaves non-informatics users
+   lost, so the pages are being reworked after RCSB PDB's. The entry page
+   is done (header, snapshot, validation slider, and Structure Summary,
+   Experiment, Versions, and All Data tabs; `GUI.md`, "Entry page"); the
+   search and its results are next.
 
 Deliberately not next, with the reason:
 
