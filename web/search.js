@@ -709,6 +709,25 @@ function columnsMenu(state, go) {
     h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns], hidden: [] }) }, "Reset to the default columns")));
 }
 
+// A wide table in a frame that scrolls both ways, with a horizontal scroll
+// bar of its own that sticks to the bottom of the window while the table is
+// in view: the frame's own bar is at the frame's bottom, often below the
+// window, and macOS hides scroll bars until one scrolls.
+function framed(table) {
+  const frame = h("div", { class: "table-frame" }, table);
+  const inner = h("div", { class: "hscroll-inner" });
+  const bar = h("div", { class: "hscroll", "aria-hidden": "true" }, inner);
+  bar.addEventListener("scroll", () => { if (frame.scrollLeft !== bar.scrollLeft) frame.scrollLeft = bar.scrollLeft; });
+  frame.addEventListener("scroll", () => { if (bar.scrollLeft !== frame.scrollLeft) bar.scrollLeft = frame.scrollLeft; });
+  const fit = () => {
+    inner.style.width = frame.scrollWidth + "px";
+    bar.hidden = frame.scrollWidth <= frame.clientWidth + 1;
+  };
+  requestAnimationFrame(fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(frame);
+  return h("div", { class: "table-wrap" }, frame, bar);
+}
+
 // Results as a table: PDB ID and the columns of the Columns menu. A column
 // of one value per entry sorts by clicking its heading. The table scrolls
 // inside a frame of the window's height, so that its horizontal scroll bar
@@ -738,7 +757,7 @@ function entriesTable(state, entries, go) {
       columnsMenu(state, go),
       searchedAttributes(state).length ? h("span", { class: "muted small" }, h("span", { class: "searched-key" }), " searched on") : null,
       dropped.length ? h("span", { class: "muted small" }, `${dropped.length} more ${dropped.length === 1 ? "column" : "columns"} not shown (at most ${maxExtraColumns} beyond the standard ones): ${dropped.map(attributeLabel).join(", ")}`) : null),
-    h("div", { class: "table-frame" }, h("table", { class: "results-table" },
+    framed(h("table", { class: "results-table" },
       h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
       h("tbody", {}, entries.map((e) => h("tr", {},
         h("td", { class: "id" }, entryLink(e.pdbid)),
