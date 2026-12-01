@@ -364,6 +364,10 @@ dl.searched { border-left: 3px solid color-mix(in srgb, var(--accent) 45%, trans
 button.primary, .chip, .tag, .badge, .facets-toggle, .view-toggle, .search-input, .sql-editor {
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
+/* A clip cuts everything inside it, so a tile lifts its clip while a picker,
+   menu, or "?" explanation is open in it; otherwise the popover is cut off. */
+:is(.panel, .stat, .card, .snapshot):has(.picker, details[open] > .menu-panel, details[open] > .columns-panel,
+  .help-wrap:hover, .help-wrap.open, .help:focus-visible) { clip-path: none; }
 .chip, .tag, .badge, .facets-toggle { --cut: 5px; }
 button.primary { font: 700 0.8125rem var(--display); letter-spacing: .12em; text-transform: uppercase; padding: 7px 16px; }
 button.primary:hover:not(:disabled) { filter: brightness(1.1); }
