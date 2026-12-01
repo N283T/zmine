@@ -243,6 +243,12 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   fixed; its horizontal scroll bar is a separate bar stuck to the bottom of
   the window while the table is in view, drawn so that macOS does not hide
   it.
+- **The SQL of a search** is shown: "View SQL" on any results opens it in
+  the SQL console, and the advanced search switches between the builder
+  and its SQL, which can be changed and run in place (changes do not go back
+  to the builder). `POST /api/entries/sql` takes a search body and returns
+  `{"sql": ...}`: one row per entry with the requested columns, one
+  condition per line, and the values written in as quoted literals.
 - **Advanced Search is its own page** (`#/advanced`, decided with the owner
   on 2026-12-01), as RCSB's query builder is: conditions on any item of the
   loaded categories, combined with all or any, each negatable, with the same

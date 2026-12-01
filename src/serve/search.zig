@@ -376,8 +376,9 @@ pub const Request = struct {
 
 pub const ExportFormat = enum { csv, tsv };
 
-/// What a request is for: a page of results, or every hit as a file.
-pub const Mode = enum { page, export_rows };
+/// What a request is for: a page of results, every hit as a file, or the
+/// SQL of a page for people to read and run, with the values written in.
+pub const Mode = enum { page, export_rows, sql_text };
 
 /// The most rows an export returns.
 pub const max_export = 50_000;
@@ -458,12 +459,18 @@ const Builder = struct {
             else => return self.refuse("nodes must be an array", null),
         };
         if (nodes.len == 0) return self.refuse("a group must have at least one node", null);
+        // One condition per line, indented by depth, so that the SQL shown
+        // to people reads as the tree it came from.
         const writer = &self.where.writer;
         try writer.writeByte('(');
         for (nodes, 0..) |child, index| {
-            if (index != 0) try writer.writeAll(joiner);
+            try writer.writeByte('\n');
+            try writer.splatByteAll(' ', 4 * depth);
+            if (index != 0) try writer.writeAll(joiner[1..]);
             try self.node(child, depth + 1);
         }
+        try writer.writeByte('\n');
+        try writer.splatByteAll(' ', 4 * (depth - 1));
         try writer.writeByte(')');
     }
 
@@ -627,6 +634,8 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
             return .{ .refusal = .{ .message = "limit must be an integer from 0 to 100" } },
         .export_rows => integerMember(root, "limit", max_export, max_export) orelse
             return .{ .refusal = .{ .message = "limit must be an integer from 0 to 50000" } },
+        .sql_text => integerMember(root, "limit", default_limit, max_export) orelse
+            return .{ .refusal = .{ .message = "limit must be an integer from 0 to 50000" } },
     };
     var format: ExportFormat = .csv;
     if (root.get("format")) |value| {
@@ -700,6 +709,25 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         } else try names.append(allocator, attribute.name);
     }
 
+    if (mode == .sql_text) {
+        var text: std.Io.Writer.Allocating = .init(allocator);
+        const out = &text.writer;
+        try out.writeAll("-- An entry search of zmine as SQL: one row per entry, in the current schema.\nselect b.pdbid");
+        for (names.items[1..]) |name| try writeColumn(out, (try resolve(allocator, name)).?, selection);
+        try out.print("\nfrom zmine_block b\nwhere {s}\norder by ", .{builder.where.written()});
+        if (sort.attribute != findAttribute("pdbid").?) {
+            try out.writeAll("(");
+            try writeValues(out, sort.attribute, selection);
+            try out.print(") {s} nulls last, ", .{if (sort.descending) "desc" else "asc"});
+        }
+        try out.print("b.pdbid {s}\nlimit {d} offset {d};\n", .{
+            if (sort.descending and sort.attribute == findAttribute("pdbid").?) "desc" else "asc",
+            limit,
+            offset,
+        });
+        return .{ .request = .{ .sql = try inlineParams(allocator, text.written(), builder.params.items), .params = &.{}, .columns = names.items } };
+    }
+
     var sql: std.Io.Writer.Allocating = .init(allocator);
     const writer = &sql.writer;
     try writer.print(
@@ -732,6 +760,30 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
     if (want_facets) try writeFacets(writer, selection);
     try writer.writeAll(")::text");
     return .{ .request = .{ .sql = sql.written(), .params = builder.params.items, .columns = names.items, .format = format } };
+}
+
+/// The SQL with each `$N` replaced by its value as a quoted literal.
+fn inlineParams(allocator: std.mem.Allocator, sql: []const u8, params: []const []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    var index: usize = 0;
+    while (index < sql.len) {
+        if (sql[index] == '$' and index + 1 < sql.len and std.ascii.isDigit(sql[index + 1])) {
+            var end = index + 1;
+            while (end < sql.len and std.ascii.isDigit(sql[end])) end += 1;
+            const number = try std.fmt.parseInt(usize, sql[index + 1 .. end], 10);
+            try out.writer.writeByte('\'');
+            for (params[number - 1]) |byte| {
+                if (byte == '\'') try out.writer.writeByte('\'');
+                try out.writer.writeByte(byte);
+            }
+            try out.writer.writeByte('\'');
+            index = end;
+        } else {
+            try out.writer.writeByte(sql[index]);
+            index += 1;
+        }
+    }
+    return out.written();
 }
 
 /// Write the entries of a search answer (`{"entries": [...]}`) as CSV or
@@ -1083,6 +1135,26 @@ test "an export writes every row as CSV or TSV" {
     var tsv: std.Io.Writer.Allocating = .init(allocator);
     try writeExport(allocator, &tsv.writer, answer, request.columns, .tsv);
     try std.testing.expectEqualStrings("pdbid\tstruct.title\texptl.method\n1abc\tA, \"quoted\" title\tX; Y\n2def\t\t\n", tsv.written());
+}
+
+test "a search as SQL to read and run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const selection = defaultSelection();
+    const result = try buildFor(arena.allocator(),
+        \\{"query": {"type": "group", "logical_operator": "and", "nodes": [
+        \\  {"type": "terminal", "attribute": "struct.title", "operator": "contains_phrase", "value": "it's"},
+        \\  {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "2"}]},
+        \\ "columns": ["struct.title"], "facets": true, "limit": 10}
+    , &selection, .sql_text);
+    const sql = result.request.sql;
+    try std.testing.expect(std.mem.startsWith(u8, sql, "-- An entry search of zmine as SQL"));
+    try std.testing.expect(std.mem.indexOf(u8, sql, "q.v ilike '%it''s%'::text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "q.v < '2'::text::double precision") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "\n    and exists") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "as \"struct.title\"\nfrom zmine_block b\nwhere (") != null);
+    try std.testing.expect(std.mem.endsWith(u8, sql, "b.pdbid asc\nlimit 10 offset 0;\n"));
+    try std.testing.expect(std.mem.indexOf(u8, sql, "$") == null);
 }
 
 test "bad queries are refused with a reason" {

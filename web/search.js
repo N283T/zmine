@@ -486,12 +486,26 @@ function renderAdvanced(params) {
   rerender();
   // Descriptions and value lists come with the dictionary.
   if (!dictionary) loadDictionary().then(() => { if (form.isConnected) rerender(); });
+  // The same conditions as SQL, to read, change, and run: for those who know
+  // a little SQL or are learning it. Changes to the SQL stay there.
+  const sqlBox = h("div", { class: "sql-view", hidden: true });
+  const modeSwitch = h("div", { class: "view-toggle mode-toggle", role: "group", "aria-label": "Edit as" },
+    ["Builder", "SQL"].map((label) => h("button", {
+      type: "button", class: label === "Builder" ? "on" : null,
+      onclick: (e) => {
+        for (const b of modeSwitch.children) b.classList.toggle("on", b === e.currentTarget);
+        const sql = label === "SQL";
+        form.hidden = sql;
+        sqlBox.hidden = !sql;
+        if (sql) showSearchSql(sqlBox, { ...state, advanced, offset: 0 });
+      },
+    }, label)));
   const resultsBox = h("div", { class: "search-results" });
   const facetsBox = h("aside", { class: "facets" });
   show(
-    h("h1", {}, "Advanced Search"),
-    h("p", { class: "sub" }, "Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first."),
-    form,
+    h("div", { class: "page-head" }, h("h1", {}, "Advanced Search"), modeSwitch),
+    h("p", { class: "sub" }, "Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first. Switch to SQL to see the query these conditions make."),
+    form, sqlBox,
     state.advanced ? [activeRefinements(state, go), searchLayout(facetsBox, resultsBox)] : null);
   document.title = "Advanced Search · zmine";
   if (state.advanced) runSearch(state, go, resultsBox, facetsBox);
@@ -577,6 +591,12 @@ async function runSearch(state, go, resultsBox, facetsBox) {
         h("select", { onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
           named ? null : h("option", { value: state.sort, selected: true }, sortLabel(state.sort)),
           sortOptions.filter(([, , a]) => isAvailable(a)).map(([key, label]) => h("option", { value: key, selected: key === state.sort }, label)))),
+      h("button", {
+        type: "button", class: "link small", title: "The SQL of this search, in the SQL console",
+        onclick: async () => {
+          try { pendingSql = await searchSql(state); location.hash = "#/sql"; } catch (error) { toast(error.message); }
+        },
+      }, "View SQL"),
       exportMenu(state, data.total),
       h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
         ["cards", "table"].map((v) => h("button", {
@@ -626,6 +646,57 @@ function exportMenu(state, total) {
     h("div", { class: "menu-panel" },
       item("csv", "CSV"), item("tsv", "TSV"),
       h("p", { class: "muted small" }, `${state.view === "table" ? "The table's" : "The default"} columns, ${Math.min(total, maxExport).toLocaleString()} rows${total > maxExport ? " (the first)" : ""}.`)));
+}
+
+// The SQL of a search, from the server, with its values written in.
+// `brief` selects only the title and the attributes searched on, which
+// reads better than every column of the table.
+async function searchSql(state, brief) {
+  const columns = brief ? ["struct.title", ...searchedAttributes(state)]
+    : state.view === "table" ? tableColumns(state) : [...defaultColumns, ...conditionColumns(state).filter((c) => !defaultColumns.includes(c))];
+  const body = { ...searchBody(state), columns: columns.filter(isAvailable).slice(0, 40) };
+  delete body.facets;
+  return (await api("/api/entries/sql", body)).sql;
+}
+
+async function showSearchSql(box, state) {
+  box.replaceChildren(h("p", { class: "muted" }, "Writing the SQL…"));
+  let sql;
+  try {
+    sql = await searchSql(state, true);
+  } catch (error) {
+    box.replaceChildren(h("p", { class: "error" }, error.message));
+    return;
+  }
+  const editor = h("textarea", { class: "sql-editor", spellcheck: "false", "aria-label": "SQL of the search" });
+  editor.value = sql;
+  editor.style.minHeight = `${Math.min(36, sql.split("\n").length + 2) * 1.5}em`;
+  const status = h("span", { class: "muted small" });
+  const output = h("div", {});
+  const run = async () => {
+    status.textContent = "Running…";
+    try {
+      const response = await fetch("/api/sql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: editor.value, format: "json" }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error([data.error.message, data.error.detail].filter(Boolean).join(": "));
+      status.textContent = `${data.row_count.toLocaleString()} rows · ${data.elapsed_ms} ms`;
+      output.replaceChildren(resultTable(data));
+    } catch (error) {
+      status.textContent = "";
+      output.replaceChildren(h("p", { class: "error sql-error" }, error.message));
+    }
+  };
+  editor.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+  box.replaceChildren(
+    h("p", { class: "muted small" }, "Each condition is an ", h("span", { class: "mono" }, "exists"), " subquery on its category's table, joined by entry (",
+      h("span", { class: "mono" }, "pdbid"), "). Change it freely and run it here, or take it to the SQL console; changes do not go back to the builder."),
+    editor,
+    h("div", { class: "sql-bar" },
+      h("button", { type: "button", class: "primary", onclick: run }, "Run"),
+      h("button", { type: "button", onclick: () => copyText(editor.value, "the SQL") }, "Copy"),
+      h("a", { href: "#/sql", onclick: () => { pendingSql = editor.value; } }, "Open in the SQL console"),
+      h("span", { class: "spacer" }), status),
+    output);
 }
 
 function sortLabel(sort) {
