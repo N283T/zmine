@@ -66,7 +66,7 @@ function viewerCommand(template, entry) {
 function openInMenu(entry) {
   const viewers = setting("viewers") || [];
   return h("details", { class: "menu open-in" },
-    h("summary", { title: "Copy a command that opens this entry in another program" }, "Open in"),
+    h("summary", { title: "Copy a command that opens this entry in another program" }, icon("open"), "Open in"),
     h("div", { class: "menu-panel wide" },
       viewers.length
         ? viewers.map((v) => {
@@ -107,7 +107,7 @@ function renderSettings() {
   drawViewers();
   show(
     h("h1", {}, "Settings"),
-    h("p", { class: "sub" }, "Kept in this browser. The Library page exports them with your saved searches."),
+    h("p", { class: "sub" }, "Kept in this browser", help("The Library page exports them with your saved searches.")),
     section("Display",
       h("div", { class: "settings" },
         select("Results as", "view", [["cards", "Cards"], ["table", "Table"]]),
@@ -118,10 +118,11 @@ function renderSettings() {
         h("label", { class: "setting" }, h("span", { class: "setting-label" }, "Theme"),
           h("span", { class: "muted small" }, "The AUTO / DARK / LIGHT switch at the top right.")))),
     section("External viewers",
-      h("p", { class: "muted small" }, "Each entry page has an Open in menu that copies one of these commands. ",
-        h("span", { class: "mono" }, "{path}"), " is the entry's file on the server (useful where the server's disks are shared), ",
-        h("span", { class: "mono" }, "{url}"), " the file from this server over HTTP (PyMOL and ChimeraX open URLs), ",
-        h("span", { class: "mono" }, "{id}"), " and ", h("span", { class: "mono" }, "{ID}"), " the PDB ID."),
+      h("p", { class: "muted small" }, "Commands the entry page's Open in menu copies",
+        help("Paste one into a terminal or the viewer. ",
+          h("span", { class: "mono" }, "{path}"), " is the entry's file on the server (useful where the server's disks are shared), ",
+          h("span", { class: "mono" }, "{url}"), " the file from this server over HTTP (PyMOL and ChimeraX open URLs), ",
+          h("span", { class: "mono" }, "{id}"), " and ", h("span", { class: "mono" }, "{ID}"), " the PDB ID.")),
       viewersBox));
   document.title = "Settings · zmine";
 }

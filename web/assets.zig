@@ -37,6 +37,7 @@ pub const files = [_]File{
     brand("brand/zmine-icon-dark.svg", "image/svg+xml"),
     .{ .path = "/", .content_type = "text/html; charset=utf-8", .body = @embedFile("index.html") },
     .{ .path = "/app.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("app.js") },
+    .{ .path = "/icons.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("icons.js") },
     .{ .path = "/settings.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("settings.js") },
     .{ .path = "/search.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("search.js") },
     .{ .path = "/tools.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("tools.js") },

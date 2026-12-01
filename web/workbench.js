@@ -321,7 +321,8 @@ function resultChart(data) {
     plot.replaceChildren(svg("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart-svg", role: "img", "aria-label": "Chart of the result" }, parts));
   }
   draw();
-  return h("div", {}, tools, plot, h("p", { class: "muted small" }, `Over the ${data.rows.length.toLocaleString()} rows returned; bars and lines sum Y per X, or count the rows.`));
+  tools.append(help(`Over the ${data.rows.length.toLocaleString()} rows returned. Bars and lines sum Y per X, or count the rows.`));
+  return h("div", {}, tools, plot);
 }
 
 // The plan of EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) as a tree, the nodes
@@ -345,7 +346,8 @@ function planView(plan) {
       p.Plans ? h("ul", {}, p.Plans.map((c) => node(c, depth + 1))) : null);
   };
   return h("div", {},
-    h("p", { class: "small" }, `Planning ${(root["Planning Time"] || 0).toFixed(1)} ms · execution ${(root["Execution Time"] || 0).toFixed(1)} ms. The shaded steps took the most time; a big gap between rows and their estimate often explains a slow plan.`),
+    h("p", { class: "small" }, `Planning ${(root["Planning Time"] || 0).toFixed(1)} ms · execution ${(root["Execution Time"] || 0).toFixed(1)} ms`,
+      help("The shaded steps took the most time. A big gap between a step's rows and their estimate often explains a slow plan.")),
     h("ul", { class: "plan-tree" }, node(root.Plan, 0)));
 }
 
@@ -428,7 +430,7 @@ async function renderSql() {
         results.delete(t.id);
         if (state.active === t.id) switchTab(state.tabs[Math.max(0, state.tabs.length - 1)].id); else { storeTabs(state); drawTabs(); }
       } }, "×") : null)),
-    h("button", { type: "button", class: "link sql-tab-add", title: "A new tab", onclick: () => openTab("") }, "+"));
+    iconButton("plus", "A new tab", () => openTab(""), { class: "bare sql-tab-add" }));
   };
 
   const post = async (sql, format) => {
@@ -508,7 +510,7 @@ async function renderSql() {
   }
   function drawOutput() {
     const r = results.get(state.active);
-    if (!r) { output.replaceChildren(h("p", { class: "muted small" }, "⌘/Ctrl+Enter runs the statement; ⌘/Ctrl+Shift+Enter shows its plan.")); return; }
+    if (!r) { output.replaceChildren(); return; }
     if (r.error) { output.replaceChildren(r.error); return; }
     const tabs = [["rows", "Rows", !!r.data], ["columns", "Columns", !!r.data], ["chart", "Chart", !!r.data], ["plan", "Plan", !!r.plan]].filter((t) => t[2]);
     const current = tabs.some((t) => t[0] === r.view) ? r.view : tabs[0][0];
@@ -524,12 +526,12 @@ async function renderSql() {
     output.replaceChildren(head, body);
   }
 
-  const runButton = h("button", { class: "primary", type: "button", title: "⌘/Ctrl+Enter", onclick: () => run() }, "Run");
-  const explainButton = h("button", { type: "button", title: "Runs the statement with EXPLAIN ANALYZE and shows where the time went (⌘/Ctrl+Shift+Enter)", onclick: () => explain() }, "Explain");
-  const csvButton = h("button", { type: "button", onclick: () => download() }, "Download CSV");
+  const runButton = h("button", { class: "primary icon-button", type: "button", title: "Run (⌘/Ctrl+Enter)", onclick: () => run() }, icon("play", 14), "Run");
+  const explainButton = iconButton("plan", "Explain: run with EXPLAIN ANALYZE and show where the time went (⌘/Ctrl+Shift+Enter)", () => explain(), { text: "Plan" });
+  const csvButton = iconButton("download", "Download every row as CSV", () => download(), { text: "CSV" });
   const library = loadLibrary();
   const savedMenu = h("details", { class: "menu" },
-    h("summary", {}, "Saved"),
+    h("summary", { title: "Save this query, or open a saved or recent one", "aria-label": "Saved queries" }, icon("bookmark")),
     h("div", { class: "menu-panel wide" },
       h("button", { type: "button", class: "primary", onclick: (e) => { e.currentTarget.closest("details").open = false; saveQuery(); } }, "Save this query"),
       (library.queries || []).length
@@ -547,7 +549,8 @@ async function renderSql() {
   drawOutput();
   show(
     h("div", { class: "page-head" }, h("h1", {}, "SQL"), h("span", { class: "spacer" }),
-      h("span", { class: "muted small" }, `Read-only, against ${catalog.current}; at most ${(info.max_rows || 10000).toLocaleString()} rows are shown.`)),
+      h("span", { class: "muted small" }, `${catalog.current} · read-only`,
+        help(`One statement at a time, read-only, against the ${catalog.current} schema; at most ${(info.max_rows || 10000).toLocaleString()} rows are shown, CSV has every row. ⌘/Ctrl+Enter runs, ⌘/Ctrl+Shift+Enter shows the plan, ⌘/Ctrl+S saves. Double-click a tab to rename it; double-click a table in the tree to insert its name.`))),
     h("div", { class: "sql-workbench" },
       schemaTree(catalog, {
         insert,

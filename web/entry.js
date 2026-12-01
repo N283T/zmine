@@ -292,9 +292,9 @@ function entryHeader(e, c) {
         ["Funding Organization(s)", funding.join(", ")],
       ]),
       h("div", { class: "entry-links" },
-        h("a", { href: fileUrl(e), download: "" }, "Download mmCIF"),
+        h("a", { class: "icon-link", href: fileUrl(e), download: "", title: "Download the mmCIF file" }, icon("download", 16), "mmCIF"),
         e.source && e.source.source_path
-          ? h("button", { type: "button", class: "link", title: e.source.source_path, onclick: () => copyText(e.source.source_path, "the file path") }, "Copy file path")
+          ? h("button", { type: "button", class: "link icon-link", title: `Copy the file path: ${e.source.source_path}`, onclick: () => copyText(e.source.source_path, "the file path") }, icon("copy", 16), "Path")
           : null,
         openInMenu(e),
         external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
@@ -998,7 +998,7 @@ function dataTab(e) {
   const a = e.atom_site || {};
   const s = e.source || {};
   return [
-    h("p", { class: "muted" }, "The data of this entry as loaded: zmine's summaries computed from the coordinates, and every mmCIF category with rows."),
+    h("p", { class: "muted" }, "This entry as loaded", help("zmine's summaries computed from the coordinates, and every mmCIF category with rows.")),
     section("Coordinates", h("div", { class: "grid" },
       stat("atom_site rows", count(a.row_count)),
       stat("Models", a.model_count),

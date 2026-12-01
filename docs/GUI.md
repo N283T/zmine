@@ -429,6 +429,13 @@ ChimeraX both ways. Because a viewer's HTTP client does not ask for gzip,
 `/api/entries/{pdbid}/file` sends a gzip file decompressed to a client
 whose `Accept-Encoding` lacks gzip.
 
+Pages lead with what to do and keep explanations behind a "?" that shows
+them on hover, focus, or a tap (`help` in `web/icons.js`); actions with a
+common symbol (download, copy, SQL, save, the result views, settings, the
+theme) are icon buttons whose words are their tooltip and accessible name,
+asked for by the owner on 2026-12-01 because the pages read as too wordy.
+The icons are zmine's own line drawings with square ends; the "?" is round.
+
 Text sizes are in rem: body text is 16 px and nothing is under 11 px,
 after the owner found the first sizes (15 px body, labels of 11-13 px in
 grey) hard to read on 2026-12-01. The text size setting scales the root
