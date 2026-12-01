@@ -1,12 +1,74 @@
-// Entry search, after RCSB PDB's: one box for free text, refinements by
-// method, resolution, organism, and so on beside the results, and the
-// condition builder of the first version as "Advanced search". Loaded before
-// app.js, whose helpers it uses at call time. The whole search lives in the
-// URL (#/search?q=...&f=...&a=...&sort=...&page=...), so that a search can
-// be bookmarked and shared.
+// Entry search, after RCSB PDB's. The search page has one box for free text
+// and refinements beside the results; the advanced search page builds
+// conditions on any item of the loaded categories, found by name or by what
+// the dictionary says it means. Both show results as cards or as a table
+// whose columns can be chosen and sorted. Loaded before app.js, whose
+// helpers it uses at call time. A search lives in the URL, so it can be
+// bookmarked and shared.
 "use strict";
 
 const pageSize = 25;
+
+// ---- Attributes ------------------------------------------------------------
+
+// Every searchable attribute by name: the labeled ones, then every item of
+// the loaded categories as `category.column`.
+const attributeIndex = new Map();
+let operatorsByKind = {};
+let dictionary = null;
+let dictionaryLoading = null;
+
+function indexAttributes(data) {
+  attributes = data.attributes;
+  operatorsByKind = data.operators || {};
+  for (const a of data.attributes) attributeIndex.set(a.name, a);
+  for (const [category, items] of data.categories || []) {
+    for (const [column, kind, single] of items) {
+      const name = `${category}.${column}`;
+      if (attributeIndex.has(name)) continue;
+      attributeIndex.set(name, {
+        name, label: "", group: "", description: "", kind, single, available: true,
+        operators: operatorsByKind[kind] || [],
+      });
+    }
+  }
+}
+
+function attributeInfo(name) {
+  return attributeIndex.get(name) || null;
+}
+
+function isAvailable(name) {
+  const a = attributeInfo(name);
+  return Boolean(a && a.available);
+}
+
+function attributeLabel(name) {
+  const a = attributeInfo(name);
+  return a && a.label ? a.label : name;
+}
+
+// The dictionary's description, units, and values of an item, once loaded.
+function itemDictionary(name) {
+  if (!dictionary) return null;
+  const dot = name.indexOf(".");
+  const category = dictionary[name.slice(0, dot)];
+  return category ? category.items[name.slice(dot + 1)] || null : null;
+}
+
+function loadDictionary() {
+  if (!dictionaryLoading) {
+    dictionaryLoading = api("/api/dictionary").then((d) => { dictionary = d; return d; })
+      .catch(() => { dictionaryLoading = null; return null; });
+  }
+  return dictionaryLoading;
+}
+
+function describe(name) {
+  const a = attributeInfo(name);
+  const d = itemDictionary(name);
+  return (a && a.description) || (d && d.description) || "";
+}
 
 // ---- State in the URL --------------------------------------------------------
 
@@ -17,7 +79,10 @@ const sortOptions = [
   ["id", "PDB ID", "pdbid", "asc"],
 ];
 
-// state: {text, refinements: [{kind, attribute, value}], advanced: {logic, rows} | null, sort, page}
+const defaultColumns = ["struct.title", "exptl.method", "zmine.resolution", "zmine.initial_release_date", "zmine.organism"];
+
+// state: {page: "search" | "advanced", text, refinements, advanced, sort, offset, view, columns}
+// `sort` is a key of sortOptions or "attribute:asc|desc".
 function searchHash(state) {
   const params = new URLSearchParams();
   if (state.text) params.set("q", state.text);
@@ -26,29 +91,41 @@ function searchHash(state) {
   }
   if (state.advanced && state.advanced.rows.some(rowUsed)) params.set("a", JSON.stringify(state.advanced));
   if (state.sort && state.sort !== "newest") params.set("sort", state.sort);
-  if (state.page) params.set("page", String(state.page + 1));
+  if (state.offset) params.set("page", String(Math.floor(state.offset / pageSize) + 1));
+  if (state.view === "table") params.set("view", "table");
+  if (state.columns && state.columns.join() !== defaultColumns.join()) params.set("cols", state.columns.join(","));
   const query = params.toString();
-  return "#/search" + (query ? "?" + query : "");
+  return `#/${state.page === "advanced" ? "advanced" : "search"}` + (query ? "?" + query : "");
 }
 
-function parseState(params) {
+function parseState(params, page) {
   const json = (key, fallback) => {
     try { return params.has(key) ? JSON.parse(params.get(key)) : fallback; } catch { return fallback; }
   };
   const refinements = json("f", []).filter(Array.isArray).map(([kind, attribute, value]) => ({ kind, attribute, value: String(value) }));
   const advanced = json("a", null);
+  const sort = params.get("sort") || "newest";
   return {
+    page,
     text: params.get("q") || "",
     refinements,
     advanced: advanced && Array.isArray(advanced.rows) ? advanced : null,
-    sort: sortOptions.some(([key]) => key === params.get("sort")) ? params.get("sort") : "newest",
-    page: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1),
+    sort: sortOptions.some(([key]) => key === sort) || /^[\w.]+:(asc|desc)$/.test(sort) ? sort : "newest",
+    offset: Math.max(0, (parseInt(params.get("page"), 10) || 1) - 1) * pageSize,
+    view: params.get("view") === "table" ? "table" : "cards",
+    columns: params.has("cols") ? params.get("cols").split(",").filter((c) => attributeInfo(c)) : [...defaultColumns],
   };
+}
+
+function sortOf(state) {
+  const named = sortOptions.find(([key]) => key === state.sort);
+  const [attribute, direction] = named ? [named[2], named[3]] : state.sort.split(":");
+  return isAvailable(attribute) ? { attribute, direction } : { attribute: "pdbid", direction: "asc" };
 }
 
 // Opens a search for entries whose attribute has the value, as a refinement.
 function findEntriesWith(attribute, value) {
-  location.hash = searchHash({ refinements: [{ kind: "is", attribute, value: String(value) }] });
+  location.hash = searchHash({ page: "search", refinements: [{ kind: "is", attribute, value: String(value) }] });
 }
 
 // ---- Free text -----------------------------------------------------------------
@@ -59,11 +136,6 @@ const textAttributes = [
   "struct.title", "struct_keywords.text", "entity.pdbx_description",
   "zmine.organism", "audit_author.name",
 ];
-
-function isAvailable(name) {
-  const a = attributes.find((x) => x.name === name);
-  return a && a.available;
-}
 
 function wordNodes(word) {
   const nodes = textAttributes.filter(isAvailable)
@@ -112,10 +184,7 @@ function titleCase(v) {
 function refinementLabel(r) {
   const panel = facetPanels.find((p) => p.attribute === r.attribute && p.kind === r.kind);
   if (panel) return `${panel.title}: ${panel.label(r.value)}`;
-  const names = {
-    "chem_comp.id": "Component", "pdbx_entity_nonpoly.comp_id": "Ligand", "pdbx_molecule.prd_id": "BIRD",
-  };
-  return `${names[r.attribute] || r.attribute}: ${r.value}`;
+  return `${attributeLabel(r.attribute)}: ${r.value}`;
 }
 
 function refinementNodes(r) {
@@ -141,20 +210,19 @@ function rowUsed(row) {
   return row.operator === "exists" || String(row.value || "").trim() !== "";
 }
 
+// Attributes every result row has (search.zig, result_columns).
+const resultColumnNames = new Set([
+  "pdbid", "struct.title", "exptl.method", "zmine.resolution", "zmine.initial_release_date",
+  "struct_keywords.pdbx_keywords", "audit_author.name", "zmine.organism", "entity.pdbx_description",
+  "pdbx_entity_nonpoly.comp_id",
+]);
+
 function searchBody(state) {
   const all = [];
   for (const word of words(state.text)) {
     const group = wordNodes(word);
     if (group.nodes.length) all.push(group);
   }
-  // Refinements of one attribute are alternatives; of different ones, all apply.
-  const byAttribute = new Map();
-  for (const r of state.refinements) {
-    if (!isAvailable(r.attribute)) continue;
-    if (!byAttribute.has(r.attribute)) byAttribute.set(r.attribute, []);
-    byAttribute.get(r.attribute).push({ type: "group", logical_operator: "and", nodes: refinementNodes(r) });
-  }
-  for (const nodes of byAttribute.values()) all.push({ type: "group", logical_operator: "or", nodes });
   if (state.advanced) {
     const nodes = state.advanced.rows.filter(rowUsed).map((row) => {
       const node = { type: "terminal", attribute: row.attribute, operator: row.operator };
@@ -164,18 +232,92 @@ function searchBody(state) {
     });
     if (nodes.length) all.push({ type: "group", logical_operator: state.advanced.logic === "or" ? "or" : "and", nodes });
   }
-  const [, , attribute, direction] = sortOptions.find(([key]) => key === state.sort) || sortOptions[0];
-  const body = {
-    sort: isAvailable(attribute) ? { attribute, direction } : { attribute: "pdbid", direction: "asc" },
-    offset: state.page * pageSize,
-    limit: pageSize,
-    facets: true,
-  };
+  // Refinements of one attribute are alternatives; of different ones, all apply.
+  const byAttribute = new Map();
+  for (const r of state.refinements) {
+    if (!isAvailable(r.attribute)) continue;
+    if (!byAttribute.has(r.attribute)) byAttribute.set(r.attribute, []);
+    byAttribute.get(r.attribute).push({ type: "group", logical_operator: "and", nodes: refinementNodes(r) });
+  }
+  for (const nodes of byAttribute.values()) all.push({ type: "group", logical_operator: "or", nodes });
+  const extra = state.view === "table" ? state.columns.filter((c) => !resultColumnNames.has(c) && isAvailable(c)) : [];
+  const body = { sort: sortOf(state), offset: state.offset, limit: pageSize, facets: true };
+  if (extra.length) body.columns = extra.slice(0, 12);
   if (all.length) body.query = { type: "group", logical_operator: "and", nodes: all };
   return body;
 }
 
-// ---- Advanced search -------------------------------------------------------------
+// ---- Attribute picker ------------------------------------------------------------
+
+const groupOrder = ["Entry", "Publication", "Experiment", "Molecules", "Ligands", "Validation", "Counts"];
+
+// A button that opens a searchable list of attributes: the labeled ones by
+// group, and, when searching, every item of the loaded categories, matched
+// by label, name, and dictionary description. `filter` limits the choice.
+function attributePicker(current, onPick, options = {}) {
+  const known = current ? attributeInfo(current) : null;
+  const button = h("button", { type: "button", class: "picker-button", title: current ? describe(current) || current : "" },
+    current ? attributeLabel(current) : (options.placeholder || "Choose an attribute…"),
+    known && known.label ? h("span", { class: "mono muted small" }, " ", current) : null);
+  let popover = null;
+  const close = () => {
+    if (popover) { popover.remove(); popover = null; document.removeEventListener("mousedown", outside, true); }
+  };
+  const outside = (e) => { if (popover && !popover.contains(e.target) && !button.contains(e.target)) close(); };
+  button.addEventListener("click", () => {
+    if (popover) return close();
+    const input = h("input", { type: "search", placeholder: "Search by name or meaning: resolution, organism, pH…", "aria-label": "Search attributes" });
+    const list = h("div", { class: "picker-list" });
+    const filter = options.filter || (() => true);
+    const choose = (name) => { close(); onPick(name); };
+    const item = (a) => h("button", { type: "button", class: "picker-item", onclick: () => choose(a.name) },
+      h("span", { class: "picker-label" }, a.label || a.name, a.label ? h("span", { class: "mono muted" }, " ", a.name) : null),
+      describe(a.name) ? h("span", { class: "picker-desc" }, describe(a.name)) : null);
+    const draw = () => {
+      const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const all = [...attributeIndex.values()].filter((a) => a.available && filter(a));
+      if (!terms.length) {
+        const labeled = all.filter((a) => a.label);
+        list.replaceChildren(...groupOrder.flatMap((g) => {
+          const members = labeled.filter((a) => a.group === g);
+          return members.length ? [h("div", { class: "picker-group" }, g), ...members.map(item)] : [];
+        }), h("div", { class: "picker-group" }, "All mmCIF items"),
+        h("p", { class: "muted small picker-note" }, `${all.filter((a) => !a.label).length.toLocaleString()} more items of the loaded categories. Type to search them by name or by their dictionary description.`));
+        return;
+      }
+      // Terms match at the start of a word, names split at _ and . too.
+      const starts = terms.map((t) => new RegExp("(^|[^a-z0-9])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      const score = (a) => {
+        const name = a.name.toLowerCase();
+        const label = (a.label || "").toLowerCase();
+        const text = `${label} ${name.replace(/[_.]/g, " ")} ${describe(a.name).toLowerCase()}`;
+        if (!starts.every((re) => re.test(text))) return -1;
+        let s = a.label ? 10 : 0;
+        for (const t of terms) {
+          if (label.includes(t)) s += 6;
+          if (name.includes(t)) s += 4;
+        }
+        return s;
+      };
+      const hits = all.map((a) => [score(a), a]).filter(([s]) => s >= 0)
+        .sort((x, y) => y[0] - x[0] || x[1].name.localeCompare(y[1].name));
+      list.replaceChildren(...(hits.length
+        ? [...hits.slice(0, 100).map(([, a]) => item(a)), hits.length > 100 ? h("p", { class: "muted small picker-note" }, `${hits.length - 100} more; type more to narrow.`) : null].filter(Boolean)
+        : [h("p", { class: "muted small picker-note" }, "Nothing matches.")]));
+    };
+    input.addEventListener("input", draw);
+    input.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    popover = h("div", { class: "picker" }, input, list);
+    button.after(popover);
+    document.addEventListener("mousedown", outside, true);
+    draw();
+    input.focus();
+    loadDictionary().then(() => { if (popover) draw(); });
+  });
+  return button;
+}
+
+// ---- Advanced search ---------------------------------------------------------------
 
 const operatorLabels = {
   contains_phrase: "contains",
@@ -188,10 +330,6 @@ const operatorLabels = {
   exists: "has a value",
 };
 
-function usableAttributes() {
-  return attributes.filter((a) => a.available);
-}
-
 function placeholder(attribute) {
   switch (attribute.kind) {
     case "date": return "YYYY-MM-DD";
@@ -200,67 +338,85 @@ function placeholder(attribute) {
   }
 }
 
+let datalistCount = 0;
+
 function builderRow(advanced, row, index, rerender) {
-  const attribute = attributes.find((a) => a.name === row.attribute) || usableAttributes()[0];
-  const attrSelect = h("select", {
-    class: "attr", "aria-label": "Attribute",
-    onchange: (e) => {
-      row.attribute = e.target.value;
-      const next = attributes.find((a) => a.name === row.attribute);
-      if (!next.operators.includes(row.operator)) row.operator = next.operators[0];
-      rerender();
-    },
-  }, usableAttributes().map((a) => h("option", { value: a.name, selected: a.name === attribute.name, title: a.description }, a.name)));
+  const attribute = attributeInfo(row.attribute) || attributeInfo("struct.title");
+  const picker = attributePicker(attribute.name, (name) => {
+    row.attribute = name;
+    const next = attributeInfo(name);
+    if (!next.operators.includes(row.operator)) row.operator = next.operators[0];
+    rerender();
+  });
   const opSelect = h("select", {
     "aria-label": "Operator",
     onchange: (e) => { row.operator = e.target.value; rerender(); },
   }, attribute.operators.map((op) => h("option", { value: op, selected: op === row.operator }, operatorLabels[op] || op)));
-  const notBox = h("label", { class: "muted" },
+  const notBox = h("label", { class: "muted small" },
     h("input", { type: "checkbox", checked: row.negation, onchange: (e) => { row.negation = e.target.checked; } }), " not");
-  const input = row.operator === "exists" ? null : h("input", {
-    class: "value", value: row.value || "", placeholder: placeholder(attribute), "aria-label": "Value",
-    type: attribute.kind === "date" ? "date" : "text",
-    oninput: (e) => { row.value = e.target.value; },
-  });
+  const dict = itemDictionary(attribute.name);
+  let input = null;
+  let options = null;
+  if (row.operator !== "exists") {
+    const listId = dict && dict.values ? `values-${++datalistCount}` : null;
+    input = h("input", {
+      class: "value", value: row.value || "", placeholder: placeholder(attribute), "aria-label": "Value",
+      type: attribute.kind === "date" ? "date" : "text", list: listId,
+      oninput: (e) => { row.value = e.target.value; },
+    });
+    if (listId) options = h("datalist", { id: listId }, dict.values.map((v) => h("option", { value: v })));
+  }
   const remove = h("button", {
     type: "button", class: "icon", title: "Remove condition", "aria-label": "Remove condition",
     disabled: advanced.rows.length === 1,
     onclick: () => { advanced.rows.splice(index, 1); rerender(); },
   }, "×");
-  return h("div", { class: "row" }, attrSelect, notBox, opSelect, input, remove);
+  const about = describe(attribute.name);
+  return h("div", { class: "condition" },
+    h("div", { class: "row" }, h("div", { class: "picker-host" }, picker), notBox, opSelect, input, options, remove),
+    about || (dict && dict.units) ? h("div", { class: "muted small condition-about" }, about, dict && dict.units ? ` Units: ${dict.units}.` : "") : null);
 }
 
-function advancedPanel(state, submit) {
+function renderAdvanced(params) {
+  const state = parseState(params, "advanced");
+  const go = (next) => { location.hash = searchHash({ ...next, page: "advanced" }); };
   const advanced = state.advanced
     ? JSON.parse(JSON.stringify(state.advanced))
-    : { logic: "and", rows: [{ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }] };
-  const form = h("form", { class: "builder panel", onsubmit: (e) => { e.preventDefault(); submit(advanced); } });
+    : { logic: "and", rows: [{ attribute: "struct.title", operator: "contains_phrase", value: "" }] };
+  const form = h("form", { class: "builder panel", onsubmit: (e) => { e.preventDefault(); go({ ...state, advanced, offset: 0 }); } });
   function rerender() {
     form.replaceChildren(...[
       h("div", { class: "logic" }, "Match",
         h("select", { "aria-label": "Combine conditions", onchange: (e) => { advanced.logic = e.target.value; } },
           h("option", { value: "and", selected: advanced.logic === "and" }, "all"),
           h("option", { value: "or", selected: advanced.logic === "or" }, "any")),
-        "of these conditions, together with the search text and refinements"),
+        "of these conditions"),
       advanced.rows.map((row, i) => builderRow(advanced, row, i, rerender)),
       h("div", { class: "actions" },
         h("button", {
           type: "button",
-          onclick: () => { advanced.rows.push({ attribute: "struct.title", operator: "contains_phrase", value: "" }); rerender(); },
+          onclick: () => { advanced.rows.push({ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }); rerender(); },
         }, "+ Condition"),
         h("span", { class: "spacer" }),
-        state.advanced ? h("button", { type: "button", onclick: () => submit(null) }, "Clear") : null,
-        h("button", { class: "primary", type: "submit" }, "Apply")),
+        h("a", { href: "#/advanced" }, "Clear"),
+        h("button", { class: "primary", type: "submit" }, "Search")),
     ].flat(Infinity).filter(Boolean));
   }
   rerender();
-  return h("details", { class: "advanced", open: state.advanced ? true : null },
-    h("summary", {}, "Advanced search"),
-    h("p", { class: "muted small" }, "Conditions on any attribute of the loaded categories and zmine's summaries."),
-    form);
+  // Descriptions and value lists come with the dictionary.
+  if (!dictionary) loadDictionary().then(() => { if (form.isConnected) rerender(); });
+  const resultsBox = h("div", { class: "search-results" });
+  const facetsBox = h("aside", { class: "facets" });
+  show(
+    h("h1", {}, "Advanced Search"),
+    h("p", { class: "sub" }, "Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first."),
+    form,
+    state.advanced ? [activeRefinements(state, go), h("div", { class: "search-layout" }, facetsBox, resultsBox)] : null);
+  document.title = "Advanced Search · zmine";
+  if (state.advanced) runSearch(state, go, resultsBox, facetsBox);
 }
 
-// ---- Page --------------------------------------------------------------------------
+// ---- Search page --------------------------------------------------------------------
 
 const searchExamples = ["hemoglobin", "kinase Homo sapiens", "HEM", "P69905", "\"spike glycoprotein\"", "4HHB"];
 
@@ -272,46 +428,46 @@ function searchBox(state, go) {
   });
   return h("form", {
     class: "search-box",
-    onsubmit: (e) => { e.preventDefault(); go({ ...state, text: input.value.trim(), page: 0 }); },
+    onsubmit: (e) => { e.preventDefault(); go({ ...state, text: input.value.trim(), offset: 0 }); },
   },
   h("div", { class: "search-row" }, input, h("button", { class: "primary", type: "submit" }, "Search")),
   h("div", { class: "examples small" }, h("span", { class: "muted" }, "Try:"),
-    searchExamples.map((x) => h("a", { href: searchHash({ text: x }) }, x))));
+    searchExamples.map((x) => h("a", { href: searchHash({ page: "search", text: x }) }, x)),
+    h("span", { class: "spacer" }),
+    h("a", { href: "#/advanced" }, "Advanced Search →")));
 }
 
 function renderSearch(params) {
-  const state = parseState(params);
-  const go = (next) => { location.hash = searchHash(next); };
-  const resultsBox = h("div", { class: "search-results" }, h("p", { class: "muted" }, "Searching…"));
+  const state = parseState(params, "search");
+  const go = (next) => { location.hash = searchHash({ ...next, page: "search" }); };
+  const resultsBox = h("div", { class: "search-results" });
   const facetsBox = h("aside", { class: "facets" });
-  const blank = !state.text && !state.refinements.length && !state.advanced;
-
+  const blank = !state.text && !state.refinements.length;
   show(
     blank ? h("div", { class: "hero" },
       h("h1", {}, "Search the PDB"),
       h("p", { class: "sub" }, `${info.entries.toLocaleString()} entries in this database. Search, then narrow the results with the refinements on the left.`)) : null,
     searchBox(state, go),
     activeRefinements(state, go),
-    advancedPanel(state, (advanced) => go({ ...state, advanced, page: 0 })),
     h("div", { class: "search-layout" }, facetsBox, resultsBox));
   document.title = state.text ? `${state.text} · zmine` : "zmine";
   runSearch(state, go, resultsBox, facetsBox);
 }
 
 function activeRefinements(state, go) {
-  if (!state.refinements.length && !state.advanced) return null;
+  if (!state.refinements.length) return null;
   const chips = state.refinements.map((r, i) => h("button", {
     type: "button", class: "chip", title: "Remove this refinement",
-    onclick: () => go({ ...state, refinements: state.refinements.filter((_, j) => j !== i), page: 0 }),
+    onclick: () => go({ ...state, refinements: state.refinements.filter((_, j) => j !== i), offset: 0 }),
   }, refinementLabel(r), " ×"));
-  if (state.advanced) {
-    chips.push(h("button", { type: "button", class: "chip", onclick: () => go({ ...state, advanced: null, page: 0 }) }, "Advanced conditions ×"));
-  }
   return h("div", { class: "active-refinements" }, chips,
-    h("button", { type: "button", class: "link", onclick: () => go({ text: state.text }) }, "Clear all"));
+    h("button", { type: "button", class: "link", onclick: () => go({ ...state, refinements: [], offset: 0 }) }, "Clear refinements"));
 }
 
+// ---- Results ----------------------------------------------------------------------
+
 async function runSearch(state, go, resultsBox, facetsBox) {
+  resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
   let data;
   const started = performance.now();
   try {
@@ -322,26 +478,38 @@ async function runSearch(state, go, resultsBox, facetsBox) {
   }
   const ms = Math.round(performance.now() - started);
   facetsBox.replaceChildren(...facetList(state, data.facets || {}, go));
-  const first = data.total === 0 ? 0 : state.page * pageSize + 1;
-  const last = state.page * pageSize + data.entries.length;
+  const first = data.total === 0 ? 0 : state.offset + 1;
+  const last = state.offset + data.entries.length;
   const pages = Math.max(1, Math.ceil(data.total / pageSize));
   const pager = () => h("div", { class: "pager" },
-    h("button", { disabled: state.page === 0, onclick: () => go({ ...state, page: state.page - 1 }) }, "Previous"),
-    h("span", {}, `Page ${state.page + 1} of ${pages.toLocaleString()}`),
-    h("button", { disabled: last >= data.total, onclick: () => go({ ...state, page: state.page + 1 }) }, "Next"));
+    h("button", { disabled: state.offset === 0, onclick: () => go({ ...state, offset: state.offset - pageSize }) }, "Previous"),
+    h("span", {}, `Page ${Math.floor(state.offset / pageSize) + 1} of ${pages.toLocaleString()}`),
+    h("button", { disabled: last >= data.total, onclick: () => go({ ...state, offset: state.offset + pageSize }) }, "Next"));
+  const named = sortOptions.some(([key]) => key === state.sort);
   resultsBox.replaceChildren(...[
     h("div", { class: "results-head" },
       h("strong", {}, `${data.total.toLocaleString()} ${data.total === 1 ? "entry" : "entries"}`),
       data.total ? h("span", { class: "muted" }, ` · showing ${first}–${last} · ${ms} ms`) : null,
       h("span", { class: "spacer" }),
       h("label", { class: "muted small" }, "Sort by ",
-        h("select", { onchange: (e) => go({ ...state, sort: e.target.value, page: 0 }) },
-          sortOptions.filter(([, , a]) => isAvailable(a)).map(([key, label]) => h("option", { value: key, selected: key === state.sort }, label))))),
+        h("select", { onchange: (e) => go({ ...state, sort: e.target.value, offset: 0 }) },
+          named ? null : h("option", { value: state.sort, selected: true }, sortLabel(state.sort)),
+          sortOptions.filter(([, , a]) => isAvailable(a)).map(([key, label]) => h("option", { value: key, selected: key === state.sort }, label)))),
+      h("div", { class: "view-toggle", role: "group", "aria-label": "Show results as" },
+        ["cards", "table"].map((v) => h("button", {
+          type: "button", class: state.view === v ? "on" : null, "aria-pressed": String(state.view === v),
+          onclick: () => go({ ...state, view: v }),
+        }, v === "cards" ? "Cards" : "Table")))),
     data.total === 0
       ? h("div", { class: "panel" }, h("p", {}, "No entries match."),
-        h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement."))
-      : [data.entries.map(resultCard), data.total > pageSize ? pager() : null],
+        h("p", { class: "muted small" }, "Free text matches words in titles, keywords, molecule names, organisms, and authors. Try fewer words, or remove a refinement or condition."))
+      : [state.view === "table" ? entriesTable(state, data.entries, go) : data.entries.map(resultCard), data.total > pageSize ? pager() : null],
   ].flat(Infinity).filter(Boolean));
+}
+
+function sortLabel(sort) {
+  const [attribute, direction] = sort.split(":");
+  return `${attributeLabel(attribute)} (${direction === "desc" ? "descending" : "ascending"})`;
 }
 
 function facetList(state, facets, go) {
@@ -355,7 +523,7 @@ function facetList(state, facets, go) {
       const refinements = chosen(v)
         ? state.refinements.filter((r) => !(r.attribute === panel.attribute && r.kind === panel.kind && r.value === key))
         : [...state.refinements, { kind: panel.kind, attribute: panel.attribute, value: key }];
-      go({ ...state, refinements, page: 0 });
+      go({ ...state, refinements, offset: 0 });
     };
     const items = values.map((f) => h("li", {},
       h("button", { type: "button", class: chosen(f.value) ? "facet on" : "facet", onclick: () => toggle(f.value) },
@@ -391,4 +559,53 @@ function resultCard(e) {
       ["Macromolecule", molecules.slice(0, 3).join("; ") + (molecules.length > 3 ? ` and ${molecules.length - 3} more` : "")],
       ["Ligands", ligands.length ? joined(ligands.slice(0, 12).map((c) => compoundCell(c))) : null],
     ], true));
+}
+
+function cellValue(name, v) {
+  if (!present(v)) return h("span", { class: "null" }, "—");
+  if (Array.isArray(v)) {
+    const shown = v.slice(0, 4).map((x) => name === "exptl.method" ? titleCase(x) : String(x));
+    return shown.join(", ") + (v.length > 4 ? ` +${v.length - 4}` : "");
+  }
+  if (name === "zmine.resolution") return Number(v).toFixed(2);
+  if (typeof v === "number" && !Number.isInteger(v)) return String(Number(v.toPrecision(6)));
+  return String(v);
+}
+
+// Results as a table: PDB ID and the chosen columns. A column of one value
+// per entry sorts by clicking its heading; columns are added with the
+// attribute picker and removed with their ×.
+function entriesTable(state, entries, go) {
+  const { attribute: sortAttribute, direction } = sortOf(state);
+  const heading = (name) => {
+    const a = attributeInfo(name);
+    const sortable = a && a.single && a.available;
+    const active = sortAttribute === name;
+    const label = attributeLabel(name);
+    const next = active && direction === "asc" ? "desc" : "asc";
+    return h("th", { class: a && a.kind === "number" ? "num" : null, title: describe(name) || name },
+      sortable
+        ? h("button", { type: "button", class: active ? "sort on" : "sort", onclick: () => go({ ...state, sort: `${name}:${next}`, offset: 0 }) },
+          label, active ? (direction === "asc" ? " ▲" : " ▼") : "")
+        : label,
+      name === "pdbid" ? null : h("button", {
+        type: "button", class: "remove-column", title: "Remove this column", "aria-label": `Remove ${label}`,
+        onclick: () => go({ ...state, columns: state.columns.filter((c) => c !== name) }),
+      }, "×"));
+  };
+  const columns = state.columns.filter((c) => attributeInfo(c));
+  const adder = attributePicker(null, (name) => {
+    if (!state.columns.includes(name)) go({ ...state, columns: [...state.columns, name] });
+  }, { placeholder: "+ Add column", filter: (a) => a.name !== "pdbid" && !state.columns.includes(a.name) });
+  return h("div", {},
+    h("div", { class: "table-tools" }, h("div", { class: "picker-host" }, adder),
+      h("button", { type: "button", class: "link", onclick: () => go({ ...state, columns: [...defaultColumns] }) }, "Default columns")),
+    h("div", { class: "scroll" }, h("table", { class: "results-table" },
+      h("thead", {}, h("tr", {}, heading("pdbid"), columns.map(heading))),
+      h("tbody", {}, entries.map((e) => h("tr", {},
+        h("td", { class: "id" }, entryLink(e.pdbid)),
+        columns.map((c) => {
+          const a = attributeInfo(c);
+          return h("td", { class: a && a.kind === "number" ? "num" : (c === "struct.title" ? "title-cell" : null) }, cellValue(c, e[c]));
+        })))))));
 }

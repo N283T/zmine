@@ -40,6 +40,10 @@ pub const Attribute = struct {
     /// Name in queries: an mmCIF `category.item`, or `zmine.NAME` for a
     /// value zmine derives.
     name: []const u8,
+    /// Name for people, such as "Resolution (Å)".
+    label: []const u8,
+    /// Group the advanced search lists the attribute under.
+    group: []const u8,
     description: []const u8,
     kind: Kind,
     /// Whether an entry has at most one value, so that the attribute can be
@@ -63,45 +67,87 @@ pub const Combine = enum {
     @"union",
 };
 
+/// One source reading a column of a category for the entry.
+fn column(comptime category: []const u8, comptime name: []const u8) []const Source {
+    return &[_]Source{.{ .category = category, .sql = "select x.\"" ++ name ++ "\" as v from \"" ++ category ++ "\" x where x.pdbid = b.pdbid" }};
+}
+
+/// One source, the least value of a column for the entry: one value per
+/// entry even where a category has several rows, such as joint refinements.
+fn least(comptime category: []const u8, comptime name: []const u8) []const Source {
+    return &[_]Source{.{ .category = category, .sql = "select min(x.\"" ++ name ++ "\") as v from \"" ++ category ++ "\" x where x.pdbid = b.pdbid" }};
+}
+
+/// A column of the entry's primary citation.
+fn primary(comptime name: []const u8) []const Source {
+    return &[_]Source{.{ .category = "citation", .sql = "select x.\"" ++ name ++ "\" as v from citation x where x.pdbid = b.pdbid and x.id = 'primary'" }};
+}
+
+/// Attributes with a label for people, in the groups the advanced search
+/// shows them in. Any other item of a selected category is an attribute too,
+/// named `category.item` (`resolve`).
 pub const attributes = [_]Attribute{
+    // Entry
+    .{ .name = "pdbid", .label = "PDB ID", .group = "Entry", .description = "PDB ID, either the four-character or the extended form", .kind = .keyword, .single = true, .sources = &.{.{ .category = null, .sql = "select b.pdbid as v" }} },
+    .{ .name = "struct.title", .label = "Title", .group = "Entry", .description = "Title of the entry", .kind = .text, .single = true, .sources = column("struct", "title") },
+    .{ .name = "struct_keywords.pdbx_keywords", .label = "Classification", .group = "Entry", .description = "Classification of the entry, as one terse term such as HYDROLASE", .kind = .text, .single = true, .sources = column("struct_keywords", "pdbx_keywords") },
+    .{ .name = "struct_keywords.text", .label = "Keywords", .group = "Entry", .description = "Keywords of the entry, as free text", .kind = .text, .single = true, .sources = column("struct_keywords", "text") },
+    .{ .name = "audit_author.name", .label = "Deposition author", .group = "Entry", .description = "Deposition author, written Family, G.", .kind = .text, .single = false, .ordered = true, .sources = &.{.{ .category = "audit_author", .sql = "select x.name as v from audit_author x where x.pdbid = b.pdbid order by x.pdbx_ordinal" }} },
     .{
-        .name = "pdbid",
-        .description = "PDB ID, either the four-character or the extended form",
-        .kind = .keyword,
+        .name = "zmine.initial_release_date",
+        .label = "Release date",
+        .group = "Entry",
+        .description = "Date of the first release: the earliest pdbx_audit_revision_history.revision_date",
+        .kind = .date,
         .single = true,
-        .sources = &.{.{ .category = null, .sql = "select b.pdbid as v" }},
+        .sources = &.{.{ .category = "pdbx_audit_revision_history", .sql = "select min(x.revision_date) as v from pdbx_audit_revision_history x where x.pdbid = b.pdbid" }},
     },
+    .{ .name = "pdbx_database_status.recvd_initial_deposition_date", .label = "Deposition date", .group = "Entry", .description = "Date the entry was first deposited", .kind = .date, .single = true, .sources = column("pdbx_database_status", "recvd_initial_deposition_date") },
+    .{ .name = "pdbx_audit_support.funding_organization", .label = "Funding organization", .group = "Entry", .description = "Organization that funded the work", .kind = .text, .single = false, .sources = column("pdbx_audit_support", "funding_organization") },
+    .{ .name = "pdbx_database_related.db_id", .label = "Related entry ID", .group = "Entry", .description = "ID of a related entry in another database, such as an EMDB map or a BMRB entry", .kind = .keyword, .single = false, .sources = column("pdbx_database_related", "db_id") },
+    // Publication
+    .{ .name = "zmine.citation_title", .label = "Primary citation title", .group = "Publication", .description = "Title of the primary citation", .kind = .text, .single = true, .sources = primary("title") },
+    .{ .name = "zmine.citation_journal", .label = "Journal", .group = "Publication", .description = "Journal of the primary citation, abbreviated", .kind = .text, .single = true, .sources = primary("journal_abbrev") },
+    .{ .name = "zmine.citation_year", .label = "Publication year", .group = "Publication", .description = "Year of the primary citation", .kind = .number, .single = true, .sources = primary("year") },
+    .{ .name = "zmine.citation_pubmed", .label = "PubMed ID", .group = "Publication", .description = "PubMed ID of the primary citation", .kind = .number, .single = true, .sources = primary("pdbx_database_id_pubmed") },
+    .{ .name = "zmine.citation_doi", .label = "Citation DOI", .group = "Publication", .description = "DOI of the primary citation", .kind = .keyword, .single = true, .sources = primary("pdbx_database_id_doi") },
+    .{ .name = "citation_author.name", .label = "Citation author", .group = "Publication", .description = "Author of any citation of the entry", .kind = .text, .single = false, .sources = column("citation_author", "name") },
+    // Experiment
+    .{ .name = "exptl.method", .label = "Experimental method", .group = "Experiment", .description = "Experimental method, such as X-RAY DIFFRACTION or ELECTRON MICROSCOPY", .kind = .keyword, .single = false, .sources = column("exptl", "method") },
     .{
-        .name = "struct.title",
-        .description = "Title of the entry",
-        .kind = .text,
+        .name = "zmine.resolution",
+        .label = "Resolution (Å)",
+        .group = "Experiment",
+        .description = "Resolution in angstroms: the least of refine.ls_d_res_high and em_3d_reconstruction.resolution",
+        .kind = .number,
         .single = true,
-        .sources = &.{.{ .category = "struct", .sql = "select x.title as v from \"struct\" x where x.pdbid = b.pdbid" }},
+        .sources = &.{
+            .{ .category = "refine", .sql = "select min(x.ls_d_res_high) from refine x where x.pdbid = b.pdbid" },
+            .{ .category = "em_3d_reconstruction", .sql = "select min(x.resolution) from em_3d_reconstruction x where x.pdbid = b.pdbid" },
+        },
     },
-    .{
-        .name = "struct_keywords.pdbx_keywords",
-        .description = "Keywords of the entry, as one terse term",
-        .kind = .text,
-        .single = true,
-        .sources = &.{.{ .category = "struct_keywords", .sql = "select x.pdbx_keywords as v from struct_keywords x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "struct_keywords.text",
-        .description = "Keywords of the entry, as free text",
-        .kind = .text,
-        .single = true,
-        .sources = &.{.{ .category = "struct_keywords", .sql = "select x.\"text\" as v from struct_keywords x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "audit_author.name",
-        .description = "Deposition author, written Family, G.",
-        .kind = .text,
-        .single = false,
-        .ordered = true,
-        .sources = &.{.{ .category = "audit_author", .sql = "select x.name as v from audit_author x where x.pdbid = b.pdbid order by x.pdbx_ordinal" }},
-    },
+    .{ .name = "refine.ls_r_factor_r_free", .label = "R-free", .group = "Experiment", .description = "R-free of the refinement; the least where there are several", .kind = .number, .single = true, .sources = least("refine", "ls_r_factor_r_free") },
+    .{ .name = "refine.ls_r_factor_r_work", .label = "R-work", .group = "Experiment", .description = "R-work of the refinement; the least where there are several", .kind = .number, .single = true, .sources = least("refine", "ls_r_factor_r_work") },
+    .{ .name = "symmetry.space_group_name_h_m", .label = "Space group", .group = "Experiment", .description = "Hermann-Mauguin space-group symbol, such as P 21 21 21", .kind = .text, .single = true, .sources = column("symmetry", "space_group_name_h_m") },
+    .{ .name = "exptl_crystal_grow.method", .label = "Crystallization method", .group = "Experiment", .description = "Method of crystal growth, such as VAPOR DIFFUSION, HANGING DROP", .kind = .text, .single = false, .sources = column("exptl_crystal_grow", "method") },
+    .{ .name = "exptl_crystal_grow.ph", .label = "Crystallization pH", .group = "Experiment", .description = "pH at which the crystal was grown", .kind = .number, .single = false, .sources = column("exptl_crystal_grow", "ph") },
+    .{ .name = "exptl_crystal_grow.temp", .label = "Crystallization temperature (K)", .group = "Experiment", .description = "Temperature in kelvins at which the crystal was grown", .kind = .number, .single = false, .sources = column("exptl_crystal_grow", "temp") },
+    .{ .name = "diffrn_source.pdbx_synchrotron_site", .label = "Synchrotron site", .group = "Experiment", .description = "Synchrotron where the data were collected, such as SPRING-8", .kind = .text, .single = false, .sources = column("diffrn_source", "pdbx_synchrotron_site") },
+    .{ .name = "diffrn_source.pdbx_synchrotron_beamline", .label = "Beamline", .group = "Experiment", .description = "Beamline where the data were collected, such as BL41XU", .kind = .text, .single = false, .sources = column("diffrn_source", "pdbx_synchrotron_beamline") },
+    .{ .name = "em_experiment.aggregation_state", .label = "EM aggregation state", .group = "Experiment", .description = "Aggregation state of the EM specimen, such as PARTICLE or FILAMENT", .kind = .keyword, .single = false, .sources = column("em_experiment", "aggregation_state") },
+    .{ .name = "em_experiment.reconstruction_method", .label = "EM reconstruction method", .group = "Experiment", .description = "EM reconstruction method, such as SINGLE PARTICLE or HELICAL", .kind = .keyword, .single = false, .sources = column("em_experiment", "reconstruction_method") },
+    .{ .name = "em_3d_reconstruction.num_particles", .label = "EM particles", .group = "Experiment", .description = "Number of particles in the EM reconstruction", .kind = .number, .single = false, .sources = column("em_3d_reconstruction", "num_particles") },
+    .{ .name = "em_imaging.microscope_model", .label = "Microscope", .group = "Experiment", .description = "Electron microscope, such as TFS KRIOS", .kind = .text, .single = false, .sources = column("em_imaging", "microscope_model") },
+    .{ .name = "em_image_recording.film_or_detector_model", .label = "EM detector", .group = "Experiment", .description = "Detector of the EM images, such as GATAN K3", .kind = .text, .single = false, .sources = column("em_image_recording", "film_or_detector_model") },
+    .{ .name = "pdbx_nmr_spectrometer.field_strength", .label = "NMR field strength (MHz)", .group = "Experiment", .description = "Field strength of the NMR spectrometer in MHz", .kind = .number, .single = false, .sources = column("pdbx_nmr_spectrometer", "field_strength") },
+    .{ .name = "software.name", .label = "Software", .group = "Experiment", .description = "Software used, such as PHENIX or RELION", .kind = .text, .single = false, .sources = column("software", "name") },
+    // Molecules
+    .{ .name = "entity.pdbx_description", .label = "Macromolecule name", .group = "Molecules", .description = "Name of a polymer entity, such as Hemoglobin subunit alpha", .kind = .text, .single = false, .sources = &.{.{ .category = "entity", .sql = "select x.pdbx_description as v from entity x where x.pdbid = b.pdbid and x.type = 'polymer'" }} },
+    .{ .name = "entity_name_com.name", .label = "Macromolecule synonym", .group = "Molecules", .description = "Common name of an entity", .kind = .text, .single = false, .sources = column("entity_name_com", "name") },
     .{
         .name = "zmine.organism",
+        .label = "Source organism",
+        .group = "Molecules",
         .description = "Source organism of an entity, by scientific name: entity_src_gen, entity_src_nat, and pdbx_entity_src_syn together",
         .kind = .text,
         .single = false,
@@ -113,120 +159,48 @@ pub const attributes = [_]Attribute{
         },
     },
     .{
-        .name = "entity_src_gen.pdbx_host_org_scientific_name",
-        .description = "Expression system of an entity, by scientific name",
-        .kind = .text,
-        .single = false,
-        .sources = &.{.{ .category = "entity_src_gen", .sql = "select x.pdbx_host_org_scientific_name as v from entity_src_gen x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "entity.pdbx_description",
-        .description = "Name of a polymer entity, such as Hemoglobin subunit alpha",
-        .kind = .text,
-        .single = false,
-        .sources = &.{.{ .category = "entity", .sql = "select x.pdbx_description as v from entity x where x.pdbid = b.pdbid and x.type = 'polymer'" }},
-    },
-    .{
-        .name = "struct_ref.pdbx_db_accession",
-        .description = "Sequence database accession of an entity, such as the UniProt accession P69905",
+        .name = "zmine.taxonomy_id",
+        .label = "Source taxonomy ID",
+        .group = "Molecules",
+        .description = "NCBI taxonomy ID of an entity's source organism, such as 9606",
         .kind = .keyword,
         .single = false,
-        .sources = &.{.{ .category = "struct_ref", .sql = "select x.pdbx_db_accession as v from struct_ref x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "exptl.method",
-        .description = "Experimental method, such as X-RAY DIFFRACTION or ELECTRON MICROSCOPY",
-        .kind = .keyword,
-        .single = false,
-        .sources = &.{.{ .category = "exptl", .sql = "select x.method as v from exptl x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.resolution",
-        .description = "Resolution in angstroms: the least of refine.ls_d_res_high and em_3d_reconstruction.resolution",
-        .kind = .number,
-        .single = true,
+        .combine = .@"union",
         .sources = &.{
-            .{ .category = "refine", .sql = "select min(x.ls_d_res_high) from refine x where x.pdbid = b.pdbid" },
-            .{ .category = "em_3d_reconstruction", .sql = "select min(x.resolution) from em_3d_reconstruction x where x.pdbid = b.pdbid" },
+            .{ .category = "entity_src_gen", .sql = "select x.pdbx_gene_src_ncbi_taxonomy_id as v from entity_src_gen x where x.pdbid = b.pdbid" },
+            .{ .category = "entity_src_nat", .sql = "select x.pdbx_ncbi_taxonomy_id as v from entity_src_nat x where x.pdbid = b.pdbid" },
+            .{ .category = "pdbx_entity_src_syn", .sql = "select x.ncbi_taxonomy_id as v from pdbx_entity_src_syn x where x.pdbid = b.pdbid" },
         },
     },
-    .{
-        .name = "zmine.initial_release_date",
-        .description = "Date of the first release: the earliest pdbx_audit_revision_history.revision_date",
-        .kind = .date,
-        .single = true,
-        .sources = &.{.{ .category = "pdbx_audit_revision_history", .sql = "select min(x.revision_date) as v from pdbx_audit_revision_history x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "entity_poly.type",
-        .description = "Type of a polymer entity, such as polypeptide(L)",
-        .kind = .keyword,
-        .single = false,
-        .sources = &.{.{ .category = "entity_poly", .sql = "select x.type as v from entity_poly x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "pdbx_entity_nonpoly.comp_id",
-        .description = "Chemical component of a non-polymer entity, such as HEM",
-        .kind = .keyword,
-        .single = false,
-        .sources = &.{.{ .category = "pdbx_entity_nonpoly", .sql = "select x.comp_id as v from pdbx_entity_nonpoly x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "chem_comp.id",
-        .description = "Chemical component anywhere in the entry, polymer residues included, such as ALA or HEM",
-        .kind = .keyword,
-        .single = false,
-        .sources = &.{.{ .category = "chem_comp", .sql = "select x.id as v from chem_comp x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "pdbx_molecule.prd_id",
-        .description = "BIRD reference molecule in the entry, such as PRD_000001",
-        .kind = .keyword,
-        .single = false,
-        .sources = &.{.{ .category = "pdbx_molecule", .sql = "select x.prd_id as v from pdbx_molecule x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.entity_count",
-        .description = "Number of entities",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.polymer_entity_count",
-        .description = "Number of polymer entities",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid and x.type = 'polymer'" }},
-    },
-    .{
-        .name = "zmine.chain_count",
-        .description = "Number of chains (struct_asym) in the deposited model",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_chain_summary x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.assembly_count",
-        .description = "Number of assemblies",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_assembly_summary x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.model_count",
-        .description = "Number of models in atom_site",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select x.model_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }},
-    },
-    .{
-        .name = "zmine.atom_site_count",
-        .description = "Number of atom_site rows",
-        .kind = .number,
-        .single = true,
-        .sources = &.{.{ .category = null, .sql = "select x.row_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }},
-    },
+    .{ .name = "entity_src_gen.pdbx_host_org_scientific_name", .label = "Expression system", .group = "Molecules", .description = "Expression system of an entity, by scientific name", .kind = .text, .single = false, .sources = column("entity_src_gen", "pdbx_host_org_scientific_name") },
+    .{ .name = "entity_src_gen.pdbx_gene_src_gene", .label = "Gene name", .group = "Molecules", .description = "Gene of an entity, such as HBB", .kind = .text, .single = false, .sources = column("entity_src_gen", "pdbx_gene_src_gene") },
+    .{ .name = "struct_ref.pdbx_db_accession", .label = "Sequence accession (UniProt)", .group = "Molecules", .description = "Sequence database accession of an entity, such as the UniProt accession P69905", .kind = .keyword, .single = false, .sources = column("struct_ref", "pdbx_db_accession") },
+    .{ .name = "entity.pdbx_ec", .label = "EC number", .group = "Molecules", .description = "Enzyme Commission number of an entity, such as 3.4.21.4", .kind = .text, .single = false, .sources = column("entity", "pdbx_ec") },
+    .{ .name = "entity.pdbx_mutation", .label = "Mutation", .group = "Molecules", .description = "Mutations of an entity as the depositors describe them, such as G12C", .kind = .text, .single = false, .sources = column("entity", "pdbx_mutation") },
+    .{ .name = "entity_poly.type", .label = "Polymer type", .group = "Molecules", .description = "Type of a polymer entity, such as polypeptide(L)", .kind = .keyword, .single = false, .sources = column("entity_poly", "type") },
+    .{ .name = "entity_poly.pdbx_seq_one_letter_code_can", .label = "Sequence (one-letter)", .group = "Molecules", .description = "Sequence of a polymer entity in one-letter codes; contains finds a motif", .kind = .text, .single = false, .sources = column("entity_poly", "pdbx_seq_one_letter_code_can") },
+    .{ .name = "zmine.sequence_length", .label = "Polymer sequence length", .group = "Molecules", .description = "Sequence length of a polymer entity", .kind = .number, .single = false, .sources = &.{.{ .category = null, .sql = "select x.sequence_length as v from zmine_entity_summary x where x.pdbid = b.pdbid and x.type = 'polymer'" }} },
+    .{ .name = "pdbx_struct_assembly.oligomeric_details", .label = "Oligomeric state", .group = "Molecules", .description = "Oligomeric state of an assembly, such as tetrameric", .kind = .text, .single = false, .sources = column("pdbx_struct_assembly", "oligomeric_details") },
+    .{ .name = "pdbx_struct_assembly.oligomeric_count", .label = "Oligomeric count", .group = "Molecules", .description = "Number of polymer chains in an assembly", .kind = .number, .single = false, .sources = column("pdbx_struct_assembly", "oligomeric_count") },
+    // Ligands
+    .{ .name = "pdbx_entity_nonpoly.comp_id", .label = "Ligand ID", .group = "Ligands", .description = "Chemical component of a non-polymer entity, such as HEM", .kind = .keyword, .single = false, .sources = column("pdbx_entity_nonpoly", "comp_id") },
+    .{ .name = "pdbx_entity_nonpoly.name", .label = "Ligand name", .group = "Ligands", .description = "Name of a non-polymer entity, such as PROTOPORPHYRIN IX CONTAINING FE", .kind = .text, .single = false, .sources = column("pdbx_entity_nonpoly", "name") },
+    .{ .name = "chem_comp.id", .label = "Any component ID", .group = "Ligands", .description = "Chemical component anywhere in the entry, polymer residues included, such as ALA or HEM", .kind = .keyword, .single = false, .sources = column("chem_comp", "id") },
+    .{ .name = "pdbx_struct_mod_residue.label_comp_id", .label = "Modified residue", .group = "Ligands", .description = "Modified residue in a polymer, such as MSE", .kind = .keyword, .single = false, .sources = column("pdbx_struct_mod_residue", "label_comp_id") },
+    .{ .name = "pdbx_molecule.prd_id", .label = "BIRD ID", .group = "Ligands", .description = "BIRD reference molecule in the entry, such as PRD_000001", .kind = .keyword, .single = false, .sources = column("pdbx_molecule", "prd_id") },
+    // Validation
+    .{ .name = "pdbx_vrpt_summary_geometry.clashscore", .label = "Clashscore", .group = "Validation", .description = "Clashscore of the wwPDB validation report", .kind = .number, .single = true, .sources = least("pdbx_vrpt_summary_geometry", "clashscore") },
+    .{ .name = "pdbx_vrpt_summary_geometry.percent_ramachandran_outliers", .label = "Ramachandran outliers (%)", .group = "Validation", .description = "Percentage of Ramachandran outliers in the wwPDB validation report", .kind = .number, .single = true, .sources = least("pdbx_vrpt_summary_geometry", "percent_ramachandran_outliers") },
+    .{ .name = "pdbx_vrpt_summary_geometry.percent_rotamer_outliers", .label = "Sidechain outliers (%)", .group = "Validation", .description = "Percentage of side-chain rotamer outliers in the wwPDB validation report", .kind = .number, .single = true, .sources = least("pdbx_vrpt_summary_geometry", "percent_rotamer_outliers") },
+    .{ .name = "pdbx_vrpt_summary_diffraction.percent_rsrz_outliers", .label = "RSRZ outliers (%)", .group = "Validation", .description = "Percentage of RSRZ outliers in the wwPDB validation report", .kind = .number, .single = true, .sources = least("pdbx_vrpt_summary_diffraction", "percent_rsrz_outliers") },
+    .{ .name = "pdbx_vrpt_summary_em.q_score", .label = "Q-score (EM)", .group = "Validation", .description = "Q-score of the model in its map, from the wwPDB validation report", .kind = .number, .single = true, .sources = least("pdbx_vrpt_summary_em", "q_score") },
+    // Counts
+    .{ .name = "zmine.entity_count", .label = "Number of entities", .group = "Counts", .description = "Number of entities", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid" }} },
+    .{ .name = "zmine.polymer_entity_count", .label = "Number of polymer entities", .group = "Counts", .description = "Number of polymer entities", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_entity_summary x where x.pdbid = b.pdbid and x.type = 'polymer'" }} },
+    .{ .name = "zmine.chain_count", .label = "Number of chains", .group = "Counts", .description = "Number of chains (struct_asym) in the deposited model", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_chain_summary x where x.pdbid = b.pdbid" }} },
+    .{ .name = "zmine.assembly_count", .label = "Number of assemblies", .group = "Counts", .description = "Number of assemblies", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select count(*) as v from zmine_assembly_summary x where x.pdbid = b.pdbid" }} },
+    .{ .name = "zmine.model_count", .label = "Number of models", .group = "Counts", .description = "Number of models in atom_site", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select x.model_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }} },
+    .{ .name = "zmine.atom_site_count", .label = "Number of atoms", .group = "Counts", .description = "Number of atom_site rows", .kind = .number, .single = true, .sources = &.{.{ .category = null, .sql = "select x.row_count as v from zmine_atom_site_summary x where x.pdbid = b.pdbid" }} },
 };
 
 /// Attributes shown in every result row, in this order.
@@ -269,6 +243,45 @@ const facets = [_]Facet{
 /// Upper bounds of the resolution facet's ranges, in angstroms; a last range
 /// holds everything above.
 pub const resolution_bins = "1.5,2,2.5,3,4";
+
+/// The attribute of a name: a labeled one, or else any item of the
+/// catalog, named `category.column`, whose attribute is allocated with
+/// `allocator`. Null for a name that is neither.
+pub fn resolve(allocator: std.mem.Allocator, name: []const u8) !?*const Attribute {
+    if (findAttribute(name)) |attribute| return attribute;
+    const dot = std.mem.indexOfScalar(u8, name, '.') orelse return null;
+    const category = catalog.findCategory(name[0..dot]) orelse return null;
+    const item = &category.items[category.findColumn(name[dot + 1 ..]) orelse return null];
+    const sources = try allocator.alloc(Source, 1);
+    sources[0] = .{
+        .category = category.name,
+        .sql = try std.fmt.allocPrint(allocator, "select x.\"{s}\" as v from \"{s}\" x where x.pdbid = b.pdbid", .{ item.storedColumn(), category.name }),
+    };
+    const attribute = try allocator.create(Attribute);
+    attribute.* = .{
+        .name = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ category.name, item.column }),
+        .label = "",
+        .group = "",
+        .description = "",
+        .kind = itemKind(item),
+        .single = oneRowPerEntry(category),
+        .sources = sources,
+    };
+    return attribute;
+}
+
+fn itemKind(item: *const catalog.Item) Kind {
+    return switch (item.column_type) {
+        .integer, .float => .number,
+        .date => .date,
+        .text, .boolean => .text,
+    };
+}
+
+/// Whether a category has at most one row per entry: its key is the entry.
+fn oneRowPerEntry(category: *const catalog.Category) bool {
+    return category.keys.len == 1 and std.mem.eql(u8, category.keys[0], "entry_id");
+}
 
 pub fn findAttribute(name: []const u8) ?*const Attribute {
     for (&attributes) |*attribute| {
@@ -364,6 +377,7 @@ pub const Refusal = struct {
 };
 
 pub const max_limit = 100;
+pub const max_columns = 12;
 pub const default_limit = 25;
 const max_nodes = 64;
 const max_depth = 8;
@@ -441,7 +455,7 @@ const Builder = struct {
 
     fn terminal(self: *Builder, object: std.json.ObjectMap) !void {
         const name = try self.string(object, "attribute", true) orelse unreachable;
-        const attribute = findAttribute(name) orelse return self.refuse("unknown attribute", name);
+        const attribute = try resolve(self.allocator, name) orelse return self.refuse("unknown attribute", name);
         if (!available(attribute, self.selection))
             return self.refuse("the categories this attribute reads are not loaded", name);
         const operator_name = try self.string(object, "operator", true) orelse unreachable;
@@ -569,7 +583,7 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
     };
     var iterator = root.iterator();
     while (iterator.next()) |member| {
-        const known = [_][]const u8{ "query", "sort", "offset", "limit", "facets" };
+        const known = [_][]const u8{ "query", "sort", "offset", "limit", "facets", "columns" };
         for (known) |name| {
             if (std.mem.eql(u8, member.key_ptr.*, name)) break;
         } else return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
@@ -599,7 +613,7 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
             .string => |text| text,
             else => return .{ .refusal = .{ .message = "the sort attribute must be a string" } },
         };
-        const attribute = findAttribute(name) orelse
+        const attribute = try resolve(allocator, name) orelse
             return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
         if (!attribute.single) return .{ .refusal = .{ .message = "an attribute with several values per entry cannot be sorted by", .subject = name } };
         if (!available(attribute, selection))
@@ -615,6 +629,27 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
             } else if (!std.mem.eql(u8, text, "asc")) {
                 return .{ .refusal = .{ .message = "the sort direction must be asc or desc", .subject = text } };
             }
+        }
+    }
+
+    // Further attributes to return per entry, for a table of results.
+    var columns: std.ArrayListUnmanaged(*const Attribute) = .empty;
+    if (root.get("columns")) |value| {
+        const list = switch (value) {
+            .array => |array| array.items,
+            else => return .{ .refusal = .{ .message = "columns must be an array of attribute names" } },
+        };
+        if (list.len > max_columns) return .{ .refusal = .{ .message = "too many columns" } };
+        for (list) |item| {
+            const name = switch (item) {
+                .string => |text| text,
+                else => return .{ .refusal = .{ .message = "columns must be an array of attribute names" } },
+            };
+            const attribute = try resolve(allocator, name) orelse
+                return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+            if (!available(attribute, selection))
+                return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+            try columns.append(allocator, attribute);
         }
     }
 
@@ -644,6 +679,7 @@ pub fn build(allocator: std.mem.Allocator, body: []const u8, selection: *const S
     });
     try writer.writeAll("select json_build_object('total', (select count(*) from hits), 'entries', coalesce((select json_agg(e) from (\n    select b.pdbid");
     try writeResultColumns(writer, selection);
+    for (columns.items) |attribute| try writeColumn(writer, attribute, selection);
     try writer.writeAll("\n    from page b\n) e), '[]'::json)");
     if (want_facets) try writeFacets(writer, selection);
     try writer.writeAll(")::text");
@@ -691,24 +727,28 @@ fn writeFacets(writer: *std.Io.Writer, selection: *const Selection) !void {
 /// The result columns of an entry `b`, each prefixed with a comma, null
 /// where the attribute is unavailable. A multi-valued attribute is an array.
 pub fn writeResultColumns(writer: *std.Io.Writer, selection: *const Selection) !void {
-    for (result_columns) |name| {
-        const attribute = findAttribute(name).?;
-        try writer.writeAll(",\n        ");
-        if (!available(attribute, selection)) {
-            try writer.print("null as \"{s}\"", .{name});
-        } else if (attribute.single) {
-            try writer.writeAll("(");
-            try writeValues(writer, attribute, selection);
-            try writer.print(") as \"{s}\"", .{name});
-        } else if (attribute.ordered) {
-            try writer.writeAll("(select coalesce(json_agg(q.v), '[]'::json) from (");
-            try writeValues(writer, attribute, selection);
-            try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
-        } else {
-            try writer.writeAll("(select coalesce(json_agg(distinct q.v order by q.v), '[]'::json) from (");
-            try writeValues(writer, attribute, selection);
-            try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
-        }
+    for (result_columns) |name| try writeColumn(writer, findAttribute(name).?, selection);
+}
+
+/// One result column, prefixed with a comma and named after the attribute:
+/// null where the attribute is unavailable, an array for a multi-valued one.
+fn writeColumn(writer: *std.Io.Writer, attribute: *const Attribute, selection: *const Selection) !void {
+    const name = attribute.name;
+    try writer.writeAll(",\n        ");
+    if (!available(attribute, selection)) {
+        try writer.print("null as \"{s}\"", .{name});
+    } else if (attribute.single) {
+        try writer.writeAll("(");
+        try writeValues(writer, attribute, selection);
+        try writer.print(") as \"{s}\"", .{name});
+    } else if (attribute.ordered) {
+        try writer.writeAll("(select coalesce(json_agg(q.v), '[]'::json) from (");
+        try writeValues(writer, attribute, selection);
+        try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
+    } else {
+        try writer.writeAll("(select coalesce(json_agg(distinct q.v order by q.v), '[]'::json) from (");
+        try writeValues(writer, attribute, selection);
+        try writer.print(") q where q.v is not null) as \"{s}\"", .{name});
     }
 }
 
@@ -723,6 +763,10 @@ pub fn writeAttributes(writer: *std.Io.Writer, selection: *const Selection) !voi
         try stringify.beginObject();
         try stringify.objectField("name");
         try stringify.write(attribute.name);
+        try stringify.objectField("label");
+        try stringify.write(attribute.label);
+        try stringify.objectField("group");
+        try stringify.write(attribute.group);
         try stringify.objectField("description");
         try stringify.write(attribute.description);
         try stringify.objectField("kind");
@@ -740,6 +784,38 @@ pub fn writeAttributes(writer: *std.Io.Writer, selection: *const Selection) !voi
         try stringify.endObject();
     }
     try stringify.endArray();
+    // Every item of the selected categories, as [column, kind, single]; the
+    // operators of a kind are in "operators".
+    try stringify.objectField("categories");
+    try stringify.beginArray();
+    var iterator = selection.included.iterator(.{});
+    while (iterator.next()) |index| {
+        const category = &catalog.categories[index];
+        try stringify.beginArray();
+        try stringify.write(category.name);
+        try stringify.beginArray();
+        for (category.items) |*item| {
+            try stringify.beginArray();
+            try stringify.write(item.column);
+            try stringify.write(@tagName(itemKind(item)));
+            try stringify.write(oneRowPerEntry(category));
+            try stringify.endArray();
+        }
+        try stringify.endArray();
+        try stringify.endArray();
+    }
+    try stringify.endArray();
+    try stringify.objectField("operators");
+    try stringify.beginObject();
+    for (std.enums.values(Kind)) |kind| {
+        try stringify.objectField(@tagName(kind));
+        try stringify.beginArray();
+        for (std.enums.values(Operator)) |operator| {
+            if (operator.allowed(kind)) try stringify.write(@tagName(operator));
+        }
+        try stringify.endArray();
+    }
+    try stringify.endObject();
     try stringify.endObject();
 }
 
@@ -794,7 +870,7 @@ test "a query becomes parameterized SQL" {
     try std.testing.expectEqualStrings("hem", request.params[2]);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v ilike $1::text") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "q.v <= $2::text::double precision") != null);
-    try std.testing.expect(std.mem.indexOf(u8, request.sql, "not exists (select 1 from (select x.comp_id") != null);
+    try std.testing.expect(std.mem.indexOf(u8, request.sql, "not exists (select 1 from (select x.\"comp_id\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "desc nulls last, b.pdbid asc") != null);
     try std.testing.expect(std.mem.indexOf(u8, request.sql, "offset 0 limit 10") != null);
     // No value reaches the SQL text.
@@ -837,6 +913,32 @@ test "a union attribute and facets" {
     const plain = try build(arena.allocator(), "{}", &selection);
     try std.testing.expect(std.mem.indexOf(u8, plain.request.sql, "'facets'") == null);
     try std.testing.expect((try build(arena.allocator(), "{\"facets\": 1}", &selection)) == .refusal);
+}
+
+test "any item of the catalog is an attribute" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var selection: Selection = .none;
+    try selection.add("refine");
+    try selection.add("cell");
+    const result = try build(allocator,
+        \\{"query": {"type": "terminal", "attribute": "refine.ls_number_reflns_obs", "operator": "greater", "value": "1000"},
+        \\ "sort": {"attribute": "cell.length_a", "direction": "desc"}, "columns": ["refine.pdbx_refine_id", "cell.volume"]}
+    , &selection);
+    const sql = result.request.sql;
+    try std.testing.expect(std.mem.indexOf(u8, sql, "select x.\"ls_number_reflns_obs\" as v from \"refine\" x") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "q.v > $1::text::double precision") != null);
+    // cell has one row per entry, so it can be sorted by and is one value.
+    try std.testing.expect(std.mem.indexOf(u8, sql, "(select x.\"length_a\" as v from \"cell\" x where x.pdbid = b.pdbid) desc nulls last") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "(select x.\"volume\" as v from \"cell\" x where x.pdbid = b.pdbid) as \"cell.volume\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "json_agg(distinct q.v order by q.v), '[]'::json) from (select x.\"pdbx_refine_id\"") != null);
+    // refine has a row per method: not sortable.
+    try std.testing.expect((try build(allocator, "{\"sort\": {\"attribute\": \"refine.ls_d_res_low\"}}", &selection)) == .refusal);
+    // Unloaded and unknown items are refused.
+    try std.testing.expect((try build(allocator, "{\"columns\": [\"exptl.method\"]}", &selection)) == .refusal);
+    try std.testing.expect((try build(allocator, "{\"columns\": [\"refine.no_such_item\"]}", &selection)) == .refusal);
+    try std.testing.expect((try build(allocator, "{\"columns\": [\"refine\\\"; drop\"]}", &selection)) == .refusal);
 }
 
 test "bad queries are refused with a reason" {

@@ -83,8 +83,14 @@ has "\"schema\":\"$schema\""
 has '"layout":"entry"'
 has '"entries":5'
 [[ $(get /api/attributes) == 200 ]] || fail
-has '{"name":"zmine.resolution","description":'
+has '{"name":"zmine.resolution","label":"Resolution (Å)","group":"Experiment","description":'
 has '"kind":"number","single":true,"available":true,"operators":["equals","less","less_or_equal","greater","greater_or_equal","exists"]}'
+# Every item of the loaded categories is listed, and the dictionary of them.
+has '["cell",[["angle_alpha","number",true],'
+has '"operators":{"text":["exact_match","contains_phrase","exists"],'
+[[ $(get /api/dictionary) == 200 ]] || fail
+has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","items":{'
+has '"ls_d_res_high":{"description":"The smallest value(in angstroms) for the interplanar spacings for the reflection data used in the refinement.","units":"angstroms"}'
 
 # Every entry, in PDB ID order.
 [[ $(post /api/entries/search '{}') == 200 ]] || fail
@@ -140,6 +146,14 @@ methods=$(q "select count(distinct method) from $schema.exptl")
 has '"zmine.resolution":[{"value":'
 has '"zmine.initial_release_date":[{"value":'
 [[ $(post /api/entries/search '{"facets": "yes"}') == 400 ]] || fail
+
+# Any item of a loaded category, as a condition, a sort, and a column.
+[[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "cell.length_a", "operator": "greater", "value": "60"}, "sort": {"attribute": "cell.length_a", "direction": "desc"}, "columns": ["cell.length_a", "refine.pdbx_refine_id"]}') == 200 ]] || fail
+expected=$(q "select string_agg(pdbid, ',' order by length_a desc) from $schema.cell where length_a > 60")
+[[ $(body | grep -o '"pdbid":"[0-9a-z]*"' | sed 's/"pdbid":"//; s/"//' | paste -sd, -) == "$expected" ]] || fail
+has '"refine.pdbx_refine_id":["X-RAY DIFFRACTION"]'
+[[ $(post /api/entries/search '{"sort": {"attribute": "refine.ls_d_res_low"}}') == 400 ]] || fail
+[[ $(post /api/entries/search '{"columns": ["atom_site.cartn_x"]}') == 400 ]] || fail
 
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail

@@ -11,6 +11,10 @@ const std = @import("std");
 const generated = @import("catalog/generated.zig");
 
 pub const dictionary_title = generated.dictionary_title;
+/// Descriptions, units, and enumerated values of the dictionaries'
+/// categories and items, keyed by category and column name
+/// (tools/catalog/generate_descriptions.py).
+pub const descriptions_json = @embedFile("catalog/descriptions.json");
 pub const dictionary_version = generated.dictionary_version;
 /// Extension dictionaries, which add categories the main dictionary does
 /// not define (`mmcif_pdbx_vrpt.dic`, the validation reports).

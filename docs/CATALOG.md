@@ -30,7 +30,16 @@ python3 tools/catalog/generate_catalog.py /path/to/mmcif_pdbx.json.gz \
     /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/generated.zig
 ```
 
-`src/catalog/generated.zig` is generated and must not be edited.
+The same dictionaries give the descriptions, units, and enumerated values
+that the advanced search of `zmine serve` shows (`GUI.md`):
+
+```sh
+python3 tools/catalog/generate_descriptions.py /path/to/mmcif_pdbx.json.gz \
+    /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/descriptions.json
+```
+
+`src/catalog/generated.zig` and `src/catalog/descriptions.json` are
+generated and must not be edited.
 `src/catalog.zig` is handwritten: the types, case-insensitive lookup of
 categories and items, and the tests that check the generated data.
 
