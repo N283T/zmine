@@ -886,6 +886,18 @@ fn route(
             },
         }
     }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "sql")) {
+        if (method != .POST) return methodNotAllowed(arena);
+        const built = try search.buildFor(arena, body, &state.selection, .sql_text);
+        const request = switch (built) {
+            .refusal => |refusal| return errorResponse(arena, .bad_request, "bad_query", refusal.message, refusal.subject),
+            .request => |request| request,
+        };
+        var out: std.Io.Writer.Allocating = .init(arena);
+        var stringify: std.json.Stringify = .{ .writer = &out.writer };
+        try stringify.write(.{ .sql = request.sql });
+        return .{ .body = out.written() };
+    }
     if (parts.len == 2 and std.mem.eql(u8, parts[0], "entries") and std.mem.eql(u8, parts[1], "export")) {
         if (method != .POST) return methodNotAllowed(arena);
         const built = try search.buildFor(arena, body, &state.selection, .export_rows);

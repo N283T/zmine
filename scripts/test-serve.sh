@@ -170,6 +170,14 @@ grep -q '^4hhb,THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS
 [[ $(post /api/entries/export '{"format": "xml"}') == 400 ]] || fail
 [[ $(get /api/entries/export) == 405 ]] || fail
 
+# A search as SQL, which the console runs to the same entries.
+[[ $(post /api/entries/sql '{"query": {"type": "terminal", "attribute": "pdbx_entity_nonpoly.comp_id", "operator": "exact_match", "value": "HEM"}, "columns": ["struct.title"]}') == 200 ]] || fail
+has '"sql":"-- An entry search of zmine as SQL'
+has "upper(q.v) = upper('HEM'::text)"
+sql=$(body | python3 -c 'import json,sys; print(json.dumps({"sql": json.load(sys.stdin)["sql"].rstrip().rstrip(";")}))')
+[[ $(post /api/sql "$sql") == 200 ]] || fail
+has '"4hhb"'
+
 # Refused queries.
 [[ $(post /api/entries/search '{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "1; drop table zmine_block"}}') == 400 ]] || fail
 has '"code":"bad_query"'
