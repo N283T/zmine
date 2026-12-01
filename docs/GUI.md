@@ -221,8 +221,10 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   searched-on columns each with a switch, so that a column switched off can
   be switched on again, and adds any attribute with the attribute picker. A
   column with one value per entry sorts by its heading. The table scrolls
-  inside a frame of the window's height, so that its horizontal scroll bar
-  is always in view, with the heading row and PDB IDs fixed.
+  inside a frame of the window's height with the heading row and PDB IDs
+  fixed; its horizontal scroll bar is a separate bar stuck to the bottom of
+  the window while the table is in view, drawn so that macOS does not hide
+  it.
 - **Advanced Search is its own page** (`#/advanced`, decided with the owner
   on 2026-12-01), as RCSB's query builder is: conditions on any item of the
   loaded categories, combined with all or any, each negatable, with the same

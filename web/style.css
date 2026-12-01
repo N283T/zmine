@@ -291,3 +291,14 @@ dl.searched { border-left: 3px solid color-mix(in srgb, var(--accent) 45%, trans
 .columns-panel li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 4px; font-size: 13px; }
 .columns-panel li label { display: flex; align-items: center; gap: 4px; }
 .columns-panel .searched-key { margin-left: 4px; }
+/* The table's own horizontal scroll bar, at the bottom of the window. The
+   WebKit scroll bar styles make it always visible, even where the system
+   hides scroll bars. The frame keeps only its vertical bar. */
+.table-wrap { position: relative; }
+.hscroll { position: sticky; bottom: 0; z-index: 4; overflow-x: auto; overflow-y: hidden; height: 14px; background: var(--bg); border-top: 1px solid var(--line); }
+.hscroll-inner { height: 1px; }
+.hscroll::-webkit-scrollbar { height: 12px; }
+.hscroll::-webkit-scrollbar-track { background: var(--bg); }
+.hscroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 55%, transparent); border-radius: 6px; border: 2px solid var(--bg); }
+.table-frame::-webkit-scrollbar { height: 0; width: 10px; }
+.table-frame::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 5px; }
