@@ -42,6 +42,42 @@ function show(...nodes) {
   main.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
 
+// Copy text to the clipboard, also where the page is not a secure context
+// (plain http to a lab server), and say so briefly.
+async function copyText(text, what) {
+  let done = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); done = true; }
+  } catch { /* fall back below */ }
+  if (!done) {
+    const area = h("textarea", { style: "position:fixed;left:-9999px;top:0", readonly: true });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    try { done = document.execCommand("copy"); } catch { done = false; }
+    area.remove();
+  }
+  toast(done ? `Copied ${what || "to the clipboard"}` : "Could not copy; select the text and copy it by hand");
+  return done;
+}
+
+function toast(message) {
+  const el = h("div", { class: "toast", role: "status" }, message);
+  document.body.append(el);
+  setTimeout(() => el.classList.add("gone"), 1600);
+  setTimeout(() => el.remove(), 2100);
+}
+
+// Offer a downloaded body as a file.
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function showError(error) {
   show(h("p", { class: "error" }, String(error.message || error)));
 }

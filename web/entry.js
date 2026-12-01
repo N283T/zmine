@@ -293,6 +293,9 @@ function entryHeader(e, c) {
       ]),
       h("div", { class: "entry-links" },
         h("a", { href: fileUrl(e), download: "" }, "Download mmCIF"),
+        e.source && e.source.source_path
+          ? h("button", { type: "button", class: "link", title: e.source.source_path, onclick: () => copyText(e.source.source_path, "the file path") }, "Copy file path")
+          : null,
         external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
         external(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
         external(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe"))),

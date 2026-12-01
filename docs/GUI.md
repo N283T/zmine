@@ -215,6 +215,8 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   release date, method and resolution, organisms, macromolecules, and
   ligands (water left out), sorted by newest release, oldest release, best
   resolution, or PDB ID.
+- **Download** the results as CSV or TSV: every hit up to 50,000, with the
+  table's columns, or from the cards the default and searched-on ones.
 - **Refinements can be hidden**, the whole column or each group, and stay
   so on that browser (`localStorage`).
 - **The attributes searched on are shown** with the results (decided with
@@ -458,6 +460,7 @@ later phase are not implemented.
 | `GET /api/info` | zmine version, schema, schema version, layout, loaded categories, entry count |
 | `GET /api/attributes` | the search attributes, their kinds and operators, and whether they are available |
 | `POST /api/entries/search` | search, paged (see "Entry search") |
+| `POST /api/entries/export` | every hit of a search, at most 50,000, as CSV or TSV (`"format"`), with the PDB ID and the `columns` asked for (at most 40) in that order; arrays joined by `; ` |
 | `GET /api/entries/{pdbid}` | the entry page's data (see "Entry page"), overview, summaries, provenance, warning count, and the categories with rows |
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` | the source file, gzip as stored with `Content-Encoding` |
