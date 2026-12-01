@@ -68,6 +68,8 @@ const State = struct {
     info_json: []const u8,
     /// `/api/attributes`.
     attributes_json: []const u8,
+    /// `/api/dictionary`.
+    dictionary_json: []const u8,
     /// The entry detail query; `$1` is the requested ID.
     entry_sql: []const u8,
     /// Present with `--chem-schema`.
@@ -155,6 +157,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .selection = metadata.selection,
         .info_json = info.written(),
         .attributes_json = attributes.written(),
+        .dictionary_json = try dictionaryJsonAlloc(arena, &metadata.selection),
         .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
         .chem = chem,
         .job = if (sync_job) |*value| value else null,
@@ -323,6 +326,23 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
 /// The entry detail document: block, source, the overview columns, the
 /// summaries, the current run's warning count, and the selected categories
 /// with rows for the entry.
+/// The dictionary descriptions of the selected categories and their items.
+fn dictionaryJsonAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const u8 {
+    const all = try std.json.parseFromSliceLeaky(std.json.Value, arena, catalog.descriptions_json, .{});
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var stringify: std.json.Stringify = .{ .writer = &out.writer };
+    try stringify.beginObject();
+    var iterator = selection.included.iterator(.{});
+    while (iterator.next()) |index| {
+        const name = catalog.categories[index].name;
+        const entry = all.object.get(name) orelse continue;
+        try stringify.objectField(name);
+        try stringify.write(entry);
+    }
+    try stringify.endObject();
+    return out.written();
+}
+
 fn entrySqlAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const u8 {
     var sql: std.Io.Writer.Allocating = .init(arena);
     const writer = &sql.writer;
@@ -841,6 +861,10 @@ fn route(
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "info")) {
         if (method != .GET) return methodNotAllowed(arena);
         return .{ .body = state.info_json };
+    }
+    if (parts.len == 1 and std.mem.eql(u8, parts[0], "dictionary")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        return .{ .body = state.dictionary_json };
     }
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "attributes")) {
         if (method != .GET) return methodNotAllowed(arena);

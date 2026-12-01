@@ -209,11 +209,23 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   release date, method and resolution, organisms, macromolecules, and
   ligands (water left out), sorted by newest release, oldest release, best
   resolution, or PDB ID.
-- **Advanced search**, the condition builder of the first version, folded
-  under the box and applied together with the text and refinements.
-- The whole search is in the URL (`#/search?q=...&f=...&a=...`), so it can
-  be bookmarked and shared; links such as "entries with this ligand" open a
-  search with a refinement.
+- **Results as a table**, as an alternative to cards: PDB ID and chosen
+  columns, any attribute among them, added with the attribute picker and
+  removed with their ×. A column with one value per entry sorts by its
+  heading.
+- **Advanced Search is its own page** (`#/advanced`, decided with the owner
+  on 2026-12-01), as RCSB's query builder is: conditions on any item of the
+  loaded categories, combined with all or any, each negatable, with the same
+  results, refinements, and table below. An attribute is picked from a
+  searchable list: the labeled attributes by group (Entry, Publication,
+  Experiment, Molecules, Ligands, Validation, Counts) first, then every item
+  of the loaded categories, matched by label, name, and the words of its
+  dictionary description, so that "crystal ph" finds
+  `exptl_crystal_grow.ph`. Each condition shows the item's description and
+  units, and offers the dictionary's enumerated values.
+- The whole search is in the URL (`#/search?q=...&f=...&sort=...&view=...&cols=...`,
+  `#/advanced?a=...`), so it can be bookmarked and shared; links such as
+  "entries with this ligand" open a search with a refinement.
 
 The page builds an ordinary query tree for the API below; the free text and
 refinements are not a separate API.
@@ -231,7 +243,8 @@ API, a tree of `group` nodes over `terminal` nodes:
   "sort": {"attribute": "zmine.initial_release_date", "direction": "desc"},
   "offset": 0,
   "limit": 25,
-  "facets": true
+  "facets": true,
+  "columns": ["cell.volume"]
 }
 ```
 
@@ -241,14 +254,31 @@ frequent values of `exptl.method`, `zmine.organism`, `entity_poly.type`, and
 `struct_keywords.pdbx_keywords`, release years of
 `zmine.initial_release_date`, and for `zmine.resolution` the index of the
 range in 1.5, 2, 2.5, 3, 4 Å (0 below 1.5, 5 from 4 up), each entry counted
-once per value. Without `query` every entry
+once per value. `columns`, at most 12 attribute names, adds those
+attributes to every result row. Without `query` every entry
 matches. A terminal matches an entry when any of the entry's values of the
 attribute satisfies it, as RCSB does for multi-valued attributes. Values are
 strings and bound as parameters; nothing the client sends becomes SQL text.
 A query has at most 64 nodes and 8 levels; `limit` is at most 100.
 
-The attributes, listed with their operators by `GET /api/attributes`, are
-mmCIF items named `category.item` and values zmine derives, named `zmine.*`:
+Every item of every loaded category is an attribute, named
+`category.column` (the column name of the item, `CATALOG.md`): numbers and
+dates by their column type, everything else text. Such an item has one
+value per entry, and so can be sorted by, when its category's key is the
+entry alone (`cell`, `struct`); otherwise it has a value per row. On top of
+those, `src/serve/search.zig` lists attributes with a label and a group for
+people: some are plain items (`refine.ls_r_factor_r_free`, labeled "R-free"
+and taken as the least value so that it sorts), some combine or filter
+items (`zmine.organism`, the primary citation's `zmine.citation_*`), and
+some are zmine's own values. `GET /api/attributes` lists the labeled
+attributes with their operators, every item of the loaded categories as
+`[column, kind, single]`, and the operators of each kind. `GET
+/api/dictionary` returns the dictionary's description, units, and
+enumerated values of the loaded categories and their items, generated from
+the same dictionaries as the catalog
+(`tools/catalog/generate_descriptions.py`, `src/catalog/descriptions.json`).
+
+Some of the labeled attributes:
 
 | Attribute | Kind | Value |
 | --- | --- | --- |
@@ -274,8 +304,8 @@ literally) and `exact_match` (case-insensitive); keywords take
 `exact_match`; numbers and dates take `equals`, `less`, `less_or_equal`,
 `greater`, and `greater_or_equal`; every attribute takes `exists`. An
 attribute whose categories the schema did not load is listed as unavailable
-and refused in a query. The attribute table is in `src/serve/search.zig`;
-adding an attribute is adding a row.
+and refused in a query; so is an item of an unloaded category. Giving an
+item a label is adding a row to the table in `src/serve/search.zig`.
 
 Each condition is an `exists` subquery on the attribute's table, keyed by
 `pdbid`, so no new index or schema change was needed. The speed on a
