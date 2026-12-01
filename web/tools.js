@@ -347,3 +347,213 @@ async function overview(box) {
     box.replaceChildren();
   }
 }
+
+// ---- Statistics ------------------------------------------------------------------
+//
+// The hits grouped by one attribute and optionally a second, as a table and
+// a chart: the entries in each group, or the mean, median, least, or
+// greatest of a numeric attribute over them. A number is grouped into bins,
+// a date by year, a text by value with the rarer ones as "Other". Opens as
+// SQL like the search itself.
+
+const statsDefaults = { by: "zmine.initial_release_date", by2: "exptl.method", measure: "count" };
+const statsOps = [["count", "Entry count"], ["mean", "Mean"], ["median", "Median"], ["min", "Least"], ["max", "Greatest"]];
+// Colours of the column groups; "Other" is grey.
+const seriesColors = ["#f7a41d", "#4fa3e0", "#7bc96f", "#e0607e", "#a98ae6", "#e0c34f", "#4fd1c5", "#e07b39", "#9aa5b1", "#c77dba", "#6f8de0", "#b8d65a"];
+
+function statsRequest(state) {
+  const [op, attribute] = (state.measure || "count").split(":");
+  const pivot = { rows: { attribute: state.by, top: 30, bins: 12 } };
+  if (state.by2) pivot.columns = { attribute: state.by2, top: 8, bins: 6 };
+  if (op !== "count" && attribute) pivot.measure = { op, attribute };
+  const body = { ...searchBody(state), pivot };
+  delete body.offset; delete body.limit; delete body.facets; delete body.columns; delete body.sort;
+  return body;
+}
+
+// The refinement that narrows the results to one group, or null for "Other".
+function groupRefinement(dimension, key) {
+  if (dimension.kind === "values") {
+    if (key === "") return null;
+    const group = dimension.groups.find((g) => g.key === key);
+    return { kind: "is", attribute: dimension.attribute, value: group ? group.label : key };
+  }
+  if (dimension.kind === "year") return { kind: "year", attribute: dimension.attribute, value: key };
+  const i = Number(key);
+  const step = (dimension.range_max - dimension.range_min) / dimension.bins;
+  const lo = i === 1 ? "" : String(dimension.range_min + (i - 1) * step);
+  const hi = i === dimension.bins ? "" : String(dimension.range_min + i * step);
+  return { kind: "range", attribute: dimension.attribute, value: `${lo}..${hi}` };
+}
+
+function groupLabel(dimension, group) {
+  if (dimension.kind === "histogram") {
+    const step = (dimension.range_max - dimension.range_min) / dimension.bins;
+    const i = Number(group.key);
+    const f = (x) => String(Number(x.toPrecision(3)));
+    const lo = dimension.range_min + (i - 1) * step;
+    if (i === 1) return `< ${f(lo + step)}`;
+    if (i === dimension.bins) return `≥ ${f(lo)}`;
+    return `${f(lo)}–${f(lo + step)}`;
+  }
+  return dimension.attribute === "zmine.organism" ? organismName(group.label)
+    : ["exptl.method", "struct_keywords.pdbx_keywords"].includes(dimension.attribute) ? titleCase(group.label) : group.label;
+}
+
+async function statsView(state, go, box) {
+  const by = isAvailable(state.by) ? state.by : statsDefaults.by;
+  const by2 = state.by2 === "" ? "" : isAvailable(state.by2) ? state.by2 : statsDefaults.by2;
+  const [op, measured] = (state.measure || "count").split(":");
+  const view = { ...state, by, by2, measure: op === "count" || !isAvailable(measured) ? "count" : `${op}:${measured}` };
+  const set = (change) => go({ ...view, ...change, view: "stats" });
+  const numeric = (a) => a.kind === "number" && a.single && a.name !== "pdbid";
+  const opSelect = h("select", { "aria-label": "Measure", onchange: (e) => {
+    const next = e.target.value;
+    set({ measure: next === "count" ? "count" : `${next}:${measured && isAvailable(measured) ? measured : "zmine.resolution"}` });
+  } }, statsOps.map(([key, label]) => h("option", { value: key, selected: key === op }, label)));
+  const tools = h("div", { class: "chart-tools stats-tools" },
+    h("span", { class: "muted small" }, "Group by"),
+    h("div", { class: "picker-host" }, attributePicker(by, (name) => set({ by: name }), { filter: (x) => x.name !== "pdbid" })),
+    h("span", { class: "muted small" }, "and"),
+    h("div", { class: "picker-host" }, attributePicker(by2 || null, (name) => set({ by2: name }), { placeholder: "(nothing)", filter: (x) => x.name !== "pdbid" })),
+    by2 ? h("button", { type: "button", class: "link small", title: "Group by one attribute only", onclick: () => set({ by2: "" }) }, "×") : null,
+    h("span", { class: "muted small" }, "Show"), opSelect,
+    view.measure !== "count" ? h("span", { class: "muted small" }, "of") : null,
+    view.measure !== "count" ? h("div", { class: "picker-host" }, attributePicker(measured, (name) => set({ measure: `${op}:${name}` }), { filter: numeric })) : null);
+  const out = h("div", {}, h("p", { class: "muted" }, "Counting…"));
+  box.replaceChildren(tools, out);
+  let data;
+  const body = statsRequest(view);
+  try {
+    data = await api("/api/entries/aggregate", body);
+  } catch (error) {
+    out.replaceChildren(h("p", { class: "error" }, error.message));
+    return;
+  }
+  out.replaceChildren(drawStats(data, view, go, body));
+}
+
+function drawStats(data, state, go, body) {
+  const rows = data.rows;
+  const cols = data.columns;
+  if (!rows.groups.length) return h("p", { class: "muted" }, "No entry of the results has a value to group by.");
+  const measured = data.op !== "count";
+  const colGroups = cols ? cols.groups : [{ key: "", label: "", count: null }];
+  const cell = new Map(data.cells.map((c) => [`${c[0]}\u0000${c[1]}`, { n: c[2], value: c[3] }]));
+  const get = (r, c) => cell.get(`${r.key}\u0000${c.key}`);
+  const shown = (x) => (x === null || x === undefined ? "—" : measured ? String(Number(Number(x).toPrecision(3))) : Number(x).toLocaleString());
+  const valueOf = (x) => (x ? (measured ? x.value : x.n) : null);
+  const max = Math.max(0, ...data.cells.map((c) => (measured ? c[3] || 0 : c[2])));
+  const narrow = (r, c) => {
+    const more = [groupRefinement(rows, r.key), cols ? groupRefinement(cols, c.key) : null].filter(Boolean);
+    if (!more.length) return;
+    go({ ...state, refinements: [...state.refinements, ...more], view: "table", offset: 0 });
+  };
+  const measureName = measured ? `${statsOps.find(([k]) => k === data.op)[1].toLowerCase()} ${attributeLabel(state.measure.split(":")[1])}` : "entries";
+
+  const table = h("table", { class: "results-table stats-table" },
+    h("thead", {}, h("tr", {},
+      h("th", {}, attributeLabel(rows.attribute) + (cols ? ` \\ ${attributeLabel(cols.attribute)}` : "")),
+      colGroups.map((c, i) => h("th", { class: "num" }, cols ? h("span", { class: "swatch", style: `background:${c.key === "" ? "var(--muted)" : seriesColors[i % seriesColors.length]}` }) : null,
+        cols ? groupLabel(cols, c) : measured ? measureName : "Entries")),
+      cols && !measured ? h("th", { class: "num" }, "All") : null)),
+    h("tbody", {}, rows.groups.map((r) => h("tr", {},
+      h("th", {}, groupLabel(rows, r)),
+      colGroups.map((c) => {
+        const v = valueOf(get(r, c));
+        const share = v && max ? Math.min(1, v / max) : 0;
+        return h("td", {
+          class: "num stat-cell", title: `${groupLabel(rows, r)}${cols ? " · " + groupLabel(cols, c) : ""}: ${shown(v)}${measured && get(r, c) ? ` over ${get(r, c).n.toLocaleString()} entries` : ""}. Click to list them.`,
+          style: v ? `background: color-mix(in srgb, var(--accent) ${Math.round(share * 38)}%, transparent)` : null,
+          onclick: () => narrow(r, c),
+        }, shown(v));
+      }),
+      cols && !measured ? h("td", { class: "num muted" }, r.count.toLocaleString()) : null))));
+
+  const download = () => {
+    const lines = [[attributeLabel(rows.attribute), ...(cols ? colGroups.map((c) => groupLabel(cols, c)) : [measured ? measureName : "Entries"])]];
+    for (const r of rows.groups) lines.push([groupLabel(rows, r), ...colGroups.map((c) => { const v = valueOf(get(r, c)); return v === null || v === undefined ? "" : String(v); })]);
+    const csv = lines.map((l) => l.map((x) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x)).join(",")).join("\n") + "\n";
+    saveBlob(new Blob([csv], { type: "text/csv" }), "zmine-stats.csv");
+  };
+  const asSql = async () => {
+    try {
+      pendingSql = (await api("/api/entries/sql", body)).sql;
+      location.hash = "#/sql";
+    } catch (error) {
+      toast(error.message);
+    }
+  };
+  return h("div", {},
+    statsChart(data, rows, cols, colGroups, get, valueOf, measured, narrow),
+    h("div", { class: "sql-bar" },
+      h("button", { type: "button", onclick: asSql }, "Open as SQL"),
+      h("button", { type: "button", onclick: download }, "Download CSV")),
+    framed(table),
+    h("p", { class: "muted small" },
+      `${data.entries_with_value.toLocaleString()} of ${data.total.toLocaleString()} entries have a value to group by; an entry with several values is in each of their groups. `,
+      rows.kind === "histogram" || (cols && cols.kind === "histogram") ? "Numbers are grouped over their 1st to 99th percentile; the end groups hold the rest. " : "",
+      "Click a cell to list its entries."));
+}
+
+// Bars of the first dimension; with a second, stacked for counts and lines
+// for a measure.
+function statsChart(data, rows, cols, colGroups, get, valueOf, measured, narrow) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs, ...kids) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+    for (const kid of kids.flat()) if (kid !== null && kid !== undefined) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return el;
+  };
+  const groups = rows.groups;
+  const color = (c, i) => (c.key === "" && cols ? "var(--muted)" : seriesColors[i % seriesColors.length]);
+  const stacked = cols && !measured;
+  const totals = groups.map((r) => (stacked ? colGroups.reduce((sum, c) => sum + (valueOf(get(r, c)) || 0), 0) : Math.max(0, ...colGroups.map((c) => valueOf(get(r, c)) || 0))));
+  const max = Math.max(...totals, 0) || 1;
+  const width = 760;
+  const height = 280;
+  const pad = { l: 56, r: 8, t: 10, b: 64 };
+  const plotH = height - pad.t - pad.b;
+  const bw = (width - pad.l - pad.r) / groups.length;
+  const y = (v) => pad.t + plotH * (1 - v / max);
+  const every = Math.ceil(groups.length / 14);
+  const ticks = 4;
+  const parts = [];
+  for (let i = 0; i <= ticks; i++) {
+    const v = (max * i) / ticks;
+    parts.push(svg("line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: "chart-grid" }),
+      svg("text", { x: pad.l - 6, y: y(v) + 4, "text-anchor": "end", class: "chart-count" }, measured ? String(Number(v.toPrecision(3))) : Math.round(v).toLocaleString()));
+  }
+  groups.forEach((r, i) => {
+    const x = pad.l + i * bw;
+    const label = groupLabel(rows, r);
+    if (i % every === 0) {
+      parts.push(svg("text", { x: x + bw / 2, y: height - pad.b + 14, "text-anchor": "end", transform: `rotate(-35 ${x + bw / 2} ${height - pad.b + 14})`, class: "chart-label" }, label.slice(0, 22)));
+    }
+    if (cols && measured) return;
+    let base = 0;
+    colGroups.forEach((c, j) => {
+      const v = valueOf(get(r, c)) || 0;
+      if (!v) return;
+      const top = stacked ? base + v : v;
+      const g = svg("g", { class: "bar" },
+        svg("title", {}, `${label}${cols ? " · " + groupLabel(cols, c) : ""}: ${measured ? String(Number(Number(v).toPrecision(3))) : v.toLocaleString()}`),
+        svg("rect", { x: x + 1, y: y(top), width: Math.max(1, bw - 2), height: y(base) - y(top), style: cols ? `fill:${color(c, j)}` : null }));
+      g.addEventListener("click", () => narrow(r, c));
+      parts.push(g);
+      if (stacked) base = top;
+    });
+  });
+  if (cols && measured) {
+    colGroups.forEach((c, j) => {
+      const points = groups.map((r, i) => [pad.l + i * bw + bw / 2, valueOf(get(r, c))]).filter(([, v]) => v !== null && v !== undefined);
+      if (!points.length) return;
+      parts.push(svg("polyline", { points: points.map(([px, v]) => `${px},${y(v)}`).join(" "), fill: "none", stroke: color(c, j), "stroke-width": 2 }));
+      for (const [px, v] of points) parts.push(svg("circle", { cx: px, cy: y(v), r: 2.5, fill: color(c, j) }, svg("title", {}, `${groupLabel(cols, c)}: ${String(Number(Number(v).toPrecision(3)))}`)));
+    });
+  }
+  const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart-svg", role: "img", "aria-label": `Statistics of ${rows.attribute}` }, parts);
+  const legend = cols ? h("div", { class: "legend small" }, colGroups.map((c, j) => h("span", {}, h("span", { class: "swatch", style: `background:${color(c, j)}` }), groupLabel(cols, c)))) : null;
+  return h("div", { class: "stats-chart" }, chart, legend);
+}

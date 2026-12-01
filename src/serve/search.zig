@@ -786,7 +786,8 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         for (known) |name| {
             if (std.mem.eql(u8, member.key_ptr.*, name)) break;
         } else if (!(mode == .export_rows and std.mem.eql(u8, member.key_ptr.*, "format")) and
-            !(mode == .aggregate and std.mem.eql(u8, member.key_ptr.*, "aggregate")))
+            !(mode == .aggregate and std.mem.eql(u8, member.key_ptr.*, "aggregate")) and
+            !((mode == .aggregate or mode == .sql_text) and std.mem.eql(u8, member.key_ptr.*, "pivot")))
         {
             return .{ .refusal = .{ .message = "unknown request member", .subject = member.key_ptr.* } };
         }
@@ -900,6 +901,18 @@ pub fn buildFor(allocator: std.mem.Allocator, body: []const u8, selection: *cons
         for (names.items) |earlier| {
             if (std.mem.eql(u8, earlier, attribute.name)) break;
         } else try names.append(allocator, attribute.name);
+    }
+
+    if (root.get("pivot")) |pivot| {
+        if (root.get("aggregate") != null) return .{ .refusal = .{ .message = "a request is an aggregate or a pivot, not both" } };
+        const result = try pivotSql(allocator, pivot, selection, &builder, if (mode == .sql_text) .table else .json);
+        return switch (result) {
+            .refusal => result,
+            .request => |request| if (mode == .sql_text)
+                .{ .request = .{ .sql = try inlineParams(allocator, request.sql, request.params), .params = &.{}, .columns = &.{} } }
+            else
+                result,
+        };
     }
 
     if (mode == .sql_text) {
@@ -1050,6 +1063,203 @@ fn aggregateSql(allocator: std.mem.Allocator, root: std.json.ObjectMap, selectio
         , .{top}),
     }
     try writer.writeAll(")::text");
+    return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
+}
+
+/// The most groups a pivot's rows, and its columns, may have.
+pub const max_pivot_rows = 50;
+pub const max_pivot_columns = 20;
+
+const PivotOp = enum { count, mean, median, min, max };
+
+const PivotDimension = struct {
+    attribute: *const Attribute,
+    /// Histogram bins of a number; groups kept of a text, the rest are
+    /// "other".
+    bins: i64,
+    top: i64,
+};
+
+fn pivotDimension(allocator: std.mem.Allocator, value: std.json.Value, selection: *const Selection, max_top: i64) !union(enum) { dimension: PivotDimension, refusal: Refusal } {
+    const object = switch (value) {
+        .object => |object| object,
+        else => return .{ .refusal = .{ .message = "a pivot dimension must be an object" } },
+    };
+    const name = switch (object.get("attribute") orelse return .{ .refusal = .{ .message = "a pivot dimension names an attribute" } }) {
+        .string => |text| text,
+        else => return .{ .refusal = .{ .message = "a pivot dimension names an attribute" } },
+    };
+    const attribute = try resolve(allocator, name) orelse return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+    if (!available(attribute, selection))
+        return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+    const bins = integerMember(object, "bins", 10, 50) orelse return .{ .refusal = .{ .message = "bins must be an integer from 1 to 50" } };
+    const top = integerMember(object, "top", @min(12, max_top), max_top) orelse return .{ .refusal = .{ .message = "top is too large" } };
+    if (bins == 0 or top == 0) return .{ .refusal = .{ .message = "bins and top must be at least 1" } };
+    return .{ .dimension = .{ .attribute = attribute, .bins = bins, .top = top } };
+}
+
+/// The entries of the hits with their values of an attribute, one row per
+/// entry and distinct value, as `select pdbid, v`.
+fn writeHitValues(allocator: std.mem.Allocator, writer: *std.Io.Writer, attribute: *const Attribute, selection: *const Selection) !void {
+    if (try valueSet(allocator, attribute, selection)) |set| {
+        try writer.print("select distinct q.pdbid, q.v from ({s}) q join hits h on h.pdbid = q.pdbid where q.v is not null", .{set});
+    } else {
+        try writer.writeAll("select b.pdbid, q.v from hits b cross join lateral (select distinct s.v from (");
+        try writeValues(writer, attribute, selection);
+        try writer.writeAll(") s where s.v is not null) q");
+    }
+}
+
+/// CTEs `z{n}` (the values), for a number `r{n}` (its range), `v{n}` (each
+/// entry's group keys as text, with the value as written for a text), and
+/// `g{n}` (the groups kept: key, label, entries). Entries of a text value
+/// outside the kept groups are in the group with the key '' ("other").
+fn writePivotDimension(allocator: std.mem.Allocator, writer: *std.Io.Writer, n: u8, d: PivotDimension, selection: *const Selection) !void {
+    try writer.print(",\nz{d} as (", .{n});
+    try writeHitValues(allocator, writer, d.attribute, selection);
+    try writer.writeAll(")");
+    switch (d.attribute.kind) {
+        .number => {
+            try writer.print(
+                \\,
+                \\r{d} as (select lo, case when hi > lo then hi else lo + 1 end as hi from (
+                \\    select percentile_cont(0.01) within group (order by v::double precision) as lo,
+                \\           percentile_cont(0.99) within group (order by v::double precision) as hi from z{d}) x),
+                \\v{d} as (select distinct z.pdbid, greatest(1, least(width_bucket(z.v::double precision, r.lo, r.hi, {d}), {d}))::text as k from z{d} z, r{d} r),
+                \\g{d} as (select k, k as label, count(*) as n from v{d} group by k)
+            , .{ n, n, n, d.bins, d.bins, n, n, n, n });
+        },
+        .date => try writer.print(
+            \\,
+            \\v{d} as (select distinct z.pdbid, extract(year from z.v)::int::text as k from z{d} z),
+            \\g{d} as (select k, k as label, count(*) as n from v{d} group by k)
+        , .{ n, n, n, n }),
+        .text, .keyword => try writer.print(
+            \\,
+            \\w{d} as (select distinct on (z.pdbid, lower(z.v::text)) z.pdbid, lower(z.v::text) as k, z.v::text as raw from z{d} z),
+            \\t{d} as (select k, mode() within group (order by raw) as label, count(*) as n from w{d} group by k order by n desc, k limit {d}),
+            \\v{d} as (select distinct w.pdbid, coalesce(t.k, '') as k from w{d} w left join t{d} t on t.k = w.k),
+            \\g{d} as (select k, coalesce((select t.label from t{d} t where t.k = v.k), 'Other') as label, count(*) as n from v{d} v group by k)
+        , .{ n, n, n, n, d.top, n, n, n, n, n, n }),
+    }
+}
+
+/// A pivot of the hits: entries grouped by one attribute (`rows`) and
+/// optionally a second (`columns`), counted, or a measure of a numeric
+/// attribute with one value per entry over each group's entries. A number
+/// is grouped into bins over its 1st to 99th percentile, a date by year,
+/// and a text by value (case folded) with the less frequent ones as
+/// "other". An entry with several values is in each of their groups.
+fn pivotSql(allocator: std.mem.Allocator, value: std.json.Value, selection: *const Selection, builder: *Builder, output: enum { json, table }) !Result {
+    const spec = switch (value) {
+        .object => |object| object,
+        else => return .{ .refusal = .{ .message = "pivot must be an object" } },
+    };
+    var keys = spec.iterator();
+    while (keys.next()) |member| {
+        for ([_][]const u8{ "rows", "columns", "measure" }) |name| {
+            if (std.mem.eql(u8, member.key_ptr.*, name)) break;
+        } else return .{ .refusal = .{ .message = "unknown pivot member", .subject = member.key_ptr.* } };
+    }
+    const rows = switch (try pivotDimension(allocator, spec.get("rows") orelse return .{ .refusal = .{ .message = "a pivot needs rows" } }, selection, max_pivot_rows)) {
+        .dimension => |d| d,
+        .refusal => |r| return .{ .refusal = r },
+    };
+    var columns: ?PivotDimension = null;
+    if (spec.get("columns")) |c| if (c != .null) {
+        columns = switch (try pivotDimension(allocator, c, selection, max_pivot_columns)) {
+            .dimension => |d| d,
+            .refusal => |r| return .{ .refusal = r },
+        };
+    };
+    var op: PivotOp = .count;
+    var measured: ?*const Attribute = null;
+    if (spec.get("measure")) |m| if (m != .null) {
+        const object = switch (m) {
+            .object => |object| object,
+            else => return .{ .refusal = .{ .message = "measure must be an object" } },
+        };
+        const op_text = switch (object.get("op") orelse std.json.Value{ .string = "count" }) {
+            .string => |text| text,
+            else => return .{ .refusal = .{ .message = "the measure op must be count, mean, median, min, or max" } },
+        };
+        op = std.meta.stringToEnum(PivotOp, op_text) orelse
+            return .{ .refusal = .{ .message = "the measure op must be count, mean, median, min, or max", .subject = op_text } };
+        if (op != .count) {
+            const name = switch (object.get("attribute") orelse return .{ .refusal = .{ .message = "the measure names a numeric attribute" } }) {
+                .string => |text| text,
+                else => return .{ .refusal = .{ .message = "the measure names a numeric attribute" } },
+            };
+            const attribute = try resolve(allocator, name) orelse return .{ .refusal = .{ .message = "unknown attribute", .subject = name } };
+            if (attribute.kind != .number) return .{ .refusal = .{ .message = "the measure names a numeric attribute", .subject = name } };
+            if (!attribute.single) return .{ .refusal = .{ .message = "the measure needs an attribute with one value per entry", .subject = name } };
+            if (!available(attribute, selection))
+                return .{ .refusal = .{ .message = "the categories this attribute reads are not loaded", .subject = name } };
+            measured = attribute;
+        }
+    };
+
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &sql.writer;
+    if (output == .table) try writer.writeAll("-- A pivot of an entry search of zmine as SQL, in the current schema.\n");
+    try writer.print("with hits as materialized (select b.pdbid from zmine_block b where {s})", .{builder.where.written()});
+    try writePivotDimension(allocator, writer, 1, rows, selection);
+    if (columns) |c| try writePivotDimension(allocator, writer, 2, c, selection);
+    if (measured) |attribute| {
+        try writer.writeAll(",\nm as (select z.pdbid, z.v::double precision as v from (");
+        try writeHitValues(allocator, writer, attribute, selection);
+        try writer.writeAll(") z)");
+    }
+    try writer.writeAll(if (columns != null)
+        ",\nc as (select v1.k as k1, v2.k as k2, v1.pdbid from v1 join v2 on v2.pdbid = v1.pdbid)"
+    else
+        ",\nc as (select v1.k as k1, ''::text as k2, v1.pdbid from v1)");
+    try writer.writeAll(",\ncells as (select c.k1, c.k2, count(*) as n");
+    if (measured != null) try writer.writeAll(switch (op) {
+        .count => "",
+        .mean => ", avg(m.v) as value",
+        .median => ", percentile_cont(0.5) within group (order by m.v) as value",
+        .min => ", min(m.v) as value",
+        .max => ", max(m.v) as value",
+    });
+    try writer.writeAll(" from c");
+    if (measured != null) try writer.writeAll(" left join m on m.pdbid = c.pdbid");
+    try writer.writeAll(" group by c.k1, c.k2)");
+
+    if (output == .table) {
+        try writer.writeAll("\nselect g1.label as rows");
+        if (columns != null) try writer.writeAll(", g2.label as columns");
+        try writer.writeAll(", cells.n as entries");
+        if (measured != null) try writer.writeAll(", cells.value");
+        try writer.writeAll("\nfrom cells join g1 on g1.k = cells.k1");
+        if (columns != null) try writer.writeAll(" join g2 on g2.k = cells.k2");
+        try writer.writeAll("\norder by g1.n desc, g1.label");
+        if (columns != null) try writer.writeAll(", g2.n desc, g2.label");
+        try writer.writeAll(";\n");
+        return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
+    }
+
+    try writer.writeAll("\nselect json_build_object('total', (select count(*) from hits)");
+    try writer.writeAll(", 'entries_with_value', (select count(distinct pdbid) from c)");
+    try writer.print(", 'op', '{s}'", .{@tagName(op)});
+    for ([_]?PivotDimension{ rows, columns }, [_][]const u8{ "rows", "columns" }, 1..) |dimension, key, n| {
+        const d = dimension orelse {
+            try writer.print(", '{s}', null", .{key});
+            continue;
+        };
+        try writer.print(", '{s}', json_build_object('attribute', '{s}', 'kind', '{s}'", .{ key, d.attribute.name, switch (d.attribute.kind) {
+            .number => "histogram",
+            .date => "year",
+            .text, .keyword => "values",
+        } });
+        if (d.attribute.kind == .number) try writer.print(", 'range_min', (select lo from r{d}), 'range_max', (select hi from r{d}), 'bins', {d}", .{ n, n, d.bins });
+        try writer.print(", 'groups', (select coalesce(json_agg(json_build_object('key', k, 'label', label, 'count', n) order by ", .{});
+        try writer.writeAll(if (d.attribute.kind == .text or d.attribute.kind == .keyword) "k = '', n desc, label" else "k::int");
+        try writer.print("), '[]'::json) from g{d}))", .{n});
+    }
+    try writer.writeAll(", 'cells', (select coalesce(json_agg(json_build_array(k1, k2, n");
+    if (measured != null) try writer.writeAll(", value");
+    try writer.writeAll(")), '[]'::json) from cells))::text");
     return .{ .request = .{ .sql = sql.written(), .params = builder.params.items } };
 }
 
@@ -1486,6 +1696,48 @@ test "a free-text search ranks by relevance" {
     const text = (try buildFor(arena.allocator(), body, &selection, .sql_text)).request.sql;
     try std.testing.expect(std.mem.indexOf(u8, text, "\nfrom zmine_block b\n    left join (select t.pdbid") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "order by coalesce(r.score, 0) desc") != null);
+}
+
+test "a pivot groups the hits by one or two attributes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const selection = defaultSelection();
+    const body =
+        \\{"query": {"type": "terminal", "attribute": "zmine.resolution", "operator": "less", "value": "3"},
+        \\ "pivot": {"rows": {"attribute": "zmine.initial_release_date"}, "columns": {"attribute": "exptl.method", "top": 4},
+        \\            "measure": {"op": "median", "attribute": "zmine.resolution"}}}
+    ;
+    const json = (try buildFor(allocator, body, &selection, .aggregate)).request;
+    try std.testing.expectEqual(@as(usize, 1), json.params.len);
+    try std.testing.expect(std.mem.indexOf(u8, json.sql, "v1 as (select distinct z.pdbid, extract(year from z.v)::int::text as k from z1 z)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json.sql, "order by n desc, k limit 4)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json.sql, "percentile_cont(0.5) within group (order by m.v) as value") != null);
+    try std.testing.expect(std.mem.endsWith(u8, json.sql, "from cells))::text"));
+
+    const table = (try buildFor(allocator, body, &selection, .sql_text)).request;
+    try std.testing.expect(std.mem.startsWith(u8, table.sql, "-- A pivot of an entry search"));
+    try std.testing.expect(std.mem.indexOf(u8, table.sql, "'3'::text") != null);
+    try std.testing.expect(std.mem.endsWith(u8, table.sql, "order by g1.n desc, g1.label, g2.n desc, g2.label;\n"));
+
+    const number = (try buildFor(allocator, "{\"pivot\": {\"rows\": {\"attribute\": \"zmine.resolution\", \"bins\": 8}}}", &selection, .aggregate)).request.sql;
+    try std.testing.expect(std.mem.indexOf(u8, number, "width_bucket(z.v::double precision, r.lo, r.hi, 8), 8))::text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, number, "'columns', null") != null);
+
+    const refused = [_]struct { body: []const u8, message: []const u8 }{
+        .{ .body = "{\"pivot\": {}}", .message = "a pivot needs rows" },
+        .{ .body = "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\"}, \"x\": 1}}", .message = "unknown pivot member" },
+        .{ .body = "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\", \"top\": 51}}}", .message = "top is too large" },
+        .{ .body = "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\"}, \"measure\": {\"op\": \"mean\", \"attribute\": \"exptl.method\"}}}", .message = "the measure names a numeric attribute" },
+        .{ .body = "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\"}, \"measure\": {\"op\": \"sum\"}}}", .message = "the measure op must be count, mean, median, min, or max" },
+        .{ .body = "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\"}}, \"aggregate\": {\"attribute\": \"exptl.method\"}}", .message = "a request is an aggregate or a pivot, not both" },
+    };
+    for (refused) |case| {
+        const result = try buildFor(allocator, case.body, &selection, .aggregate);
+        try std.testing.expectEqualStrings(case.message, result.refusal.message);
+    }
+    // Only an aggregate or its SQL takes a pivot.
+    try std.testing.expect((try build(allocator, "{\"pivot\": {\"rows\": {\"attribute\": \"exptl.method\"}}}", &selection)) == .refusal);
 }
 
 test "values that a set cannot hold stay a lookup per entry" {
