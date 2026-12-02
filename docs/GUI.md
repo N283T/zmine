@@ -212,16 +212,17 @@ A header and six tabs, after RCSB PDB's structure page:
     any other category follows with one row per item, its name beside its
     value. A text field is one value with its lines joined. While a loop's
     rows scroll by, its row of item names stays at the top.
-  - **Text**: every line as written, with line numbers.
-  In both, each item and its values share one of eight colours, after
-  Rainbow mmCIF, and pointing at an item or a value marks its column and
-  opens a card at once with the item's name, the dictionary's description
-  and units, what `?` and `.` mean, and the allowed values with the one
-  pointed at marked, for loaded and unloaded categories alike. A find box
+    Each item and its values share one of eight colours, after Rainbow
+    mmCIF. Pointing at an item's name or a value marks its column; an item's
+    name opens a card at once with the dictionary's description, units, and
+    allowed values, for loaded and unloaded categories alike, and a value
+    shows only its item's name, so as not to cover the rows around it.
+  - **Text**: every line as written, plain, with line numbers.
+  A find box
   takes Enter for the next line with the text and Shift+Enter for the one
   before; the table shows the row that holds it.
-  Both read the file with one tokenizer in the page (`web/cifview.js`) that
-  knows quoted values and text fields; on opening, one pass over the file
+  The table reads the file with one tokenizer in the page
+  (`web/cifview.js`) that knows quoted values and text fields; on opening, one pass over the file
   notes, per line, the items and values before it, so that any row in view
   can be read without reading its category from the start. Only the rows in
   view are drawn; a list of more than 750,000 rows maps the scroll position

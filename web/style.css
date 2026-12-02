@@ -769,3 +769,4 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
 .cif-card-values { margin-top: 6px; }
 .cif-card-values .chip { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; font-size: 0.75rem; }
 .cif-card-values .chip.on { background: var(--accent); color: var(--on-accent); }
+.cif-card.brief { padding: 3px 8px; }
