@@ -696,3 +696,27 @@ button.link.more { padding: 0; font: inherit; font-size: 0.875rem; }
 .long-text { margin-bottom: 10px; }
 .long-text p { margin: 0 0 2px; max-width: 980px; }
 .long-text p.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The file window: one entry's whole file, filling a window of its own. */
+body.bare .bar, body.bare .foot { display: none; }
+body.bare main { max-width: none; min-height: 0; padding: 0; }
+.file-window-note { padding: 16px; }
+.file-window { display: flex; flex-direction: column; height: 100vh; }
+.file-window-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.file-window-head .spacer { flex: 1; }
+.file-window-head .strong { font-weight: 700; font-size: 0.9375rem; }
+.file-window-head input[type=search] { width: 180px; }
+.file-window-title { min-width: 0; flex: 0 1 auto; max-width: 32vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-window-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.file-window-body .file-side { position: static; max-height: none; min-height: 0; padding: 8px; border-right: 1px solid var(--line); }
+.file-scroll { overflow: auto; min-height: 0; outline: none; }
+.file-sizer { position: relative; min-width: 100%; overflow-y: clip; }
+.file-lines { position: absolute; left: 0; min-width: 100%; font: 12.5px/20px var(--mono); }
+.file-lines .ln { height: 20px; white-space: pre; padding-right: 16px; }
+.file-lines .ln .no { display: inline-block; color: var(--muted); opacity: .6; padding: 0 12px 0 8px; margin-right: 8px; border-right: 1px solid var(--line); user-select: none; }
+.file-lines .ln.hit { background: var(--accent-soft); }
+@media (max-width: 700px) {
+  .file-window-body { grid-template-columns: 1fr; grid-template-rows: 160px minmax(0, 1fr); }
+  .file-window-body .file-side { border-right: none; border-bottom: 1px solid var(--line); }
+}
+.file-window .file-list button .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
