@@ -1414,7 +1414,7 @@ test "category SQL orders by the key and quotes every column" {
     const sql = try categorySqlAlloc(arena.allocator(), category, 10);
     try std.testing.expect(std.mem.indexOf(u8, sql, "from \"entity\" x where x.pdbid = zmine_pdbid($1::text)") != null);
     try std.testing.expect(std.mem.indexOf(u8, sql, "order by length(r.\"id\"::text), r.\"id\" limit 10") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sql, "'keys', json_build_array('id'), 'columns', json_build_array('id', 'details',") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "'keys', '[\"id\"]'::json, 'columns', '[\"id\",\"details\",") != null);
 }
 
 test "entry SQL counts the rows of every selected category" {
