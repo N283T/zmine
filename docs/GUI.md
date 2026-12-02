@@ -198,19 +198,34 @@ A header and six tabs, after RCSB PDB's structure page:
   categories with their row counts, and the chosen one's text, 2,000 lines
   at a time, with a link to its table where the category is loaded. The
   file path can be copied.
-- **The file in a window of its own** (`#/file/{pdbid}?c=category`,
+- **The file in a window of its own** (`#/file/{pdbid}?c=category&v=text`,
   decided with the owner on 2026-12-02), to read beside the entry page:
   "Open in a window" on the mmCIF File tab and "In the file" on a category
-  page open it, reusing one window. It shows the whole file from the first
-  line to the last with line numbers, the list of categories to jump to
-  (the one in view is marked and named in the URL), and a find box (Enter
-  for the next line with the text, Shift+Enter for the one before). Only the
-  lines in view are drawn; a file of more than 750,000 lines maps the scroll
-  position onto its lines in proportion, because browsers cap an element's
-  height. A category page opened in the main window moves an open file
-  window of the same entry to that category (`BroadcastChannel`), and the
-  window's PDB ID and "as a table" buttons show the entry and the category
-  in the window that opened it.
+  page open it, reusing one window. A list of the categories to jump to sits
+  on the left (the one in view is marked and named in the URL), and the file
+  shows in one of two views:
+  - **Tables** (the default): one section per category. A file of up to
+    5,000 lines opens every section; a larger one opens the main categories
+    (entry, struct, exptl, refine, entity, assemblies, and the like) and
+    folds the rest. A single-row category is a list of its items, those
+    without a value (`?`, `.`) hidden until asked for. A loop shows its first
+    200 rows (1,000 more per click) and, beyond 12 columns, its key columns
+    and those with a value; "Show all columns" brings back the rest. Column
+    headings carry the dictionary's description and units where the server's
+    dictionary has the category's items.
+  - **Text**: every line from the first to the last with line numbers,
+    coloured after Rainbow mmCIF: within a category, each item and its
+    values share one of eight colours, and pointing at one marks its column
+    and names the item. A find box takes Enter for the next line with the
+    text and Shift+Enter for the one before.
+  Both read the file with one tokenizer in the page (`web/cifview.js`) that
+  knows quoted values and text fields. Only the lines in view are drawn; a
+  file of more than 750,000 lines maps the scroll position onto its lines in
+  proportion, because browsers cap an element's height. A category page
+  opened in the main window moves an open file window of the same entry to
+  that category (`BroadcastChannel`), and the window's PDB ID and "in the
+  database" buttons show the entry and the category in the window that
+  opened it.
 - **All Data:** zmine's summaries and every category with rows, each a
   table, as the first version showed them.
 
