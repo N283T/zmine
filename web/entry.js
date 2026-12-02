@@ -663,6 +663,8 @@ function splitCif(text) {
   const close = (end) => {
     if (end <= start) return;
     const body = lines.slice(start, end);
+    // Blank lines after the last category are not one.
+    if (body.every((l) => !l.trim())) return;
     const tag = body.find((l) => l.startsWith("_"));
     const name = tag ? tag.slice(1, tag.indexOf(".") > 0 ? tag.indexOf(".") : undefined) : (body[0].startsWith("data_") ? body[0] : "(other)");
     const loop = body.some((l) => l.startsWith("loop_"));

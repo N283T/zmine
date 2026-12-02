@@ -1,10 +1,11 @@
-// The file window: one entry's mmCIF file in a window of its own, to read
-// beside the entry page. It opens as tables, one per category, with the
-// large ones cut down to their key and filled columns and their first rows;
-// the whole text is a switch away, coloured column by column after Rainbow
-// mmCIF, so that a value can be matched to its item at a glance. Both views
-// read the file through one small tokenizer. Loaded before app.js; uses the
-// helpers of app.js, search.js, and entry.js at call time.
+// The file window: one entry's whole mmCIF file in a window of its own, to
+// read beside the entry page, from the first category to the last. It opens
+// as a table: every loop in aligned columns under its item names and every
+// other category as items beside their values. The text as written is a
+// switch away. Both colour each item and its values alike, after Rainbow
+// mmCIF, and read the file through one small tokenizer. Only the rows in
+// view are drawn. Loaded before app.js; uses the helpers of app.js,
+// search.js, and entry.js at call time.
 "use strict";
 
 // ---- Tokens ------------------------------------------------------------------
@@ -113,12 +114,14 @@ function cifColumnMap(block) {
   let loop = false;
   let tags = 0;
   let values = 0;
+  let firstValue = -1;
   for (let li = 0; li < lines.length; li++) {
     tagsBefore[li] = tags;
     valuesBefore[li] = values;
     const line = lines[li];
     if (line.startsWith(";")) {
       const first = values;
+      if (firstValue < 0) firstValue = li;
       inField[li] = 1;
       for (li++; li < lines.length; li++) {
         tagsBefore[li] = tags;
@@ -137,10 +140,14 @@ function cifColumnMap(block) {
         const dot = text.indexOf(".");
         if (dot > 0) category = text.slice(1, dot);
         names.push(dot > 0 ? text.slice(dot + 1) : text.slice(1));
-      } else if (kind === "value") values++;
+      } else if (kind === "value") {
+        if (firstValue < 0) firstValue = li;
+        values++;
+      }
     }
   }
-  block.columnMap = { tagsBefore, valuesBefore, inField, names, category, loop, tags, values };
+  if (firstValue < 0) firstValue = lines.length;
+  block.columnMap = { tagsBefore, valuesBefore, inField, names, category, loop, tags, values, firstValue };
   return block.columnMap;
 }
 
@@ -233,18 +240,100 @@ function cifColumnMapCategory(block) {
 // ---- The window --------------------------------------------------------------
 
 const fileLineHeight = 20;
-// Browsers cap an element's height near 33 million pixels, so a longer file
-// maps its scroll position onto its lines in proportion instead.
+// Browsers cap an element's height near 33 million pixels, so a longer list
+// maps its scroll position onto its rows in proportion instead.
 const fileMaxHeight = 15e6;
-// A larger file opens with only these categories unfolded.
-const fileMainCategories = new Set([
-  "entry", "struct", "struct_keywords", "pdbx_database_status", "exptl", "refine", "reflns",
-  "em_experiment", "em_3d_reconstruction", "pdbx_nmr_ensemble", "citation", "audit_author",
-  "entity", "entity_poly", "entity_src_gen", "entity_src_nat", "pdbx_entity_nonpoly",
-  "struct_asym", "pdbx_struct_assembly", "pdbx_struct_assembly_gen", "cell", "symmetry",
-]);
-const fileTableRows = 200;
-const fileTableColumns = 12;
+// A column is as wide as its longest name or value in the first rows, up to
+// this many characters; a longer value ends in an ellipsis.
+const fileColumnSample = 500;
+const fileColumnMax = 40;
+
+// A scrolling list of `count` rows of one height that draws only those in
+// view. `row(i)` makes row i; `atTop(i)` hears which row is at the top;
+// `pinned(i)` may return a row to keep at the top, such as a loop's heading.
+function virtualRows(count, row, atTop, pinned) {
+  const box = h("div", { class: "file-scroll", tabindex: "0" });
+  const sizer = h("div", { class: "file-sizer" });
+  const view = h("div", { class: "file-lines" });
+  const pin = h("div", { class: "file-lines file-pin", hidden: true });
+  sizer.append(view, pin);
+  box.append(sizer);
+  const height = Math.min(count * fileLineHeight, fileMaxHeight);
+  sizer.style.height = `${height}px`;
+  const lastTop = () => Math.max(0, count - box.clientHeight / fileLineHeight);
+  const range = () => Math.max(1, height - box.clientHeight);
+  const top = () => (box.scrollTop / range()) * lastTop();
+  let frame = 0;
+  let marked = -1;
+  const draw = () => {
+    frame = 0;
+    if (box.hidden) return;
+    const at = top();
+    const first = Math.max(0, Math.floor(at) - 40);
+    const last = Math.min(count, Math.ceil(at + box.clientHeight / fileLineHeight) + 40);
+    view.style.top = `${box.scrollTop - (at - first) * fileLineHeight}px`;
+    const nodes = [];
+    for (let i = first; i < last; i++) {
+      const node = row(i);
+      if (i === marked) node.classList.add("hit");
+      nodes.push(node);
+    }
+    view.replaceChildren(...nodes);
+    const kept = pinned ? pinned(Math.floor(at)) : null;
+    pin.hidden = !kept;
+    if (kept) {
+      pin.style.top = `${box.scrollTop}px`;
+      pin.replaceChildren(kept);
+    }
+    atTop(Math.min(count - 1, Math.floor(at) + 1));
+  };
+  const later = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  box.addEventListener("scroll", () => { hideCifCard(); later(); });
+  new ResizeObserver(later).observe(box);
+  return {
+    box, view: sizer, draw, top,
+    mark(i) { marked = i; },
+    goTo(i, where = 0) {
+      const wanted = Math.min(lastTop(), Math.max(0, i - where * box.clientHeight / fileLineHeight));
+      // Rounded up, so that a scaled position never shows the row above.
+      box.scrollTop = lastTop() ? Math.ceil((wanted / lastTop()) * range()) : 0;
+      draw();
+    },
+  };
+}
+
+// One loop row: its values, read from the line where its first value is,
+// across lines and text fields as needed.
+function cifLoopRow(block, map, index) {
+  const want = index * map.tags;
+  const values = map.valuesBefore;
+  let low = map.firstValue;
+  let high = block.lines.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (values[mid] <= want) low = mid; else high = mid - 1;
+  }
+  // The first of the lines that start at that value: a text field's first.
+  while (low > map.firstValue && values[low - 1] === values[low]) low--;
+  const out = [];
+  let skip = want - values[low];
+  for (let li = low; li < block.lines.length && out.length < map.tags; li++) {
+    const line = block.lines[li];
+    if (line.startsWith(";")) {
+      const parts = [line.slice(1)];
+      for (li++; li < block.lines.length && !block.lines[li].startsWith(";"); li++) parts.push(block.lines[li]);
+      if (skip > 0) skip--; else out.push(parts.join("\n").trim());
+      continue;
+    }
+    for (const [start, end, kind] of cifLineTokens(line)) {
+      if (kind !== "value") continue;
+      if (skip > 0) { skip--; continue; }
+      out.push(cifUnquote(line.slice(start, end)));
+      if (out.length === map.tags) break;
+    }
+  }
+  return out;
+}
 
 async function renderFileWindow(id, params) {
   show(h("p", { class: "muted file-window-note" }, "Reading " + id.toUpperCase() + "…"));
@@ -259,20 +348,43 @@ async function renderFileWindow(id, params) {
   }
   const { lines, blocks } = file;
   const loaded = new Set((e.categories || []).map((x) => x.name));
-  const keysOf = new Map(catalogCategories.map(([name, , keys]) => [name, keys || []]));
   const title = ((e.entry || {}).struct || {}).title || "";
   let mode = params.get("v") === "text" ? "text" : "table";
   let current = null;
 
+  // Where each block starts among the table's rows: a heading row with the
+  // category's name, then for a loop a row of item names and one row per
+  // row, and for any other category one row per item.
+  let tableRows = 0;
+  blocks.forEach((block, index) => {
+    block.index = index;
+    const map = cifColumnMap(block);
+    if (block.loop) block.rows = map.tags ? Math.floor(map.values / map.tags) : 0;
+    block.tableStart = tableRows;
+    block.tableRows = block.name.startsWith("data_") ? 1 : 1 + (block.loop ? 1 + block.rows : map.tags);
+    tableRows += block.tableRows;
+  });
+  const blockAtLine = (line) => blockAt(line, "start");
+  const blockAtRow = (row) => blockAt(row, "tableStart");
+  function blockAt(position, field) {
+    let low = 0;
+    let high = blocks.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (blocks[mid][field] <= position) low = mid; else high = mid - 1;
+    }
+    return blocks[low];
+  }
+
   const list = h("ul", { class: "file-list" });
   const filter = h("input", { type: "search", placeholder: "Filter categories", "aria-label": "Filter categories" });
-  const tableLink = h("span", {});
+  const dbLink = h("span", {});
   const setCurrent = (block) => {
     if (!block || block === current) return;
     current = block;
     drawList(true);
     const name = current.name.toLowerCase();
-    tableLink.replaceChildren(loaded.has(name) ? h("button", {
+    dbLink.replaceChildren(loaded.has(name) ? h("button", {
       type: "button", class: "link", title: "Show this category as a table in the main window",
       onclick: () => showInMain(`#/entry/${encodeURIComponent(e.pdbid)}/category/${name}`),
     }, `${current.name} in the database`) : "");
@@ -298,34 +410,209 @@ async function renderFileWindow(id, params) {
   }
   filter.addEventListener("input", () => drawList(false));
 
-  const tables = tableView();
-  const text = textView();
-  const goToBlock = (block) => (mode === "table" ? tables.goTo(block) : text.goTo(block));
+  // A coloured piece of a row: an item's name or one of its values.
+  const piece = (block, column, text, options = {}) => {
+    const node = h("span", { class: `rb${((column % cifPalette) + cifPalette) % cifPalette}${options.class ? " " + options.class : ""}` }, text);
+    node.dataset.block = String(block.index);
+    node.dataset.column = String(column);
+    if (options.value) node.dataset.value = "1";
+    if (options.width) node.style.width = `${options.width}ch`;
+    return node;
+  };
+  // A text field's lines are joined into one, to fit the row.
+  const shownValue = (v) => (v === "?" || v === "." ? h("span", { class: "null" }, v) : v.replace(/\s*\n\s*/g, " "));
+
+  // ---- The table -----------------------------------------------------------
+
+  // A loop's columns are as wide as their names and the values of its first
+  // rows, so that a column stays put while the rows scroll by.
+  const widths = (block) => {
+    if (block.widths) return block.widths;
+    const map = cifColumnMap(block);
+    const out = map.names.map((name) => name.length);
+    for (let r = 0; r < Math.min(block.rows, fileColumnSample); r++) {
+      cifLoopRow(block, map, r).forEach((v, c) => { out[c] = Math.max(out[c], v.length); });
+    }
+    block.widths = out.map((w) => Math.min(w, fileColumnMax) + 2);
+    return block.widths;
+  };
+  const pairs = (block) => {
+    if (!block.pairs) block.pairs = cifTable(block, 1).rows[0] || [];
+    return block.pairs;
+  };
+  const gutter = (text) => h("span", { class: "no" }, text);
+  const digits = Math.max(String(lines.length).length, 7);
+  const headingRow = (block) => h("div", { class: "ln file-heading" }, gutter("".padStart(digits)),
+    h("span", { class: "file-heading-name" }, block.name),
+    h("span", { class: "muted" }, block.name.startsWith("data_") ? "" : block.loop
+      ? `  ${block.rows.toLocaleString()} rows · ${cifColumnMap(block).tags} items` : `  ${cifColumnMap(block).tags} items`));
+  const namesRow = (block) => {
+    const map = cifColumnMap(block);
+    const w = widths(block);
+    return h("div", { class: "ln file-names" }, gutter("".padStart(digits)),
+      map.names.map((name, c) => piece(block, c, name, { class: "cell", width: w[c] })));
+  };
+  const tableRow = (i) => {
+    const block = blockAtRow(i);
+    const local = i - block.tableStart;
+    if (local === 0) return headingRow(block);
+    const map = cifColumnMap(block);
+    if (block.loop) {
+      if (local === 1) return namesRow(block);
+      const r = local - 2;
+      const w = widths(block);
+      const values = cifLoopRow(block, map, r);
+      return h("div", { class: "ln" }, gutter(String(r + 1).padStart(digits)),
+        values.map((v, c) => piece(block, c, shownValue(v), { class: "cell", width: w[c], value: true })));
+    }
+    const c = local - 1;
+    const width = Math.min(fileColumnMax, Math.max(...map.names.map((n) => n.length))) + 2;
+    return h("div", { class: "ln" }, gutter("".padStart(digits)),
+      piece(block, c, map.names[c], { class: "cell", width }),
+      piece(block, c, shownValue(pairs(block)[c] ?? ""), { value: true }));
+  };
+  const table = virtualRows(tableRows, tableRow, (i) => setCurrent(blockAtRow(i)), (i) => {
+    const block = blockAtRow(i);
+    return block.loop && i - block.tableStart >= 2 ? namesRow(block) : null;
+  });
+
+  // ---- The text --------------------------------------------------------------
+
+  const textRow = (index) => {
+    const line = lines[index];
+    const number = gutter(String(index + 1).padStart(digits));
+    const block = blockAtLine(index);
+    const local = index - block.start;
+    if (local < 0 || local >= block.lines.length) return h("div", { class: "ln" }, number, h("span", { class: "cif-key" }, line));
+    const map = cifColumnMap(block);
+    if (map.inField[local]) {
+      const column = map.loop ? map.valuesBefore[local] % Math.max(1, map.tags) : map.tagsBefore[local] - 1;
+      return h("div", { class: "ln" }, number, piece(block, column, line, { value: true }));
+    }
+    const nodes = [];
+    let tags = map.tagsBefore[local];
+    let values = map.valuesBefore[local];
+    let at = 0;
+    for (const [start, end, kind] of cifLineTokens(line)) {
+      if (start > at) nodes.push(line.slice(at, start));
+      const part = line.slice(start, end);
+      if (kind === "tag") {
+        const dot = part.indexOf(".");
+        const node = piece(block, tags, "");
+        node.append(h("span", { class: "cif-category" }, dot > 0 ? part.slice(0, dot + 1) : part), dot > 0 ? part.slice(dot + 1) : "");
+        nodes.push(node);
+        tags++;
+      } else if (kind === "value") {
+        nodes.push(piece(block, map.loop ? values % Math.max(1, map.tags) : tags - 1, part, { value: true }));
+        values++;
+      } else nodes.push(h("span", { class: kind === "comment" ? "muted" : "cif-key" }, part));
+      at = end;
+    }
+    if (at < line.length) nodes.push(line.slice(at));
+    return h("div", { class: "ln" }, number, ...nodes);
+  };
+  const text = virtualRows(lines.length, textRow, (i) => setCurrent(blockAtLine(i)));
+
+  // ---- Pointing ------------------------------------------------------------
+
+  // Pointing at an item or a value marks its column and opens the item's card.
+  for (const v of [table, text]) {
+    let pointed = "";
+    const clear = () => {
+      pointed = "";
+      for (const node of v.view.querySelectorAll(".col-on")) node.classList.remove("col-on");
+    };
+    v.view.addEventListener("mouseover", (event) => {
+      const target = event.target.closest("[data-column]");
+      if (!target) { hideCifCard(); clear(); return; }
+      const block = blocks[Number(target.dataset.block)];
+      const column = Number(target.dataset.column);
+      const map = cifColumnMap(block);
+      if (map.names[column] !== undefined) {
+        showCifCard(target, map.category, map.names[column], target.dataset.value ? cifUnquote(target.textContent) : undefined);
+      }
+      const key = `${block.index}:${column}`;
+      if (key === pointed) return;
+      clear();
+      pointed = key;
+      for (const node of v.view.querySelectorAll(`[data-block="${block.index}"][data-column="${column}"]`)) node.classList.add("col-on");
+    });
+    v.view.addEventListener("mouseleave", () => { hideCifCard(); clear(); });
+  }
+
+  // ---- Finding -------------------------------------------------------------
+
+  // Enter finds the next line with the text, Shift+Enter the one before; the
+  // table shows the row that holds it.
+  const find = h("input", { type: "search", placeholder: "Find in the file", "aria-label": "Find in the file" });
+  const count = h("span", { class: "muted small nowrap" });
+  let hits = [];
+  let hitQuery = "";
+  let hit = -1;
+  const rowOfLine = (line) => {
+    const block = blockAtLine(line);
+    const local = Math.max(0, line - block.start);
+    const map = cifColumnMap(block);
+    if (block.name.startsWith("data_")) return block.tableStart;
+    if (block.loop) {
+      if (local < map.firstValue) return block.tableStart + 1;
+      return block.tableStart + 2 + Math.min(block.rows - 1, Math.floor(map.valuesBefore[local] / Math.max(1, map.tags)));
+    }
+    const tag = block.lines[local].startsWith("_") ? map.tagsBefore[local] : map.tagsBefore[local] - 1;
+    return block.tableStart + 1 + Math.max(0, tag);
+  };
+  const showHit = () => {
+    const line = hits[hit];
+    text.mark(line);
+    table.mark(rowOfLine(line));
+    if (mode === "text") text.goTo(line, 1 / 3); else table.goTo(rowOfLine(line), 1 / 3);
+  };
+  find.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const query = find.value.trim().toLowerCase();
+    if (!query) { hits = []; hit = -1; count.textContent = ""; text.mark(-1); table.mark(-1); (mode === "text" ? text : table).draw(); return; }
+    if (query !== hitQuery) {
+      hitQuery = query;
+      hits = [];
+      for (let i = 0; i < lines.length; i++) if (lines[i].toLowerCase().includes(query)) hits.push(i);
+      const here = current ? current.start : 0;
+      hit = hits.findIndex((i) => i >= here) - 1;
+      if (hit < -1) hit = -1;
+    }
+    if (!hits.length) { count.textContent = "no match"; return; }
+    hit = (hit + (event.shiftKey ? -1 : 1) + hits.length) % hits.length;
+    count.textContent = `${(hit + 1).toLocaleString()} of ${hits.length.toLocaleString()}`;
+    showHit();
+  });
+
+  // ---- Putting it together ---------------------------------------------------
+
+  const goToBlock = (block) => {
+    if (mode === "text") text.goTo(block.start); else table.goTo(block.tableStart);
+    setCurrent(block);
+  };
   const goToCategory = (name) => {
     const block = blocks.find((b) => b.name.toLowerCase() === String(name).toLowerCase());
     if (block) goToBlock(block);
   };
-
+  const setMode = (value) => {
+    const here = current;
+    mode = value;
+    for (const b of modeSwitch.children) b.classList.toggle("on", b.dataset.mode === mode);
+    table.box.hidden = mode !== "table";
+    text.box.hidden = mode !== "text";
+    if (here) goToBlock(here); else (mode === "text" ? text : table).draw();
+    remember();
+  };
   const modeSwitch = h("div", { class: "view-toggle mode-toggle", role: "group", "aria-label": "Show the file as" },
-    [["table", "Tables"], ["text", "Text"]].map(([value, label]) => h("button", {
-      type: "button", class: value === mode ? "on" : null,
-      onclick: (event) => {
-        if (mode === value) return;
-        const here = current;
-        mode = value;
-        for (const b of modeSwitch.children) b.classList.toggle("on", b === event.currentTarget);
-        tables.box.hidden = mode !== "table";
-        text.box.hidden = mode !== "text";
-        text.find.hidden = mode !== "text";
-        text.count.hidden = mode !== "text";
-        if (here) goToBlock(here); else if (mode === "text") text.draw();
-        remember();
-      },
-    }, label)));
-  tables.box.hidden = mode !== "table";
+    [["table", "Table"], ["text", "Text"]].map(([value, label]) => {
+      const button = h("button", { type: "button", class: value === mode ? "on" : null, onclick: () => { if (mode !== value) setMode(value); } }, label);
+      button.dataset.mode = value;
+      return button;
+    }));
+  table.box.hidden = mode !== "table";
   text.box.hidden = mode !== "text";
-  text.find.hidden = mode !== "text";
-  text.count.hidden = mode !== "text";
 
   show(h("div", { class: "file-window" },
     h("header", { class: "file-window-head" },
@@ -336,292 +623,21 @@ async function renderFileWindow(id, params) {
       h("span", { class: "file-window-title", title }, title),
       h("span", { class: "muted small nowrap" }, `${lines.length.toLocaleString()} lines · ${blocks.length.toLocaleString()} categories`),
       h("span", { class: "spacer" }),
-      tableLink, text.find, text.count, modeSwitch,
+      dbLink, find, count, modeSwitch,
       iconButton("copy", "Copy the file path", () => copyText(e.source.source_path, "the file path")),
       h("a", { class: "icon-button", href: fileUrl(e), download: "", title: "Download the file", "aria-label": "Download the file" }, icon("download"))),
     h("div", { class: "file-window-body" },
       h("div", { class: "file-side" }, filter, list),
-      tables.box, text.box)));
+      table.box, text.box)));
   document.title = `${e.pdbid.toUpperCase()} mmCIF · zmine`;
   drawList(false);
   if (params.get("c")) goToCategory(params.get("c"));
-  else if (mode === "text") text.draw();
-  else setCurrent(blocks[0]);
+  else (mode === "text" ? text : table).draw();
   if (fileChannel) {
     fileChannel.onmessage = (message) => {
       const data = message.data || {};
       if (String(data.pdbid).toLowerCase() === e.pdbid.toLowerCase() && data.category) goToCategory(data.category);
     };
   }
-  (mode === "table" ? tables.box : text.box).focus();
-
-  // ---- Tables ----------------------------------------------------------------
-
-  // One section per category. A file of up to 5,000 lines opens them all; a
-  // larger one only the main categories, the rest a click away. A table of
-  // more than 200 rows or 12 columns shows its first rows and its key and
-  // filled columns until asked for all.
-  function tableView() {
-    const box = h("div", { class: "file-tables", tabindex: "0" });
-    const small = lines.length <= 5000;
-    const sections = blocks.map((block) => {
-      const name = block.name.toLowerCase();
-      // The data block's name heads the tables rather than being one.
-      if (block.name.startsWith("data_")) {
-        const heading = h("h2", { class: "mono file-block-name" }, block.name);
-        heading.block = block;
-        return heading;
-      }
-      const section = h("details", { class: "file-table", open: small || fileMainCategories.has(name) || block.name.startsWith("data_") });
-      const body = h("div", {});
-      const settings = { rows: fileTableRows, allColumns: false, built: false };
-      const build = () => {
-        settings.built = true;
-        body.replaceChildren(categoryTable(block, settings, build));
-        // Headings gain the dictionary's words once they arrive.
-        loadCategoryText(cifColumnMapCategory(block)).then((fresh) => { if (fresh) body.replaceChildren(categoryTable(block, settings, build)); });
-      };
-      section.append(
-        h("summary", {},
-          h("span", { class: "mono" }, block.name),
-          h("span", { class: "muted small" }, block.loop ? ` ${block.rows.toLocaleString()} rows` : "", ` · ${block.items} items`)),
-        body);
-      section.addEventListener("toggle", () => { if (section.open && !settings.built) build(); });
-      if (section.open) build();
-      section.block = block;
-      section.build = () => { if (!settings.built) build(); };
-      return section;
-    });
-    box.append(...sections);
-    box.addEventListener("mouseover", (event) => {
-      const target = event.target.closest("[data-item]");
-      const holder = target && target.closest("[data-category]");
-      if (!holder) { hideCifCard(); return; }
-      showCifCard(target, holder.dataset.category, target.dataset.item, target.tagName === "TD" ? target.textContent : undefined);
-    });
-    box.addEventListener("mouseleave", hideCifCard);
-    let frame = 0;
-    box.addEventListener("scroll", () => {
-      hideCifCard();
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const top = box.getBoundingClientRect().top + 8;
-        let found = sections[0];
-        for (const section of sections) {
-          if (section.getBoundingClientRect().top <= top) found = section; else break;
-        }
-        setCurrent(found.block);
-      });
-    });
-    return {
-      box,
-      goTo(block) {
-        const section = sections.find((s) => s.block === block);
-        if (!section) return;
-        if (section.build) { section.build(); section.open = true; }
-        box.scrollTop += section.getBoundingClientRect().top - box.getBoundingClientRect().top;
-        setCurrent(block);
-      },
-    };
-  }
-
-  function categoryTable(block, settings, rebuild) {
-    const table = cifTable(block, settings.rows);
-    const category = table.category;
-    const empty = (v) => v === "?" || v === ".";
-    const cell = (v) => (empty(v) ? h("span", { class: "null" }, v) : v);
-    const head = (item) => h("span", { "data-item": item }, item);
-    if (!table.loop) {
-      const values = table.rows[0] || [];
-      const filled = table.columns.map((c, i) => i).filter((i) => !empty(values[i]));
-      const shown = settings.allColumns || filled.length === table.columns.length ? table.columns.map((c, i) => i) : filled;
-      return h("div", { "data-category": category },
-        h("table", { class: "file-pairs" }, h("tbody", {}, shown.map((i) => h("tr", {},
-          h("th", {}, head(table.columns[i])), h("td", { class: "cell", "data-item": table.columns[i] }, cell(values[i] ?? "")))))),
-        shown.length < table.columns.length || settings.allColumns ? h("p", { class: "small muted file-table-note" },
-          settings.allColumns ? `All ${table.columns.length} items. ` : `${shown.length} of ${table.columns.length} items with a value. `,
-          h("button", { type: "button", class: "link", onclick: () => { settings.allColumns = !settings.allColumns; rebuild(); } },
-            settings.allColumns ? "Only those with a value" : "Show all items")) : null);
-    }
-    // Key columns first, then those with a value in any row shown.
-    const keys = (keysOf.get(category.toLowerCase()) || []);
-    const keyIndex = table.columns.map((c, i) => i).filter((i) => keys.includes(cifColumnName(table.columns[i])));
-    const filled = table.columns.map((c, i) => i).filter((i) => !keyIndex.includes(i) && table.rows.some((r) => !empty(r[i])));
-    const compact = [...keyIndex, ...filled].slice(0, Math.max(fileTableColumns, keyIndex.length));
-    const cut = !settings.allColumns && table.columns.length > fileTableColumns;
-    const shown = cut ? compact.sort((a, b) => a - b) : table.columns.map((c, i) => i);
-    const total = table.complete ? table.rows.length : Math.max(block.rows, table.rows.length + 1);
-    return h("div", { "data-category": category },
-      h("div", { class: "scroll" }, h("table", { class: "file-rows" },
-        h("thead", {}, h("tr", {}, shown.map((i) => h("th", { class: keyIndex.includes(i) ? "key" : null }, head(table.columns[i]))))),
-        h("tbody", {}, table.rows.map((row) => h("tr", {}, shown.map((i) => h("td", { class: "cell", "data-item": table.columns[i] }, cell(row[i] ?? "")))))))),
-      h("p", { class: "small muted file-table-note" },
-        `${table.rows.length.toLocaleString()} of ${total.toLocaleString()} rows`,
-        !table.complete ? [" · ", h("button", { type: "button", class: "link", onclick: () => { settings.rows += 1000; rebuild(); } },
-          total - table.rows.length > 1000 ? "Show 1,000 more" : "Show the rest")] : null,
-        " · ", `${shown.length} of ${table.columns.length} columns`,
-        table.columns.length > fileTableColumns ? [" · ", h("button", { type: "button", class: "link", onclick: () => { settings.allColumns = !settings.allColumns; rebuild(); } },
-          settings.allColumns ? "Key and filled columns only" : "Show all columns")] : null,
-        " · ", h("button", { type: "button", class: "link", onclick: () => modeTo("text", block) }, "As text")));
-  }
-
-  function modeTo(value, block) {
-    const button = [...modeSwitch.children].find((b) => b.textContent.toLowerCase().startsWith(value === "text" ? "text" : "table"));
-    current = null;
-    button.click();
-    goToBlock(block);
-  }
-
-  // ---- Text ------------------------------------------------------------------
-
-  // Every line with its number, only those in view drawn. Within a category
-  // each item and its values share one of eight colours, and pointing at one
-  // marks its whole column and names the item.
-  function textView() {
-    const box = h("div", { class: "file-scroll", tabindex: "0" });
-    const sizer = h("div", { class: "file-sizer" });
-    const view = h("div", { class: "file-lines" });
-    sizer.append(view);
-    box.append(sizer);
-    const digits = String(lines.length).length;
-    const height = Math.min(lines.length * fileLineHeight, fileMaxHeight);
-    sizer.style.height = `${height}px`;
-    const find = h("input", { type: "search", placeholder: "Find in the file", "aria-label": "Find in the file" });
-    const count = h("span", { class: "muted small nowrap" });
-    let hits = [];
-    let hitQuery = "";
-    let hit = -1;
-    let pointed = null;
-
-    const blockAt = (line) => {
-      let low = 0;
-      let high = blocks.length - 1;
-      while (low < high) {
-        const mid = (low + high + 1) >> 1;
-        if (blocks[mid].start <= line) low = mid; else high = mid - 1;
-      }
-      return blocks[low];
-    };
-    const lastTop = () => Math.max(0, lines.length - box.clientHeight / fileLineHeight);
-    const scrollRange = () => Math.max(1, height - box.clientHeight);
-    const topLine = () => (box.scrollTop / scrollRange()) * lastTop();
-
-    const lineNode = (index) => {
-      const line = lines[index];
-      const number = h("span", { class: "no" }, String(index + 1).padStart(digits));
-      const block = blockAt(index);
-      const local = index - block.start;
-      if (local < 0 || local >= block.lines.length) return h("div", { class: "ln" }, number, h("span", { class: "cif-key" }, line));
-      const map = cifColumnMap(block);
-      const columnClass = (column) => {
-        const on = pointed && pointed.block === block && pointed.column === column ? " col-on" : "";
-        return `rb${((column % cifPalette) + cifPalette) % cifPalette}${on}`;
-      };
-      const span = (text, column) => {
-        const node = h("span", { class: columnClass(column) }, text);
-        node.dataset.column = String(column);
-        return node;
-      };
-      const nodes = [];
-      if (map.inField[local]) {
-        const column = map.loop ? map.valuesBefore[local] % Math.max(1, map.tags) : map.tagsBefore[local] - 1;
-        nodes.push(span(line, column));
-      } else {
-        let tags = map.tagsBefore[local];
-        let values = map.valuesBefore[local];
-        let at = 0;
-        for (const [start, end, kind] of cifLineTokens(line)) {
-          if (start > at) nodes.push(line.slice(at, start));
-          const textPart = line.slice(start, end);
-          if (kind === "tag") {
-            const dot = textPart.indexOf(".");
-            const tagNode = span("", tags);
-            tagNode.append(h("span", { class: "cif-category" }, dot > 0 ? textPart.slice(0, dot + 1) : textPart), dot > 0 ? textPart.slice(dot + 1) : "");
-            nodes.push(tagNode);
-            tags++;
-          } else if (kind === "value") {
-            nodes.push(span(textPart, map.loop ? values % Math.max(1, map.tags) : tags - 1));
-            values++;
-          } else nodes.push(h("span", { class: kind === "comment" ? "muted" : "cif-key" }, textPart));
-          at = end;
-        }
-        if (at < line.length) nodes.push(line.slice(at));
-      }
-      return h("div", { class: index === hits[hit] ? "ln hit" : "ln" }, number, ...nodes);
-    };
-
-    let frame = 0;
-    const draw = () => {
-      frame = 0;
-      if (box.hidden) return;
-      const top = topLine();
-      const first = Math.max(0, Math.floor(top) - 40);
-      const last = Math.min(lines.length, Math.ceil(top + box.clientHeight / fileLineHeight) + 40);
-      view.style.top = `${box.scrollTop - (top - first) * fileLineHeight}px`;
-      const nodes = [];
-      for (let i = first; i < last; i++) nodes.push(lineNode(i));
-      view.replaceChildren(...nodes);
-      setCurrent(blockAt(Math.floor(top) + 1));
-    };
-    const later = () => { if (!frame) frame = requestAnimationFrame(draw); };
-    box.addEventListener("scroll", () => { hideCifCard(); later(); });
-    new ResizeObserver(later).observe(box);
-
-    // Pointing at an item or a value marks its column and names the item.
-    view.addEventListener("mouseover", (event) => {
-      const target = event.target.closest("[data-column]");
-      if (!target) { hideCifCard(); return; }
-      const row = target.closest(".ln");
-      const index = Number(row.firstChild.textContent);
-      const block = blockAt(index - 1);
-      const column = Number(target.dataset.column);
-      const map = cifColumnMap(block);
-      if (map.names[column] !== undefined) {
-        const isTag = target.firstChild && target.firstChild.classList && target.firstChild.classList.contains("cif-category");
-        showCifCard(target, map.category, map.names[column], isTag ? undefined : cifUnquote(target.textContent));
-      }
-      if (pointed && pointed.block === block && pointed.column === column) return;
-      pointed = { block, column };
-      for (const node of view.querySelectorAll(".col-on")) node.classList.remove("col-on");
-      for (const node of view.querySelectorAll(`[data-column="${column}"]`)) {
-        const other = blockAt(Number(node.closest(".ln").firstChild.textContent) - 1);
-        if (other === block) node.classList.add("col-on");
-      }
-    });
-    view.addEventListener("mouseleave", () => {
-      hideCifCard();
-      pointed = null;
-      for (const node of view.querySelectorAll(".col-on")) node.classList.remove("col-on");
-    });
-
-    const goToLine = (index, where = 0) => {
-      const top = Math.min(lastTop(), Math.max(0, index - where * box.clientHeight / fileLineHeight));
-      // Rounded up, so that a scaled position never shows the line above.
-      box.scrollTop = lastTop() ? Math.ceil((top / lastTop()) * scrollRange()) : 0;
-      draw();
-    };
-
-    // Enter finds the next line with the text, Shift+Enter the one before.
-    find.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      const query = find.value.trim().toLowerCase();
-      if (!query) { hits = []; hit = -1; count.textContent = ""; draw(); return; }
-      if (query !== hitQuery) {
-        hitQuery = query;
-        hits = [];
-        for (let i = 0; i < lines.length; i++) if (lines[i].toLowerCase().includes(query)) hits.push(i);
-        const here = Math.floor(topLine());
-        hit = hits.findIndex((i) => i >= here) - 1;
-        if (hit < -1) hit = -1;
-      }
-      if (!hits.length) { count.textContent = "no match"; draw(); return; }
-      hit = (hit + (event.shiftKey ? -1 : 1) + hits.length) % hits.length;
-      count.textContent = `${(hit + 1).toLocaleString()} of ${hits.length.toLocaleString()}`;
-      goToLine(hits[hit], 1 / 3);
-    });
-
-    return { box, find, count, draw, goTo: (block) => goToLine(block.start) };
-  }
+  (mode === "text" ? text : table).box.focus();
 }
