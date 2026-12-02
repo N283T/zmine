@@ -70,6 +70,8 @@ const State = struct {
     attributes_json: []const u8,
     /// `/api/dictionary`.
     dictionary_json: []const u8,
+    /// `/api/dictionary/{category}`, for every category of the catalog.
+    dictionary_categories: std.StringHashMapUnmanaged([]const u8),
     /// Facets counted, kept until the data change.
     facets: FacetCache = .{},
     /// The entry detail query; `$1` is the requested ID.
@@ -158,6 +160,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .info_json = info.written(),
         .attributes_json = attributes.written(),
         .dictionary_json = try dictionaryJsonAlloc(arena, &metadata.selection),
+        .dictionary_categories = try dictionaryCategoriesAlloc(arena),
         .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
         .chem = chem,
         .job = if (sync_job) |*value| value else null,
@@ -399,6 +402,29 @@ fn dictionaryJsonAlloc(arena: std.mem.Allocator, selection: *const Selection) ![
     try stringify.endObject();
     try stringify.endObject();
     return out.written();
+}
+
+/// What the dictionary says about each category of the catalog, loaded or
+/// not, as one JSON document per category: its description, its groups, and
+/// its items by stored column name. The file window asks for the categories
+/// of a file that `/api/dictionary` leaves out.
+fn dictionaryCategoriesAlloc(arena: std.mem.Allocator) !std.StringHashMapUnmanaged([]const u8) {
+    const document = try zmine.dictionary_tables.parseDocument(arena);
+    var map: std.StringHashMapUnmanaged([]const u8) = .empty;
+    try map.ensureTotalCapacity(arena, @intCast(document.categories.map.count()));
+    var iterator = document.categories.map.iterator();
+    while (iterator.next()) |entry| {
+        var out: std.Io.Writer.Allocating = .init(arena);
+        var stringify: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .emit_null_optional_fields = false } };
+        try stringify.write(.{
+            .category = entry.key_ptr.*,
+            .description = entry.value_ptr.description,
+            .groups = entry.value_ptr.groups,
+            .items = entry.value_ptr.items,
+        });
+        map.putAssumeCapacity(entry.key_ptr.*, out.written());
+    }
+    return map;
 }
 
 /// The entry detail document: block, source, the overview columns, the
@@ -1031,6 +1057,12 @@ fn route(
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "dictionary")) {
         if (method != .GET) return methodNotAllowed(arena);
         return .{ .body = state.dictionary_json };
+    }
+    if (parts.len == 2 and std.mem.eql(u8, parts[0], "dictionary")) {
+        if (method != .GET) return methodNotAllowed(arena);
+        const described = state.dictionary_categories.get(parts[1]) orelse
+            return errorResponse(arena, .not_found, "not_found", "no such category", parts[1]);
+        return .{ .body = described };
     }
     if (parts.len == 1 and std.mem.eql(u8, parts[0], "attributes")) {
         if (method != .GET) return methodNotAllowed(arena);

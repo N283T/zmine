@@ -211,8 +211,8 @@ A header and six tabs, after RCSB PDB's structure page:
     without a value (`?`, `.`) hidden until asked for. A loop shows its first
     200 rows (1,000 more per click) and, beyond 12 columns, its key columns
     and those with a value; "Show all columns" brings back the rest. Column
-    headings carry the dictionary's description and units where the server's
-    dictionary has the category's items.
+    headings carry the dictionary's description and units, for loaded and
+    unloaded categories alike.
   - **Text**: every line from the first to the last with line numbers,
     coloured after Rainbow mmCIF: within a category, each item and its
     values share one of eight colours, and pointing at one marks its column
@@ -366,7 +366,10 @@ enumerated values of its items. Links are `parents` (the categories it
 points to) and `children` (those that point to it), each with the category
 and the pairs of columns by stored name. `others` gives the description and
 groups of the linked categories that were not loaded, and `groups` every
-category group. It comes from the same dictionaries as the catalog
+category group. `GET /api/dictionary/{category}` gives the description,
+groups, and items of any one category of the catalog, loaded or not, for the
+file window's headings and tooltips; an unknown name is 404. Both come from
+the same dictionaries as the catalog
 (`tools/catalog/generate_dictionary.py`, `src/catalog/dictionary.json`); the
 database has the same facts as tables (`DICTIONARY_TABLES.md`).
 
@@ -667,6 +670,7 @@ later phase are not implemented.
 | --- | --- |
 | `GET /` and static paths | the front end |
 | `GET /api/info` | zmine version, schema, schema version, layout, loaded categories, entry count |
+| `GET /api/dictionary/{category}` | the description, groups, and items of one catalog category, loaded or not |
 | `GET /api/attributes` | the search attributes, their kinds and operators, and whether they are available |
 | `POST /api/entries/search` | search, paged (see "Entry search") |
 | `POST /api/entries/export` | every hit of a search, at most 50,000, as CSV or TSV (`"format"`), with the PDB ID and the `columns` asked for (at most 40) in that order; arrays joined by `; ` |

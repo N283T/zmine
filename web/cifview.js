@@ -144,15 +144,37 @@ function cifColumnMap(block) {
   return block.columnMap;
 }
 
+// What the dictionary says about the categories `/api/dictionary` leaves
+// out, those this schema did not load, fetched one category at a time.
+const cifCategoryText = new Map();
+
+function loadCategoryText(category) {
+  const name = category.toLowerCase();
+  if ((dictionary && dictionary[name]) || cifCategoryText.has(name)) return Promise.resolve(false);
+  const request = api("/api/dictionary/" + encodeURIComponent(name)).catch(() => null);
+  cifCategoryText.set(name, request);
+  return request.then((text) => { cifCategoryText.set(name, text); return Boolean(text); });
+}
+
 // The dictionary's words on one item, for a tooltip.
 function cifItemTitle(category, item) {
-  const d = itemDictionary(`${category.toLowerCase()}.${cifColumnName(item)}`);
+  const name = category.toLowerCase();
+  const fetched = cifCategoryText.get(name);
+  const column = cifColumnName(item);
+  const d = itemDictionary(`${name}.${column}`) || (fetched && fetched.items ? fetched.items[column] || null : null);
   const head = `_${category}.${item}`;
   if (!d) return head;
   return [head, d.description, d.units ? `Units: ${d.units}` : ""].filter(Boolean).join("\n");
 }
 
 const cifPalette = 8;
+
+// The category of a block as its tags name it; the block's name otherwise.
+function cifColumnMapCategory(block) {
+  const tag = block.lines.find((l) => l.startsWith("_"));
+  const dot = tag ? tag.indexOf(".") : -1;
+  return dot > 0 ? tag.slice(1, dot) : block.name;
+}
 
 // ---- The window --------------------------------------------------------------
 
@@ -302,6 +324,8 @@ async function renderFileWindow(id, params) {
       const build = () => {
         settings.built = true;
         body.replaceChildren(categoryTable(block, settings, build));
+        // Headings gain the dictionary's words once they arrive.
+        loadCategoryText(cifColumnMapCategory(block)).then((fresh) => { if (fresh) body.replaceChildren(categoryTable(block, settings, build)); });
       };
       section.append(
         h("summary", {},
@@ -491,7 +515,10 @@ async function renderFileWindow(id, params) {
       const block = blockAt(index - 1);
       const column = Number(target.dataset.column);
       const map = cifColumnMap(block);
-      if (!target.title) target.title = map.names[column] !== undefined ? cifItemTitle(map.category, map.names[column]) : "";
+      if (!target.title && map.names[column] !== undefined) {
+        target.title = cifItemTitle(map.category, map.names[column]);
+        loadCategoryText(map.category).then((fresh) => { if (fresh) target.title = cifItemTitle(map.category, map.names[column]); });
+      }
       if (pointed && pointed.block === block && pointed.column === column) return;
       pointed = { block, column };
       for (const node of view.querySelectorAll(".col-on")) node.classList.remove("col-on");
