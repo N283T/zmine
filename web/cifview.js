@@ -2,9 +2,9 @@
 // read beside the entry page, from the first category to the last. It opens
 // as a table: every loop in aligned columns under its item names and every
 // other category as items beside their values. The text as written is a
-// switch away. Both colour each item and its values alike, after Rainbow
-// mmCIF, and read the file through one small tokenizer. Only the rows in
-// view are drawn. Loaded before app.js; uses the helpers of app.js,
+// switch away. The table colours each item and its values alike, after
+// Rainbow mmCIF, and reads the file through one small tokenizer. Only the
+// rows in view are drawn. Loaded before app.js; uses the helpers of app.js,
 // search.js, and entry.js at call time.
 "use strict";
 
@@ -173,20 +173,21 @@ function cifItemText(category, item) {
 
 // ---- The hover card ------------------------------------------------------------
 
-// One card for the window: pointing at an item, or at a value in the text
-// or a table, shows the item's name, the dictionary's description and units,
-// and its allowed values with the one pointed at marked. It opens at once,
-// unlike a browser tooltip, and fetches the words of an unloaded category.
+// One card for the window: pointing at an item's name shows the dictionary's
+// description, units, and allowed values; pointing at a value shows only the
+// name of its item. It opens at once, unlike a browser tooltip, and fetches
+// the words of an unloaded category.
 const cifCard = { node: null, timer: 0, key: "" };
 
-function showCifCard(anchor, category, item, value) {
+function showCifCard(anchor, category, item, brief) {
   clearTimeout(cifCard.timer);
-  const key = `${category}.${item}.${value ?? ""}`;
+  const key = `${category}.${item}.${brief}`;
   cifCard.timer = setTimeout(() => {
     cifCard.key = key;
-    drawCifCard(anchor, category, item, value);
+    drawCifCard(anchor, category, item, brief);
+    if (brief) return;
     loadCategoryText(category).then((fresh) => {
-      if (fresh && cifCard.key === key && anchor.isConnected) drawCifCard(anchor, category, item, value);
+      if (fresh && cifCard.key === key && anchor.isConnected) drawCifCard(anchor, category, item, brief);
     });
   }, 120);
 }
@@ -197,25 +198,29 @@ function hideCifCard() {
   if (cifCard.node) cifCard.node.hidden = true;
 }
 
-function drawCifCard(anchor, category, item, value) {
+function drawCifCard(anchor, category, item, brief) {
   if (!cifCard.node) {
     cifCard.node = h("div", { class: "cif-card", role: "tooltip" });
     document.body.append(cifCard.node);
   }
-  const d = cifItemText(category, item);
-  const empty = value === "?" ? "? : the value is not known." : value === "." ? ". : the item does not apply here." : null;
-  const values = d && d.values ? d.values : [];
-  const shown = values.length > 16 ? values.slice(0, 16) : values;
-  cifCard.node.replaceChildren(...[
-    h("div", { class: "cif-card-name mono" }, `_${category}.${item}`),
-    d && d.description ? h("p", { class: "cif-card-text" }, d.description) : h("p", { class: "muted" }, d ? "The dictionary has no description." : "Reading the dictionary…"),
-    d && d.units ? h("p", { class: "small" }, h("span", { class: "muted" }, "Units: "), d.units) : null,
-    empty ? h("p", { class: "small muted" }, empty) : null,
-    shown.length ? h("div", { class: "cif-card-values" },
-      h("span", { class: "muted small" }, "Allowed values"),
-      h("div", {}, shown.map((v) => h("span", { class: v === value ? "chip on mono" : "chip mono" }, v)),
-        values.length > shown.length ? h("span", { class: "muted small" }, ` +${values.length - shown.length} more`) : null)) : null,
-  ].filter(Boolean));
+  cifCard.node.classList.toggle("brief", brief);
+  const name = h("div", { class: "cif-card-name mono" }, `_${category}.${item}`);
+  if (brief) {
+    cifCard.node.replaceChildren(name);
+  } else {
+    const d = cifItemText(category, item);
+    const values = d && d.values ? d.values : [];
+    const shown = values.length > 16 ? values.slice(0, 16) : values;
+    cifCard.node.replaceChildren(...[
+      name,
+      d && d.description ? h("p", { class: "cif-card-text" }, d.description) : h("p", { class: "muted" }, d ? "The dictionary has no description." : "Reading the dictionary…"),
+      d && d.units ? h("p", { class: "small" }, h("span", { class: "muted" }, "Units: "), d.units) : null,
+      shown.length ? h("div", { class: "cif-card-values" },
+        h("span", { class: "muted small" }, "Allowed values"),
+        h("div", {}, shown.map((v) => h("span", { class: "chip mono" }, v)),
+          values.length > shown.length ? h("span", { class: "muted small" }, ` +${values.length - shown.length} more`) : null)) : null,
+    ].filter(Boolean));
+  }
   const card = cifCard.node;
   card.hidden = false;
   const r = anchor.getBoundingClientRect();
@@ -478,45 +483,14 @@ async function renderFileWindow(id, params) {
 
   // ---- The text --------------------------------------------------------------
 
-  const textRow = (index) => {
-    const line = lines[index];
-    const number = gutter(String(index + 1).padStart(digits));
-    const block = blockAtLine(index);
-    const local = index - block.start;
-    if (local < 0 || local >= block.lines.length) return h("div", { class: "ln" }, number, h("span", { class: "cif-key" }, line));
-    const map = cifColumnMap(block);
-    if (map.inField[local]) {
-      const column = map.loop ? map.valuesBefore[local] % Math.max(1, map.tags) : map.tagsBefore[local] - 1;
-      return h("div", { class: "ln" }, number, piece(block, column, line, { value: true }));
-    }
-    const nodes = [];
-    let tags = map.tagsBefore[local];
-    let values = map.valuesBefore[local];
-    let at = 0;
-    for (const [start, end, kind] of cifLineTokens(line)) {
-      if (start > at) nodes.push(line.slice(at, start));
-      const part = line.slice(start, end);
-      if (kind === "tag") {
-        const dot = part.indexOf(".");
-        const node = piece(block, tags, "");
-        node.append(h("span", { class: "cif-category" }, dot > 0 ? part.slice(0, dot + 1) : part), dot > 0 ? part.slice(dot + 1) : "");
-        nodes.push(node);
-        tags++;
-      } else if (kind === "value") {
-        nodes.push(piece(block, map.loop ? values % Math.max(1, map.tags) : tags - 1, part, { value: true }));
-        values++;
-      } else nodes.push(h("span", { class: kind === "comment" ? "muted" : "cif-key" }, part));
-      at = end;
-    }
-    if (at < line.length) nodes.push(line.slice(at));
-    return h("div", { class: "ln" }, number, ...nodes);
-  };
+  // The text as written, line by line.
+  const textRow = (index) => h("div", { class: "ln" }, gutter(String(index + 1).padStart(digits)), lines[index]);
   const text = virtualRows(lines.length, textRow, (i) => setCurrent(blockAtLine(i)));
 
   // ---- Pointing ------------------------------------------------------------
 
-  // Pointing at an item or a value marks its column and opens the item's card.
-  for (const v of [table, text]) {
+  // Pointing at an item or a value marks its column; an item opens its card.
+  for (const v of [table]) {
     let pointed = "";
     const clear = () => {
       pointed = "";
@@ -528,9 +502,8 @@ async function renderFileWindow(id, params) {
       const block = blocks[Number(target.dataset.block)];
       const column = Number(target.dataset.column);
       const map = cifColumnMap(block);
-      if (map.names[column] !== undefined) {
-        showCifCard(target, map.category, map.names[column], target.dataset.value ? cifUnquote(target.textContent) : undefined);
-      }
+      // A value names its item only, so as not to cover the rows around it.
+      if (map.names[column] !== undefined) showCifCard(target, map.category, map.names[column], Boolean(target.dataset.value));
       const key = `${block.index}:${column}`;
       if (key === pointed) return;
       clear();
