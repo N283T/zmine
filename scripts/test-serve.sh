@@ -79,6 +79,7 @@ has '<script src="/app.js"></script>'
 [[ $(get /assets/v1/brand/zmine-on-dark.svg) == 200 ]] || fail
 has 'aria-label="zmine"'
 [[ $(get /entry.js) == 200 ]] || fail
+[[ $(get /cifview.js) == 200 ]] || fail
 [[ $(get /style.css) == 200 ]] || fail
 [[ $(get /nothing) == 404 ]] || fail
 

@@ -45,6 +45,7 @@ pub const files = [_]File{
     .{ .path = "/library.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("library.js") },
     .{ .path = "/categories.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("categories.js") },
     .{ .path = "/entry.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("entry.js") },
+    .{ .path = "/cifview.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("cifview.js") },
     .{ .path = "/style.css", .content_type = "text/css; charset=utf-8", .body = @embedFile("style.css") },
     .{
         .path = "/vendor/molstar-" ++ molstar_version ++ "/molstar.js",
