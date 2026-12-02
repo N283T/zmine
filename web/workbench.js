@@ -551,7 +551,7 @@ async function renderSql() {
     h("div", { class: "page-head" }, h("h1", {}, "SQL"), h("span", { class: "spacer" }),
       h("span", { class: "muted small" }, `${catalog.current} · read-only`,
         help(`One statement at a time, read-only, against the ${catalog.current} schema; at most ${(info.max_rows || 10000).toLocaleString()} rows are shown, CSV has every row. ⌘/Ctrl+Enter runs, ⌘/Ctrl+Shift+Enter shows the plan, ⌘/Ctrl+S saves. Double-click a tab to rename it; double-click a table in the tree to insert its name.`))),
-    h("div", { class: "sql-workbench" },
+    sidePanel(h("div", { class: "sql-workbench" },
       schemaTree(catalog, {
         insert,
         preview: (qualified) => { openTab(`select *\nfrom ${qualified}\nlimit 100`, qualified.replace(/"/g, "")); run(); },
@@ -559,7 +559,7 @@ async function renderSql() {
       h("div", { class: "sql-main" },
         tabBar, editorHost,
         h("div", { class: "sql-bar" }, runButton, explainButton, csvButton, savedMenu, examples, h("span", { class: "spacer" }), status),
-        output)));
+        output)), "sql-tree", { width: 300, label: "the schema" }));
   document.title = "SQL · zmine";
   view.focus();
 }

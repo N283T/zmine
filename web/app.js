@@ -38,6 +38,67 @@ async function api(path, body) {
   return data;
 }
 
+// A panel beside the main part of a page: the first child of `layout`, a
+// grid. Dragging its edge widens or narrows it (arrow keys too, a double
+// click restores the width), and the button on the edge folds it away and
+// brings it back. Both stay so on this browser, per panel. Every side panel
+// of the GUI is one of these.
+function sidePanel(layout, key, options = {}) {
+  const { width = 240, min = 160, max = 640, label = "the panel" } = options;
+  const saved = pref(`panel.${key}`, {});
+  const clamp = (w) => Math.max(min, Math.min(max, Math.round(w)));
+  let size = clamp(saved.width ?? width);
+  let folded = saved.folded ?? options.folded ?? false;
+  const fold = h("button", { type: "button", class: "side-fold" });
+  const handle = h("div", {
+    class: "side-handle", role: "separator", tabindex: "0", "aria-orientation": "vertical",
+    "aria-label": `Resize ${label}`, title: "Drag to resize; double-click for the usual width",
+  }, fold);
+  const save = () => setPref(`panel.${key}`, { width: size, folded });
+  const apply = () => {
+    layout.style.setProperty("--side", `${size}px`);
+    layout.classList.toggle("side-folded", folded);
+    fold.textContent = folded ? "›" : "‹";
+    fold.title = `${folded ? "Show" : "Hide"} ${label}`;
+    fold.setAttribute("aria-label", fold.title);
+    fold.setAttribute("aria-expanded", String(!folded));
+  };
+  const toggle = () => { folded = !folded; apply(); save(); if (options.onToggle) options.onToggle(folded); };
+  fold.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+  handle.addEventListener("pointerdown", (e) => {
+    if (folded || e.target === fold) return;
+    e.preventDefault();
+    const start = e.clientX;
+    const from = size;
+    handle.setPointerCapture(e.pointerId);
+    layout.classList.add("side-dragging");
+    const move = (m) => { size = clamp(from + m.clientX - start); apply(); };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      layout.classList.remove("side-dragging");
+      save();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+    handle.addEventListener("pointercancel", up, { once: true });
+  });
+  handle.addEventListener("dblclick", (e) => { if (e.target !== fold && !folded) { size = clamp(width); apply(); save(); } });
+  handle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    if (folded) return;
+    size = clamp(size + (e.key === "ArrowLeft" ? -16 : 16));
+    apply();
+    save();
+  });
+  layout.classList.add("side-layout");
+  layout.firstElementChild.classList.add("side-panel");
+  layout.firstElementChild.after(handle);
+  apply();
+  layout.panel = { toggle, folded: () => folded };
+  return layout;
+}
+
 function show(...nodes) {
   main.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
