@@ -170,6 +170,9 @@ decided.
 
 - Schema version 27. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
+  Auxiliary objects, for now the dictionary tables and comments, are kept
+  apart from the version and replaced in place by the next load or sync
+  when their digest changes (decided with the owner on 2026-12-02).
 - Block identity is the data block name compared ASCII
   case-insensitively, stored as `pdbid`, the block name in lower case
   (decided with the owner on 2026-10-09). Since schema version 22 an

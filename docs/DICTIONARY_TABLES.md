@@ -30,10 +30,12 @@ items. A group of several items is one composite link. The main dictionary
 has 715 such groups and the validation report dictionary 39; after the
 groups that are listed twice are merged, 753 links remain.
 
-The tables are written once, in the transaction that creates the schema.
-A schema change rebuilds the database (`POSTGRES_LIFECYCLE.md`), and a new
-dictionary version changes the catalog and so the schema version, so the
-rows never need updating.
+The tables and the comments are auxiliary objects
+(`POSTGRES_LIFECYCLE.md#auxiliary-objects`): they are written with a new
+schema, and an executable that would write them differently, because of a
+new description, link, or comment, replaces them in place at the next
+`load` or `sync`. A new dictionary version that changes the catalog still
+changes the category tables, and so the schema version.
 
 ## Tables
 

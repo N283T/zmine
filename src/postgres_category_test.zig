@@ -402,6 +402,56 @@ const mixed_case_input =
     \\
 ;
 
+test "an older dictionary is replaced in place and a current one is kept" {
+    const allocator = std.testing.allocator;
+    var conn = try openConnection(allocator, "zmine-category-test");
+    defer conn.deinit();
+
+    _ = try conn.exec("create schema zmine_test_dictionary", .{});
+    defer {
+        _ = conn.exec("drop schema zmine_test_dictionary cascade", .{}) catch |err|
+            std.debug.panic("failed to remove dictionary test schema: {s}", .{@errorName(err)});
+    }
+    _ = try conn.exec("set search_path to zmine_test_dictionary", .{});
+
+    const selection = try select(&.{ "refine", "entity" });
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
+
+    // A schema with the current dictionary is left alone.
+    try conn.begin();
+    try std.testing.expect(!try zmine.postgres.refreshDictionary(&conn, &selection, .existing));
+    try conn.rollback();
+
+    // Make it look like an older dictionary: another digest, a stale row,
+    // a stale comment on a column, and a comment the new text does not have.
+    _ = try conn.exec("update zmine_auxiliary set digest = repeat('0', 64)", .{});
+    _ = try conn.exec("delete from zmine_dictionary_link", .{});
+    _ = try conn.exec("comment on column refine.ls_d_res_high is 'old text'", .{});
+    _ = try conn.exec("comment on column entity.pdbid is 'old key text'", .{});
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
+
+    try expectCount(&conn, "select count(*) from zmine_dictionary_link", 753);
+    try expectCount(&conn,
+        \\select count(*) from zmine_auxiliary
+        \\where auxiliary_key = 'dictionary' and digest <> repeat('0', 64)
+    , 1);
+    try expectCount(&conn,
+        \\select count(*) from pg_attribute
+        \\where attrelid = 'refine'::regclass and attname = 'ls_d_res_high'
+        \\  and col_description(attrelid, attnum) like '%Units: angstroms.'
+    , 1);
+    try expectCount(&conn,
+        \\select count(*) from pg_attribute
+        \\where attrelid = 'entity'::regclass and attname = 'pdbid'
+        \\  and col_description(attrelid, attnum) is not null
+    , 0);
+
+    // A versioned schema without the auxiliary tables gets them.
+    _ = try conn.exec(zmine.dictionary_tables.drop_sql ++ "drop table zmine_auxiliary;", .{});
+    try zmine.postgres.createSchema(&conn, .entry, &selection);
+    try expectCount(&conn, "select count(*) from zmine_dictionary_category where loaded", 2);
+}
+
 /// The one live block has the key `1abc` and this spelling of its name, as
 /// does the history row of the run that produced it.
 fn expectMixedCaseBlock(conn: *pg.Conn, block_name: []const u8) !void {
