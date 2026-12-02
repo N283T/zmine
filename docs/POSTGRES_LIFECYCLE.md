@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 17 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 27 implemented; schema changes are applied by rebuilding**.
 
 ## Schema ownership and versioning
 
@@ -95,7 +95,12 @@ has the chem load compute the SMILES itself with zchem: `zmine_chem_smiles`
 loses `sanitized` and `import_id` and gains `warnings`,
 `zmine_chem_smiles_import` and `import-smiles` are gone, and
 `zmine_chem_mol` is kept by `load` with the zchem extension instead of the
-RDKit cartridge. Version 25 and earlier databases are rejected.
+RDKit cartridge. Version 27 adds the dictionary tables `zmine_dictionary`,
+`zmine_dictionary_group`, `zmine_dictionary_category`,
+`zmine_dictionary_item`, and `zmine_dictionary_link` to both layouts, and
+comments on the selected category tables
+([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)). Version 26 and earlier
+databases are rejected.
 
 ## Layouts
 
@@ -128,6 +133,7 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 | lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning`, and the view `zmine_block_source` |
 | block identity | `zmine_block` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
+| dictionary | `zmine_dictionary`, `zmine_dictionary_group`, `zmine_dictionary_category`, `zmine_dictionary_item`, `zmine_dictionary_link` ([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)) |
 | sync record (entry layout) | `zmine_sync_run`, `zmine_sync_change` ([`SYNC.md`](SYNC.md#the-record-of-what-changed)) |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 

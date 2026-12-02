@@ -17,7 +17,11 @@ const attributeIndex = new Map();
 let operatorsByKind = {};
 // The loaded categories as /api/attributes lists them: [name, items, keys].
 let catalogCategories = [];
+// /api/dictionary: the loaded categories by name, the linked categories
+// that were not loaded (`dictionaryOthers`), and the category groups.
 let dictionary = null;
+let dictionaryOthers = {};
+let dictionaryGroups = {};
 let dictionaryLoading = null;
 
 function indexAttributes(data) {
@@ -61,7 +65,12 @@ function itemDictionary(name) {
 
 function loadDictionary() {
   if (!dictionaryLoading) {
-    dictionaryLoading = api("/api/dictionary").then((d) => { dictionary = d; return d; })
+    dictionaryLoading = api("/api/dictionary").then((d) => {
+      dictionary = d.categories;
+      dictionaryOthers = d.others || {};
+      dictionaryGroups = d.groups || {};
+      return dictionary;
+    })
       .catch(() => { dictionaryLoading = null; return null; });
   }
   return dictionaryLoading;

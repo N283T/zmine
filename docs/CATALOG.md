@@ -30,15 +30,17 @@ python3 tools/catalog/generate_catalog.py /path/to/mmcif_pdbx.json.gz \
     /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/generated.zig
 ```
 
-The same dictionaries give the descriptions, units, and enumerated values
-that the advanced search of `zmine serve` shows (`GUI.md`):
+The same dictionaries give the descriptions, units, enumerated values,
+category groups, and links between categories that every schema stores in
+its dictionary tables (`DICTIONARY_TABLES.md`) and that `zmine serve` shows
+(`GUI.md`):
 
 ```sh
-python3 tools/catalog/generate_descriptions.py /path/to/mmcif_pdbx.json.gz \
-    /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/descriptions.json
+python3 tools/catalog/generate_dictionary.py /path/to/mmcif_pdbx.json.gz \
+    /path/to/mmcif_pdbx_vrpt.json.gz > src/catalog/dictionary.json
 ```
 
-`src/catalog/generated.zig` and `src/catalog/descriptions.json` are
+`src/catalog/generated.zig` and `src/catalog/dictionary.json` are
 generated and must not be edited.
 `src/catalog.zig` is handwritten: the types, case-insensitive lookup of
 categories and items, and the tests that check the generated data.
