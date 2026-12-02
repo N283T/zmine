@@ -5,20 +5,14 @@
 //!
 //! The rows come from the catalog (`catalog/generated.zig`) and the
 //! dictionary document (`catalog/dictionary.json`), both generated from the
-//! dictionaries and embedded in the executable. They are written once, when
-//! the schema is created.
+//! dictionaries and embedded in the executable. They depend on nothing a
+//! load writes, so they are auxiliary objects: `postgres.createSchema`
+//! writes them with a new schema and replaces them in place in an existing
+//! one whenever their statements change (docs/POSTGRES_LIFECYCLE.md).
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const Selection = @import("category/selection.zig").Selection;
-
-pub const table_names = [_][]const u8{
-    "zmine_dictionary",
-    "zmine_dictionary_group",
-    "zmine_dictionary_category",
-    "zmine_dictionary_item",
-    "zmine_dictionary_link",
-};
 
 pub const schema_sql =
     \\create table if not exists zmine_dictionary (
@@ -305,6 +299,71 @@ pub fn fillSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) !
         }
     }
     return sql.toOwnedSlice();
+}
+
+/// A statement that removes every comment on the tables of the selected
+/// categories and on their columns, so that a replaced dictionary leaves none
+/// of its old text behind.
+pub fn clearCommentsSqlAlloc(allocator: std.mem.Allocator, selection: *const Selection) ![]u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    for (catalog.categories, 0..) |*category, index| {
+        if (selection.contains(index)) try names.append(arena_state.allocator(), category.name);
+    }
+    if (names.items.len == 0) return allocator.alloc(u8, 0);
+
+    var sql: std.Io.Writer.Allocating = .init(allocator);
+    defer sql.deinit();
+    const w = &sql.writer;
+    try w.writeAll(
+        \\do $clear$
+        \\declare r record;
+        \\begin
+        \\    for r in
+        \\        select c.relname, a.attname
+        \\        from pg_catalog.pg_class c
+        \\        join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        \\        left join pg_catalog.pg_attribute a
+        \\          on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+        \\        where n.nspname = current_schema() and c.relkind = 'r'
+        \\          and c.relname = any(
+    );
+    try writeArray(w, names.items);
+    try w.writeAll(
+        \\)
+        \\    loop
+        \\        if r.attname is null then continue; end if;
+        \\        execute pg_catalog.format('comment on column %I.%I is null', r.relname, r.attname);
+        \\    end loop;
+        \\    for r in
+        \\        select c.relname, null::name as attname
+        \\        from pg_catalog.pg_class c
+        \\        join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        \\        where n.nspname = current_schema() and c.relkind = 'r'
+        \\          and c.relname = any(
+    );
+    try writeArray(w, names.items);
+    try w.writeAll(
+        \\)
+        \\    loop
+        \\        execute pg_catalog.format('comment on table %I is null', r.relname);
+        \\    end loop;
+        \\end
+        \\$clear$;
+        \\
+    );
+    return sql.toOwnedSlice();
+}
+
+/// Lower-case hexadecimal SHA-256 of the statements that create and fill the
+/// dictionary tables of a schema. A schema whose stored digest differs has
+/// an older dictionary.
+pub fn digest(fill_sql: []const u8) [std.crypto.hash.sha2.Sha256.digest_length * 2]u8 {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update(schema_sql);
+    hasher.update(fill_sql);
+    return std.fmt.bytesToHex(hasher.finalResult(), .lower);
 }
 
 test "every link and item text names a catalog category and column" {

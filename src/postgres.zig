@@ -463,8 +463,20 @@ const chem_schema_sql =
 fn schemaSql(comptime layout: Layout) []const u8 {
     return comptime keyed(layout, lifecycle_head_sql) ++
         (if (layout.summarizes()) summary_schema_sql else chem_schema_sql) ++
-        keyed(layout, lifecycle_tail_sql) ++ dictionary_tables.schema_sql;
+        keyed(layout, lifecycle_tail_sql);
 }
+
+/// One row per set of auxiliary objects: objects that depend on nothing a
+/// load writes, so that they are replaced in place when the statements that
+/// make them change, rather than by a rebuild. `dictionary` is the
+/// dictionary tables and the comments on the category tables.
+const auxiliary_sql =
+    \\create table if not exists zmine_auxiliary (
+    \\    auxiliary_key text primary key check (auxiliary_key in ('dictionary')),
+    \\    digest text not null check (digest ~ '^[0-9a-f]{64}$')
+    \\);
+    \\
+;
 
 pub fn schemaSqlFor(layout: Layout) []const u8 {
     return switch (layout) {
@@ -473,6 +485,7 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
 }
 
 pub const drop_schema_sql = dictionary_tables.drop_sql ++
+    \\drop table if exists zmine_auxiliary;
     \\drop table if exists zmine_chem_mol;
     \\drop table if exists zmine_chem_smiles;
     \\drop view if exists zmine_block_source;
@@ -577,6 +590,7 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         try requireSchema(conn, layout, categories);
         if (!state.has_all_data_tables) return error.IncompleteSchema;
         _ = try conn.exec(schemaSqlFor(layout), .{});
+        _ = try refreshDictionary(conn, selection, .existing);
     } else {
         // Refuse to assign a version to an unversioned/partially-known layout.
         // A migration must make that decision explicitly.
@@ -593,9 +607,7 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         const ddl = try categoryTablesSqlAlloc(allocator, layout, selection);
         defer allocator.free(ddl);
         if (ddl.len != 0) _ = try conn.exec(ddl, .{});
-        const dictionary = try dictionary_tables.fillSqlAlloc(allocator, selection);
-        defer allocator.free(dictionary);
-        _ = try conn.exec(dictionary, .{});
+        _ = try refreshDictionary(conn, selection, .new);
         if (layout.summarizes()) for (category_views) |view| {
             if (categoryViewsSelected(view, selection)) _ = try conn.exec(view.sql, .{});
         };
@@ -607,6 +619,42 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         }
     }
     try conn.commit();
+}
+
+/// Write the dictionary tables and the comments on the category tables
+/// unless the schema already has the ones this executable writes, which the
+/// digest in `zmine_auxiliary` tells. In an existing schema the old tables
+/// and comments are removed first. Returns whether anything was written. The
+/// caller holds the lock on the schema metadata row.
+pub fn refreshDictionary(conn: *pg.Conn, selection: *const Selection, schema: enum { new, existing }) !bool {
+    const allocator = std.heap.page_allocator;
+    const fill = try dictionary_tables.fillSqlAlloc(allocator, selection);
+    defer allocator.free(fill);
+    const digest = dictionary_tables.digest(fill);
+
+    _ = try conn.exec(auxiliary_sql, .{});
+    if (schema == .existing) {
+        var result = try conn.query(
+            "select digest = $1::text from zmine_auxiliary where auxiliary_key = 'dictionary'",
+            .{@as([]const u8, &digest)},
+        );
+        defer result.deinit();
+        var current = false;
+        if (try result.next()) |row| current = try row.get(bool, 0);
+        if (try result.next() != null) return error.InvalidSchemaState;
+        if (current) return false;
+        _ = try conn.exec(dictionary_tables.drop_sql, .{});
+        const clear = try dictionary_tables.clearCommentsSqlAlloc(allocator, selection);
+        defer allocator.free(clear);
+        if (clear.len != 0) _ = try conn.exec(clear, .{});
+    }
+    _ = try conn.exec(dictionary_tables.schema_sql, .{});
+    _ = try conn.exec(fill, .{});
+    _ = try conn.exec(
+        \\insert into zmine_auxiliary (auxiliary_key, digest) values ('dictionary', $1)
+        \\on conflict (auxiliary_key) do update set digest = excluded.digest
+    , .{@as([]const u8, &digest)});
+    return true;
 }
 
 /// Make `name` the target schema of every later statement on `conn`,
@@ -1742,7 +1790,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_chem_smiles', 'zmine_chem_mol',
         \\        'zmine_dictionary', 'zmine_dictionary_group',
         \\        'zmine_dictionary_category', 'zmine_dictionary_item',
-        \\        'zmine_dictionary_link'
+        \\        'zmine_dictionary_link', 'zmine_auxiliary'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
@@ -1757,12 +1805,14 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
     if (!belongs_to_target) return error.SchemaNamespaceMismatch;
 }
 
-/// Every zmine table of a layout is counted: an entry layout has the five
-/// lifecycle, six summary, two sync tables, and `zmine_import_run_file`, a
-/// chem layout the lifecycle tables and `zmine_chem_smiles`; both have the
-/// five dictionary tables.
+/// Every zmine data table of a layout is counted: an entry layout has the
+/// five lifecycle, six summary, two sync tables, and `zmine_import_run_file`,
+/// a chem layout the lifecycle tables and `zmine_chem_smiles`. Auxiliary
+/// tables count as data only for telling whether an unversioned schema has
+/// zmine tables; a versioned schema may lack them, and `refreshDictionary`
+/// makes them.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = @as(i64, if (layout.summarizes()) 14 else 6) + dictionary_tables.table_names.len;
+    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 6;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1786,7 +1836,8 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_dictionary_group'),
         \\        to_regclass('zmine_dictionary_category'),
         \\        to_regclass('zmine_dictionary_item'),
-        \\        to_regclass('zmine_dictionary_link')
+        \\        to_regclass('zmine_dictionary_link'),
+        \\        to_regclass('zmine_auxiliary')
         \\    ) > 0,
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
@@ -1803,12 +1854,7 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles'),
-        \\        to_regclass('zmine_dictionary'),
-        \\        to_regclass('zmine_dictionary_group'),
-        \\        to_regclass('zmine_dictionary_category'),
-        \\        to_regclass('zmine_dictionary_item'),
-        \\        to_regclass('zmine_dictionary_link')
+        \\        to_regclass('zmine_chem_smiles')
         \\    ) = $3::bigint
         \\    and (
         \\        select count(*)

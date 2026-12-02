@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 27 implemented; schema changes are applied by rebuilding**.
+Status: **schema version 27 implemented; schema changes are applied by rebuilding, auxiliary objects are replaced in place**.
 
 ## Schema ownership and versioning
 
@@ -50,6 +50,32 @@ This policy is to be revisited when either holds:
 
 Until then a schema version carries no compatibility promise beyond failing
 closed, and new derived fields can be added at the cost of a rebuild.
+
+### Auxiliary objects
+
+Some objects depend on nothing a load writes, so a rebuild would only write
+them again. They are **auxiliary objects**, and they are kept apart from the
+schema version: every `load` and `sync` that opens a schema of the current
+version compares a SHA-256 digest of the statements that make each set with
+the digest stored for it in `zmine_auxiliary`, and when the two differ it
+removes the set and makes it again, in the same transaction and under the
+same lock as the rest of the run. A schema of the current version that lacks
+them gets them the same way. A change to an auxiliary set therefore needs no
+new schema version and no rebuild; the next load or sync applies it, in well
+under a second for the complete mirror.
+
+| `auxiliary_key` | What the set holds |
+| --- | --- |
+| `dictionary` | the dictionary tables, and the comments on the tables of the selected categories and on their columns ([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)); the old comments are removed before the new ones are written |
+
+An object belongs here only if making it reads no table a load writes and no
+other object reads it in a way a load depends on. Views over category or
+summary tables, indexes, and functions stay part of the schema version for
+now.
+
+`zmine serve` never writes, so it shows a schema's auxiliary objects as the
+last load or sync left them. `sync --dry-run` opens the schema as a sync
+does and so applies a change without loading anything.
 
 For scale: on 2026-10-09 one rebuild of the complete local legacy mirror
 (250,059 entries, 80.6 GiB compressed) with the default category set took 23
@@ -133,7 +159,7 @@ PostgreSQL schemas; nothing links them but the ids queries join on.
 | lifecycle | `zmine_schema_metadata`, `zmine_profile`, `zmine_import_run`, `zmine_import_run_block`, `zmine_import_warning`, and the view `zmine_block_source` |
 | block identity | `zmine_block` |
 | derived summaries | `zmine_atom_site_summary`, `zmine_chain_summary`, `zmine_entity_summary`, `zmine_assembly_summary`, `zmine_assembly_entity`, `zmine_atom_site_element`, and the views below |
-| dictionary | `zmine_dictionary`, `zmine_dictionary_group`, `zmine_dictionary_category`, `zmine_dictionary_item`, `zmine_dictionary_link` ([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)) |
+| dictionary (auxiliary) | `zmine_dictionary`, `zmine_dictionary_group`, `zmine_dictionary_category`, `zmine_dictionary_item`, `zmine_dictionary_link` ([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)), and `zmine_auxiliary`, the digest of each auxiliary set ([Auxiliary objects](#auxiliary-objects)) |
 | sync record (entry layout) | `zmine_sync_run`, `zmine_sync_change` ([`SYNC.md`](SYNC.md#the-record-of-what-changed)) |
 | selected mmCIF categories | one table per selected category, named after it, for example `entity` or `struct_conn` |
 
