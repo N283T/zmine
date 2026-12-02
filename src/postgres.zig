@@ -24,10 +24,11 @@ const Layout = profile.Layout;
 const molecule = @import("chem/molecule.zig");
 const category_value = @import("category/value.zig");
 const sifts = @import("sifts.zig");
+const dictionary_tables = @import("dictionary_tables.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 26;
+pub const schema_version: i64 = 27;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -462,7 +463,7 @@ const chem_schema_sql =
 fn schemaSql(comptime layout: Layout) []const u8 {
     return comptime keyed(layout, lifecycle_head_sql) ++
         (if (layout.summarizes()) summary_schema_sql else chem_schema_sql) ++
-        keyed(layout, lifecycle_tail_sql);
+        keyed(layout, lifecycle_tail_sql) ++ dictionary_tables.schema_sql;
 }
 
 pub fn schemaSqlFor(layout: Layout) []const u8 {
@@ -471,7 +472,7 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
     };
 }
 
-pub const drop_schema_sql =
+pub const drop_schema_sql = dictionary_tables.drop_sql ++
     \\drop table if exists zmine_chem_mol;
     \\drop table if exists zmine_chem_smiles;
     \\drop view if exists zmine_block_source;
@@ -592,6 +593,9 @@ pub fn createSchema(conn: *pg.Conn, layout: Layout, selection: *const Selection)
         const ddl = try categoryTablesSqlAlloc(allocator, layout, selection);
         defer allocator.free(ddl);
         if (ddl.len != 0) _ = try conn.exec(ddl, .{});
+        const dictionary = try dictionary_tables.fillSqlAlloc(allocator, selection);
+        defer allocator.free(dictionary);
+        _ = try conn.exec(dictionary, .{});
         if (layout.summarizes()) for (category_views) |view| {
             if (categoryViewsSelected(view, selection)) _ = try conn.exec(view.sql, .{});
         };
@@ -812,16 +816,6 @@ pub fn dropSchema(conn: *pg.Conn) !void {
     try conn.commit();
 }
 
-fn pgTypeName(column_type: catalog.ColumnType) []const u8 {
-    return switch (column_type) {
-        .text => "text",
-        .integer => "bigint",
-        .float => "double precision",
-        .date => "date",
-        .boolean => "boolean",
-    };
-}
-
 /// Maps every PRD to the component ids that define it: the PRDCC component,
 /// whose `chem_comp.id` is the PRD id, for polymer and branched PRDs, and
 /// the CCD component a single-molecule PRD names. A PRD with both has a row
@@ -915,7 +909,7 @@ pub fn categoryTablesSqlAlloc(
             .{ category.name, key },
         ) catch return error.OutOfMemory;
         for (category.items) |*item| {
-            writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), pgTypeName(item.column_type) }) catch
+            writer.print(",\n    \"{s}\" {s}", .{ item.storedColumn(), item.column_type.pgName() }) catch
                 return error.OutOfMemory;
         }
         if (hasPrimaryKey(layout, &category)) {
@@ -1745,7 +1739,10 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_sync_run', 'zmine_sync_change', 'zmine_import_run_file',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
-        \\        'zmine_chem_smiles', 'zmine_chem_mol'
+        \\        'zmine_chem_smiles', 'zmine_chem_mol',
+        \\        'zmine_dictionary', 'zmine_dictionary_group',
+        \\        'zmine_dictionary_category', 'zmine_dictionary_item',
+        \\        'zmine_dictionary_link'
         \\    ]::text[]) as candidate(name)
         \\    join pg_catalog.pg_class c
         \\      on c.oid = pg_catalog.to_regclass(candidate.name)
@@ -1762,9 +1759,10 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 
 /// Every zmine table of a layout is counted: an entry layout has the five
 /// lifecycle, six summary, two sync tables, and `zmine_import_run_file`, a
-/// chem layout the lifecycle tables and `zmine_chem_smiles`.
+/// chem layout the lifecycle tables and `zmine_chem_smiles`; both have the
+/// five dictionary tables.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 6;
+    const zmine_table_count: i64 = @as(i64, if (layout.summarizes()) 14 else 6) + dictionary_tables.table_names.len;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1783,7 +1781,12 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles')
+        \\        to_regclass('zmine_chem_smiles'),
+        \\        to_regclass('zmine_dictionary'),
+        \\        to_regclass('zmine_dictionary_group'),
+        \\        to_regclass('zmine_dictionary_category'),
+        \\        to_regclass('zmine_dictionary_item'),
+        \\        to_regclass('zmine_dictionary_link')
         \\    ) > 0,
         \\    num_nonnulls(
         \\        to_regclass('zmine_block'),
@@ -1800,7 +1803,12 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles')
+        \\        to_regclass('zmine_chem_smiles'),
+        \\        to_regclass('zmine_dictionary'),
+        \\        to_regclass('zmine_dictionary_group'),
+        \\        to_regclass('zmine_dictionary_category'),
+        \\        to_regclass('zmine_dictionary_item'),
+        \\        to_regclass('zmine_dictionary_link')
         \\    ) = $3::bigint
         \\    and (
         \\        select count(*)

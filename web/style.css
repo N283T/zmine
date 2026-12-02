@@ -657,3 +657,36 @@ button.link.more { padding: 0; font: inherit; font-size: 0.875rem; }
 .compound-picture { padding: 8px; }
 .compound-picture .structure { width: 100%; }
 .descriptor { word-break: break-all; }
+
+/* A category's links: parents on the left, the category, children on the right. */
+.related { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 18px; align-items: start; margin-top: 8px; }
+.related-side h3 { margin: 0 0 2px; font-size: 0.875rem; }
+.related-side > p { margin: 0 0 8px; }
+.related-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.related-node { position: relative; border: 1px solid var(--line); background: var(--panel); padding: 6px 10px; }
+.related-node.unloaded { background: none; border-style: dashed; }
+.related-node.unloaded .related-name { color: var(--muted); }
+.related-name { display: flex; align-items: center; gap: 8px; min-height: 1.75rem; }
+.related-name .icon-button { margin-left: auto; }
+.related-on { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted-tag { background: none; border: 1px solid var(--line-2); color: var(--muted); font-size: 0.6875rem; padding: 0 6px; }
+/* Arrows point from child to parent: right to left across the middle. */
+.related-side.parent .related-node::after, .related-side.child .related-node::before {
+  content: "←"; position: absolute; top: 50%; transform: translateY(-50%); color: var(--muted);
+}
+.related-side.parent .related-node::after { right: -16px; }
+.related-side.child .related-node::before { left: -16px; }
+.related-center { position: sticky; top: 70px; padding-top: 44px; text-align: center; }
+.related-self {
+  border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; padding: 10px 16px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+.related-center .muted { margin-top: 6px; max-width: 220px; }
+@media (max-width: 860px) {
+  .related { grid-template-columns: 1fr; gap: 12px; }
+  .related-center { position: static; padding-top: 0; order: -1; }
+  .related-node::before, .related-node::after { display: none; }
+}
+.long-text { margin-bottom: 10px; }
+.long-text p { margin: 0 0 2px; max-width: 980px; }
+.long-text p.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

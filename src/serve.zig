@@ -326,26 +326,84 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
     };
 }
 
-/// The entry detail document: block, source, the overview columns, the
-/// summaries, the current run's warning count, and the selected categories
-/// with rows for the entry.
-/// The dictionary descriptions of the selected categories and their items.
+/// What the dictionary says about the selected categories: descriptions,
+/// units, and values of their items, their groups, and their links to
+/// parent and child categories by stored column names. `others` describes
+/// the linked categories this schema did not load, and `groups` every
+/// category group.
 fn dictionaryJsonAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const u8 {
-    const all = try std.json.parseFromSliceLeaky(std.json.Value, arena, catalog.descriptions_json, .{});
+    const tables = zmine.dictionary_tables;
+    const document = try tables.parseDocument(arena);
+    const Link = struct { category: []const u8, columns: []const []const u8, parent_columns: []const []const u8 };
+    var parents: std.StringArrayHashMapUnmanaged(std.ArrayListUnmanaged(Link)) = .empty;
+    var children: std.StringArrayHashMapUnmanaged(std.ArrayListUnmanaged(Link)) = .empty;
+    var others: std.StringArrayHashMapUnmanaged(void) = .empty;
+    for (catalog.categories, 0..) |*category, index| {
+        const text = document.categories.map.get(category.name) orelse continue;
+        for (text.links) |link| {
+            const parent_index = catalog.findCategoryIndex(link.parent) orelse continue;
+            const parent = &catalog.categories[parent_index];
+            const child_selected = selection.contains(index);
+            const parent_selected = selection.contains(parent_index);
+            if (!child_selected and !parent_selected) continue;
+            const columns = try arena.alloc([]const u8, link.columns.len);
+            for (link.columns, columns) |column, *stored| stored.* = tables.storedColumn(category, column) orelse column;
+            const parent_columns = try arena.alloc([]const u8, link.parent_columns.len);
+            for (link.parent_columns, parent_columns) |column, *stored| stored.* = tables.storedColumn(parent, column) orelse column;
+            if (child_selected) {
+                const list = try parents.getOrPutValue(arena, category.name, .empty);
+                try list.value_ptr.append(arena, .{ .category = parent.name, .columns = columns, .parent_columns = parent_columns });
+                if (!parent_selected) try others.put(arena, parent.name, {});
+            }
+            if (parent_selected) {
+                const list = try children.getOrPutValue(arena, parent.name, .empty);
+                try list.value_ptr.append(arena, .{ .category = category.name, .columns = columns, .parent_columns = parent_columns });
+                if (!child_selected) try others.put(arena, category.name, {});
+            }
+        }
+    }
+
     var out: std.Io.Writer.Allocating = .init(arena);
-    var stringify: std.json.Stringify = .{ .writer = &out.writer };
+    var stringify: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .emit_null_optional_fields = false } };
+    try stringify.beginObject();
+    try stringify.objectField("groups");
+    try stringify.write(document.groups);
+    try stringify.objectField("categories");
     try stringify.beginObject();
     var iterator = selection.included.iterator(.{});
     while (iterator.next()) |index| {
         const name = catalog.categories[index].name;
-        const entry = all.object.get(name) orelse continue;
+        const text = document.categories.map.get(name) orelse continue;
         try stringify.objectField(name);
-        try stringify.write(entry);
+        try stringify.beginObject();
+        try stringify.objectField("description");
+        try stringify.write(text.description);
+        try stringify.objectField("groups");
+        try stringify.write(text.groups);
+        try stringify.objectField("items");
+        try stringify.write(text.items);
+        try stringify.objectField("parents");
+        try stringify.write(if (parents.get(name)) |list| list.items else &[_]Link{});
+        try stringify.objectField("children");
+        try stringify.write(if (children.get(name)) |list| list.items else &[_]Link{});
+        try stringify.endObject();
     }
+    try stringify.endObject();
+    try stringify.objectField("others");
+    try stringify.beginObject();
+    for (others.keys()) |name| {
+        const text = document.categories.map.get(name) orelse continue;
+        try stringify.objectField(name);
+        try stringify.write(.{ .description = text.description, .groups = text.groups });
+    }
+    try stringify.endObject();
     try stringify.endObject();
     return out.written();
 }
 
+/// The entry detail document: block, source, the overview columns, the
+/// summaries, the current run's warning count, and the selected categories
+/// with rows for the entry.
 fn entrySqlAlloc(arena: std.mem.Allocator, selection: *const Selection) ![]const u8 {
     var sql: std.Io.Writer.Allocating = .init(arena);
     const writer = &sql.writer;

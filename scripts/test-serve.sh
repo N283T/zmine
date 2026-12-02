@@ -95,7 +95,19 @@ has '["cell",[["angle_alpha","number",true],'
 has '],["entry_id","pdbx_refine_id"]]'
 has '"operators":{"text":["exact_match","contains_phrase","exists","in"],'
 [[ $(get /api/dictionary) == 200 ]] || fail
-has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","items":{'
+has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","groups":["inclusive_group","refine_group"],"items":{'
+has '"parents":[{"category":"entity","columns":["entity_id"],"parent_columns":["id"]}]'
+has '"others":{"atom_site":{"description":"Data items in the ATOM_SITE category'
+has '"refine_group":{"parent":"inclusive_group","description":"Categories that describe refinement."}'
+
+# The dictionary tables of the schema, and comments on the category tables.
+[[ $(q "select count(*) from $schema.zmine_dictionary") == 2 ]] || fail
+[[ $(q "select count(*) from $schema.zmine_dictionary_category") == 669 ]] || fail
+[[ $(q "select count(*) from $schema.zmine_dictionary_item") == 7319 ]] || fail
+[[ $(q "select loaded from $schema.zmine_dictionary_category where category = 'refine'") == t ]] || fail
+[[ $(q "select units from $schema.zmine_dictionary_item where item_name = '_refine.ls_d_res_high'") == angstroms ]] || fail
+[[ $(q "select parent_columns from $schema.zmine_dictionary_link where child_category = 'entity_poly' and parent_category = 'entity'") == '{id}' ]] || fail
+[[ $(q "select col_description('$schema.refine'::regclass, (select attnum from pg_attribute where attrelid = '$schema.refine'::regclass and attname = 'ls_d_res_high'))") == *"Units: angstroms." ]] || fail
 has '"ls_d_res_high":{"description":"The smallest value(in angstroms) for the interplanar spacings for the reflection data used in the refinement.","units":"angstroms"}'
 
 # Every entry, in PDB ID order.

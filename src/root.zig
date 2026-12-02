@@ -10,6 +10,7 @@ pub const chem = @import("chem.zig");
 pub const category = @import("category.zig");
 pub const cif = @import("cif.zig");
 pub const compression = @import("compression.zig");
+pub const dictionary_tables = @import("dictionary_tables.zig");
 pub const ingest = @import("ingest.zig");
 pub const mmjson = @import("mmjson.zig");
 pub const pdb_id = @import("pdb_id.zig");
@@ -32,6 +33,7 @@ test "library scaffold builds" {
     _ = sifts;
     _ = chem;
     _ = summary;
+    _ = dictionary_tables;
 }
 
 test {

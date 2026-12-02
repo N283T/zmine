@@ -85,6 +85,7 @@ load every category.
 
 - [Project plan](docs/PROJECT_PLAN.md)
 - [Category catalog](docs/CATALOG.md)
+- [The dictionary in the database](docs/DICTIONARY_TABLES.md)
 - [M0 correctness contract](docs/M0_CONTRACT.md)
 - [Structure summary contract](docs/STRUCTURE_SUMMARY_CONTRACT.md)
 - [Internal parser contract](docs/PARSER_CONTRACT.md)

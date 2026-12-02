@@ -327,10 +327,15 @@ items (`zmine.organism`, the primary citation's `zmine.citation_*`), and
 some are zmine's own values. `GET /api/attributes` lists the labeled
 attributes with their operators, every item of the loaded categories as
 `[column, kind, single]`, and the operators of each kind. `GET
-/api/dictionary` returns the dictionary's description, units, and
-enumerated values of the loaded categories and their items, generated from
-the same dictionaries as the catalog
-(`tools/catalog/generate_descriptions.py`, `src/catalog/descriptions.json`).
+/api/dictionary` returns, under `categories`, the dictionary's description,
+groups, and links of each loaded category, and the description, units, and
+enumerated values of its items. Links are `parents` (the categories it
+points to) and `children` (those that point to it), each with the category
+and the pairs of columns by stored name. `others` gives the description and
+groups of the linked categories that were not loaded, and `groups` every
+category group. It comes from the same dictionaries as the catalog
+(`tools/catalog/generate_dictionary.py`, `src/catalog/dictionary.json`); the
+database has the same facts as tables (`DICTIONARY_TABLES.md`).
 
 Some of the labeled attributes:
 
@@ -453,13 +458,21 @@ layout as it is; the browser's own zoom scales everything.
 ### Categories
 
 `#/categories` lists the categories the database loaded with the
-dictionary's description, item count, and PostgreSQL's estimates of rows
-and size (from `/api/schema`), sortable by name, rows, or size. Its search
-finds categories and items by name or by words of their descriptions
-("resolution" lists every resolution item). A category's page lists its
-items with kind, units, description, enumerated values, and key items, and
-for each item finds the entries that have it (an advanced search) or shows
-it as a column of the results table; the category opens in the SQL console.
+dictionary's description, item count, number of links, and PostgreSQL's
+estimates of rows and size (from `/api/schema`), sortable by name, rows, or
+size, and narrowed to one of the dictionary's category groups
+(`?group=refine_group`). Its search finds categories and items by name or by
+words of their descriptions ("resolution" lists every resolution item). A
+category's page shows its groups, then its related categories: the parents
+it points to on the left, itself with its key in the middle, and the
+children that point to it on the right, each with the columns that link
+them. Loaded categories come first and link to their pages; the others are
+marked as not loaded. A list longer than twelve folds. The code button of a
+loaded relative opens a join of the two in the SQL console, on the link and
+on `pdbid`. The page then lists its items with kind, units, description,
+enumerated values, and key items, and for each item finds the entries that
+have it (an advanced search) or shows it as a column of the results table;
+the category opens in the SQL console.
 `/api/attributes` lists each loaded category as `[name, items, key
 columns]`.
 

@@ -11,10 +11,11 @@ const std = @import("std");
 const generated = @import("catalog/generated.zig");
 
 pub const dictionary_title = generated.dictionary_title;
-/// Descriptions, units, and enumerated values of the dictionaries'
-/// categories and items, keyed by category and column name
-/// (tools/catalog/generate_descriptions.py).
-pub const descriptions_json = @embedFile("catalog/descriptions.json");
+/// What the dictionaries say about categories and items: descriptions,
+/// units, enumerated values, category groups, and the links from child to
+/// parent categories (tools/catalog/generate_dictionary.py).
+pub const dictionary_json = @embedFile("catalog/dictionary.json");
+pub const source_sha256 = generated.source_sha256;
 pub const dictionary_version = generated.dictionary_version;
 /// Extension dictionaries, which add categories the main dictionary does
 /// not define (`mmcif_pdbx_vrpt.dic`, the validation reports).
@@ -35,7 +36,24 @@ pub fn isValidationCategory(name: []const u8) bool {
 
 /// How zmine stores an item's values. Dictionary type codes that are not
 /// plain integers, floats, calendar dates, or YES/NO flags are stored as text.
-pub const ColumnType = enum { text, integer, float, date, boolean };
+pub const ColumnType = enum {
+    text,
+    integer,
+    float,
+    date,
+    boolean,
+
+    /// The PostgreSQL type of a column that stores this kind of item.
+    pub fn pgName(self: ColumnType) []const u8 {
+        return switch (self) {
+            .text => "text",
+            .integer => "bigint",
+            .float => "double precision",
+            .date => "date",
+            .boolean => "boolean",
+        };
+    }
+};
 
 /// Column that holds the entry identifier in every category table of an
 /// entry layout. A chem layout uses `block_id`, which no dictionary item is
