@@ -653,7 +653,7 @@ function sequenceTab(e, c) {
 // The file the entry was loaded from, as text, split into its categories at
 // the "#" lines that separate them in PDB files. Fetched when asked for:
 // the browser decompresses it, and a large structure is many megabytes.
-const fileCache = { id: null, blocks: null };
+const fileCache = { id: null, lines: null, blocks: null };
 const fileLinesShown = 2000;
 
 function splitCif(text) {
@@ -668,13 +668,36 @@ function splitCif(text) {
     const loop = body.some((l) => l.startsWith("loop_"));
     const items = body.filter((l) => l.startsWith("_")).length;
     const rows = loop ? body.filter((l) => l.trim() && !l.startsWith("_") && !l.startsWith("loop_")).length : 1;
-    blocks.push({ name, lines: body, loop, items, rows });
+    blocks.push({ name, lines: body, start, loop, items, rows });
   };
   lines.forEach((line, i) => {
     if (line.trimEnd() === "#") { close(i); start = i + 1; }
   });
   close(lines.length);
-  return blocks;
+  return { lines, blocks };
+}
+
+// The entry's file as lines and as one block per category, read once per
+// entry and kept for the tab and the file window.
+async function loadFile(e) {
+  if (fileCache.id !== e.pdbid) {
+    const response = await fetch(fileUrl(e));
+    if (!response.ok) throw new Error(`the server answered ${response.status}`);
+    const { lines, blocks } = splitCif(await response.text());
+    Object.assign(fileCache, { id: e.pdbid, lines, blocks });
+  }
+  return fileCache;
+}
+
+// The file window shows one entry's file; a later "Open in a window"
+// replaces what it shows. Category pages tell it which category they show.
+const fileWindowName = "zmine-file";
+const fileChannel = "BroadcastChannel" in window ? new BroadcastChannel("zmine-file") : null;
+
+function openFileWindow(pdbid, category) {
+  const url = `${location.pathname}#/file/${encodeURIComponent(pdbid)}${category ? "?c=" + encodeURIComponent(category) : ""}`;
+  const opened = window.open(url, fileWindowName, "popup,width=1000,height=900");
+  if (opened) opened.focus();
 }
 
 function cifText(lines) {
@@ -696,13 +719,7 @@ function fileTab(e) {
   const load = async () => {
     box.replaceChildren(h("p", { class: "muted" }, "Reading the file…"));
     try {
-      if (fileCache.id !== e.pdbid) {
-        const response = await fetch(fileUrl(e));
-        if (!response.ok) throw new Error(`the server answered ${response.status}`);
-        fileCache.blocks = splitCif(await response.text());
-        fileCache.id = e.pdbid;
-      }
-      drawFile(box, e, fileCache.blocks);
+      drawFile(box, e, (await loadFile(e)).blocks);
     } catch (error) {
       box.replaceChildren(h("p", { class: "error" }, `The file could not be read: ${error.message}`));
     }
@@ -718,9 +735,184 @@ function fileTab(e) {
   return [
     h("p", { class: "muted small" }, h("span", { class: "mono" }, s.source_path), " ",
       h("button", { type: "button", class: "link", onclick: () => copyText(s.source_path, "the file path") }, "Copy path"), " · ",
-      h("a", { href: fileUrl(e), download: "" }, "Download")),
+      h("a", { href: fileUrl(e), download: "" }, "Download"), " · ",
+      h("button", { type: "button", class: "link", onclick: () => openFileWindow(e.pdbid) }, "Open in a window")),
     box,
   ];
+}
+
+// ---- File window ---------------------------------------------------------------
+
+// The whole file in a window of its own, to read beside the entry page: every
+// line from the first to the last, with line numbers, a list of the
+// categories to jump to, and a find box. Only the lines in view are drawn, so
+// files of a million lines scroll as smoothly as small ones. Browsers cap an
+// element's height near 33 million pixels, so a longer file maps its scroll
+// position onto its lines in proportion instead of a line per 20 pixels.
+const fileLineHeight = 20;
+const fileMaxHeight = 15e6;
+
+async function renderFileWindow(id, params) {
+  show(h("p", { class: "muted file-window-note" }, "Reading " + id.toUpperCase() + "…"));
+  let e;
+  let file;
+  try {
+    e = await loadEntry(id);
+    if (!e.source || !e.source.source_path) throw new Error("the file this entry was loaded from is not recorded");
+    file = await loadFile(e);
+  } catch (error) {
+    return show(h("p", { class: "error file-window-note" }, `The file could not be read: ${error.message || error}`));
+  }
+  const { lines, blocks } = file;
+  const loaded = new Set((e.categories || []).map((x) => x.name));
+  const title = ((e.entry || {}).struct || {}).title || "";
+  const digits = String(lines.length).length;
+
+  const scroller = h("div", { class: "file-scroll", tabindex: "0" });
+  const sizer = h("div", { class: "file-sizer" });
+  const view = h("div", { class: "file-lines" });
+  sizer.append(view);
+  scroller.append(sizer);
+  const list = h("ul", { class: "file-list" });
+  const filter = h("input", { type: "search", placeholder: "Filter categories", "aria-label": "Filter categories" });
+  const findInput = h("input", { type: "search", placeholder: "Find in the file", "aria-label": "Find in the file" });
+  const findCount = h("span", { class: "muted small nowrap" });
+  const tableLink = h("span", {});
+  let current = null;
+  let hits = [];
+  let hitQuery = "";
+  let hit = -1;
+
+  const blockAt = (line) => {
+    let low = 0;
+    let high = blocks.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (blocks[mid].start <= line) low = mid; else high = mid - 1;
+    }
+    return blocks[low];
+  };
+  const lineNode = (index) => {
+    const node = h("div", { class: index === hits[hit] ? "ln hit" : "ln" },
+      h("span", { class: "no" }, String(index + 1).padStart(digits)), ...cifText([lines[index]]).flat());
+    return node;
+  };
+  // The line at the top of the view, with its fraction: the scroll position
+  // in proportion to how far it can go. Unscaled, a line per 20 pixels.
+  const lastTop = () => Math.max(0, lines.length - scroller.clientHeight / fileLineHeight);
+  const height = Math.min(lines.length * fileLineHeight, fileMaxHeight);
+  sizer.style.height = `${height}px`;
+  const scrollRange = () => Math.max(1, height - scroller.clientHeight);
+  const topLine = () => (scroller.scrollTop / scrollRange()) * lastTop();
+  let frame = 0;
+  const draw = () => {
+    frame = 0;
+    const top = topLine();
+    const first = Math.max(0, Math.floor(top) - 40);
+    const last = Math.min(lines.length, Math.ceil(top + scroller.clientHeight / fileLineHeight) + 40);
+    view.style.top = `${scroller.scrollTop - (top - first) * fileLineHeight}px`;
+    const nodes = [];
+    for (let i = first; i < last; i++) nodes.push(lineNode(i));
+    view.replaceChildren(...nodes);
+    drawCurrent(blockAt(Math.floor(top) + 1));
+  };
+  const drawCurrent = (block) => {
+    if (block !== current) {
+      current = block;
+      drawList(true);
+      const name = current.name.toLowerCase();
+      tableLink.replaceChildren(loaded.has(name) ? h("button", {
+        type: "button", class: "link", title: "Show this category as a table in the main window",
+        onclick: () => showInMain(`#/entry/${encodeURIComponent(e.pdbid)}/category/${name}`),
+      }, `${current.name} as a table`) : "");
+      const url = new URL(location.href);
+      url.hash = `#/file/${encodeURIComponent(e.pdbid)}?c=${encodeURIComponent(name)}`;
+      history.replaceState(null, "", url);
+    }
+  };
+  scroller.addEventListener("scroll", () => { if (!frame) frame = requestAnimationFrame(draw); });
+  new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(draw); }).observe(scroller);
+
+  const goToLine = (index, where = 0) => {
+    const top = Math.min(lastTop(), Math.max(0, index - where * scroller.clientHeight / fileLineHeight));
+    // Rounded up, so that a scaled position never shows the line above.
+    scroller.scrollTop = lastTop() ? Math.ceil((top / lastTop()) * scrollRange()) : 0;
+    draw();
+  };
+  const goToCategory = (name) => {
+    const block = blocks.find((b) => b.name.toLowerCase() === String(name).toLowerCase());
+    if (block) goToLine(block.start);
+  };
+  function drawList(follow) {
+    const f = filter.value.toLowerCase();
+    list.replaceChildren(...blocks.filter((b) => b.name.toLowerCase().includes(f)).map((b) => {
+      const button = h("button", {
+        type: "button", class: b === current ? "on" : null,
+        onclick: () => goToLine(b.start),
+      }, h("span", { class: "mono" }, b.name), h("span", { class: "muted" }, b.loop ? b.rows.toLocaleString() : ""));
+      return h("li", {}, button);
+    }));
+    if (follow) {
+      const on = list.querySelector("button.on");
+      if (on) on.scrollIntoView({ block: "nearest" });
+    }
+  }
+  filter.addEventListener("input", () => drawList(false));
+
+  // Enter finds the next line with the text, Shift+Enter the one before.
+  findInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const query = findInput.value.trim().toLowerCase();
+    if (!query) { hits = []; hit = -1; findCount.textContent = ""; draw(); return; }
+    if (query !== hitQuery) {
+      hitQuery = query;
+      hits = [];
+      for (let i = 0; i < lines.length; i++) if (lines[i].toLowerCase().includes(query)) hits.push(i);
+      const here = Math.floor(topLine());
+      hit = hits.findIndex((i) => i >= here) - 1;
+      if (hit < -1) hit = -1;
+    }
+    if (!hits.length) { findCount.textContent = "no match"; draw(); return; }
+    hit = (hit + (event.shiftKey ? -1 : 1) + hits.length) % hits.length;
+    findCount.textContent = `${(hit + 1).toLocaleString()} of ${hits.length.toLocaleString()}`;
+    goToLine(hits[hit], 1 / 3);
+  });
+
+  show(h("div", { class: "file-window" },
+    h("header", { class: "file-window-head" },
+      h("button", {
+        type: "button", class: "link mono strong", title: "Show the entry in the main window",
+        onclick: () => showInMain(`#/entry/${encodeURIComponent(e.pdbid)}`),
+      }, e.pdbid.toUpperCase()),
+      h("span", { class: "file-window-title", title }, title),
+      h("span", { class: "muted small nowrap" }, `${lines.length.toLocaleString()} lines · ${blocks.length.toLocaleString()} categories`),
+      h("span", { class: "spacer" }),
+      tableLink,
+      findInput, findCount,
+      iconButton("copy", "Copy the file path", () => copyText(e.source.source_path, "the file path")),
+      h("a", { class: "icon-button", href: fileUrl(e), download: "", title: "Download the file", "aria-label": "Download the file" }, icon("download"))),
+    h("div", { class: "file-window-body" },
+      h("div", { class: "file-side" }, filter, list),
+      scroller)));
+  document.title = `${e.pdbid.toUpperCase()} mmCIF · zmine`;
+  draw();
+  if (params.get("c")) goToCategory(params.get("c"));
+  if (fileChannel) {
+    fileChannel.onmessage = (message) => {
+      const data = message.data || {};
+      if (String(data.pdbid).toLowerCase() === e.pdbid.toLowerCase() && data.category) goToCategory(data.category);
+    };
+  }
+  scroller.focus();
+}
+
+// Show `hash` in the window that opened this one, or here when there is none.
+function showInMain(hash) {
+  const main = window.opener && !window.opener.closed ? window.opener : null;
+  if (!main) { location.hash = hash; return; }
+  main.location.hash = hash;
+  main.focus();
 }
 
 function drawFile(box, e, blocks) {
@@ -1176,6 +1368,8 @@ async function renderCategory(id, name) {
       linked.includes(key) && v ? h("a", { class: "mono", href: "#/compound/" + encodeURIComponent(v) }, v) : value(v)));
   }
   draw();
+  // An open file window follows to the same category.
+  if (fileChannel) fileChannel.postMessage({ pdbid: id, category: data.category });
   show(
     h("h1", {}, h("a", { href: `#/entry/${encodeURIComponent(id)}/data`, class: "mono" }, id.toUpperCase()), " ", h("span", { class: "mono" }, data.category)),
     h("div", { class: "pager" },
@@ -1184,6 +1378,7 @@ async function renderCategory(id, name) {
         href: "#/sql",
         onclick: () => { pendingSql = `select *\nfrom "${data.category}"\nwhere pdbid = zmine_pdbid('${id.replace(/'/g, "''")}')`; },
       }, "Open in SQL console"),
+      h("button", { type: "button", class: "link", onclick: () => openFileWindow(id, data.category) }, "In the file"),
       h("span", { class: "spacer" }),
       h("label", { class: "muted" },
         h("input", { type: "checkbox", onchange: (e) => { all = e.target.checked; draw(); } }),

@@ -576,6 +576,7 @@ function route() {
             : parts[0] === "library" ? "library"
               : parts[0] === "ids" ? "ids"
               : parts[0] === "settings" ? "settings" : "search";
+  document.body.classList.toggle("bare", parts[0] === "file");
   // The selection of entries to compare belongs to the result pages.
   document.body.classList.toggle("results-page", ["search", "ids", "compare"].includes(section) || parts[0] === "compare" || parts[0] === "");
   for (const link of document.querySelectorAll("[data-nav]")) {
@@ -593,6 +594,7 @@ function route() {
   if (parts[0] === "sync" && parts[1]) return renderSyncDetail(parts[1]);
   if (parts[0] === "compounds" && info.chem_schema) return renderCompounds();
   if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1]);
+  if (parts[0] === "file" && parts[1]) return renderFileWindow(parts[1], new URLSearchParams(query));
   if (parts[0] === "entry" && parts[1]) {
     if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
     return renderEntry(parts[1], parts[2]);

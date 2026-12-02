@@ -301,6 +301,10 @@ expected=$(q "select string_agg(id, ',' order by id::int) from $schema.entity wh
 [[ $(get '/api/entries/4hhb/categories/struct_conn?limit=3') == 200 ]] || fail
 has "\"total\":$(q "select count(*) from $schema.struct_conn where pdbid = '4hhb'")"
 [[ $(body | grep -o '"conn_type_id":' | wc -l | tr -d ' ') == 3 ]] || fail
+# A category of more than 100 columns, beyond what json_build_array takes.
+[[ $(get /api/entries/1crn/categories/refine) == 200 ]] || fail
+has '"keys":["entry_id","pdbx_refine_id"],"columns":["entry_id","pdbx_refine_id",'
+[[ $(body | grep -o '"columns":\[[^]]*\]' | tr ',' '\n' | wc -l | tr -d ' ') -gt 100 ]] || fail
 [[ $(get /api/entries/4hhb/categories/atom_site) == 404 ]] || fail
 has '"code":"not_loaded"'
 [[ $(get /api/entries/4hhb/categories/no_such_thing) == 404 ]] || fail

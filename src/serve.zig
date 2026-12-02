@@ -481,15 +481,18 @@ fn categorySqlAlloc(arena: std.mem.Allocator, category: *const catalog.Category,
     var sql: std.Io.Writer.Allocating = .init(arena);
     const writer = &sql.writer;
     try writer.print("with r as (select * from \"{s}\" x where x.pdbid = zmine_pdbid($1::text))\n", .{category.name});
-    try writer.print("select json_build_object('category', '{s}', 'total', (select count(*) from r), 'keys', json_build_array(", .{category.name});
+    // The names are JSON literals rather than `json_build_array` arguments,
+    // which PostgreSQL limits to 100: `refine` alone has more columns.
+    // Stored column names are lower-case letters, digits, and underscores.
+    try writer.print("select json_build_object('category', '{s}', 'total', (select count(*) from r), 'keys', '[", .{category.name});
     for (category.keys, 0..) |column, index| {
-        try writer.print("{s}'{s}'", .{ if (index == 0) "" else ", ", category.items[category.findColumn(column).?].storedColumn() });
+        try writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ",", category.items[category.findColumn(column).?].storedColumn() });
     }
-    try writer.writeAll("), 'columns', json_build_array(");
+    try writer.writeAll("]'::json, 'columns', '[");
     for (order, 0..) |item, index| {
-        try writer.print("{s}'{s}'", .{ if (index == 0) "" else ", ", category.items[item].storedColumn() });
+        try writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ",", category.items[item].storedColumn() });
     }
-    try writer.writeAll("), 'rows', coalesce((select json_agg(t) from (select ");
+    try writer.writeAll("]'::json, 'rows', coalesce((select json_agg(t) from (select ");
     for (order, 0..) |item, index| {
         try writer.print("{s}r.\"{s}\"", .{ if (index == 0) "" else ", ", category.items[item].storedColumn() });
     }
