@@ -1,7 +1,7 @@
-// Entry search, after RCSB PDB's. The search page has one box for free text
-// and refinements beside the results; the advanced search page builds
+// Entry search, after RCSB PDB's. The search page has one box for free text,
 // conditions on any item of the loaded categories, found by name or by what
-// the dictionary says it means. Both show results as cards or as a table
+// the dictionary says it means, and refinements beside the results. It shows
+// results as cards or as a table
 // whose columns can be chosen and sorted. Loaded before app.js, whose
 // helpers it uses at call time. A search lives in the URL, so it can be
 // bookmarked and shared.
@@ -94,7 +94,7 @@ const sortOptions = [
 
 const defaultColumns = ["struct.title", "exptl.method", "zmine.resolution", "zmine.initial_release_date", "zmine.organism"];
 
-// state: {page: "search" | "advanced", text, refinements, advanced, sort, offset, view, columns}
+// state: {page: "search" | "advanced" (the conditions open), text, refinements, advanced, sort, offset, view, columns}
 // `sort` is a key of sortOptions or "attribute:asc|desc"; empty is the
 // default: relevance for a free-text search, otherwise the setting.
 function searchHash(state) {
@@ -117,7 +117,9 @@ function searchHash(state) {
     if (state.measure && state.measure !== "count") params.set("measure", state.measure);
   }
   const query = params.toString();
-  return `#/${state.page === "advanced" ? "advanced" : "search"}` + (query ? "?" + query : "");
+  // `#/advanced` opens the conditions of a search that has none yet.
+  const path = state.page === "advanced" && !(state.advanced && state.advanced.rows.some(rowUsed)) ? "advanced" : "search";
+  return `#/${path}` + (query ? "?" + query : "");
 }
 
 function parseState(params, page) {
@@ -528,36 +530,61 @@ function builderRow(advanced, row, index, rerender) {
     about || (dict && dict.units) ? h("div", { class: "muted small condition-about" }, about, dict && dict.units ? ` Units: ${dict.units}.` : "") : null);
 }
 
-function renderAdvanced(params) {
-  const state = parseState(params, "advanced");
-  const go = (next) => { location.hash = searchHash({ ...next, page: "advanced" }); };
+// ---- Search page --------------------------------------------------------------------
+
+const searchExamples = ["hemoglobin", "kinase Homo sapiens", "HEM", "P69905", "\"spike glycoprotein\"", "4HHB"];
+
+// The one search page: a box for free text and, below it, conditions on any
+// item of the loaded categories, which fold away until they are wanted.
+// Words, conditions, and the refinements beside the results all apply
+// together. `#/advanced` is the same page with the conditions open.
+function renderSearch(params, options = {}) {
+  const state = parseState(params, "search");
+  const go = (next) => { location.hash = searchHash({ ...next, page: "search" }); };
   const advanced = state.advanced
     ? JSON.parse(JSON.stringify(state.advanced))
     : { logic: "and", rows: [{ attribute: "struct.title", operator: "contains_phrase", value: "" }] };
-  const form = h("form", { class: "builder panel", onsubmit: (e) => { e.preventDefault(); go({ ...state, advanced, offset: 0 }); } });
-  function rerender() {
-    form.replaceChildren(...[
+  let open = Boolean(state.advanced) || Boolean(options.conditions);
+
+  const input = h("input", {
+    class: "search-input", type: "search", name: "q", value: state.text,
+    placeholder: "Search by PDB ID, title, molecule name, organism, author, ligand ID, or UniProt accession",
+    "aria-label": "Search entries", autocomplete: "off", spellcheck: "false",
+  });
+  // Both Search buttons send the words and the conditions as they stand.
+  const submit = (e) => {
+    e.preventDefault();
+    go({ ...state, text: input.value.trim(), advanced: open || state.advanced ? advanced : null, offset: 0 });
+  };
+
+  const builder = h("form", { class: "builder", onsubmit: submit });
+  function drawBuilder() {
+    builder.replaceChildren(...[
       h("div", { class: "logic" }, "Match",
         h("select", { "aria-label": "Combine conditions", onchange: (e) => { advanced.logic = e.target.value; } },
           h("option", { value: "and", selected: advanced.logic === "and" }, "all"),
           h("option", { value: "or", selected: advanced.logic === "or" }, "any")),
         "of these conditions"),
-      advanced.rows.map((row, i) => builderRow(advanced, row, i, rerender)),
+      advanced.rows.map((row, i) => builderRow(advanced, row, i, drawBuilder)),
       h("div", { class: "actions" },
         h("button", {
           type: "button",
-          onclick: () => { advanced.rows.push({ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }); rerender(); },
+          onclick: () => { advanced.rows.push({ attribute: "zmine.resolution", operator: "less_or_equal", value: "" }); drawBuilder(); },
         }, "+ Condition"),
         h("span", { class: "spacer" }),
-        h("a", { href: "#/advanced" }, "Clear"),
+        state.advanced ? h("button", {
+          type: "button", class: "link",
+          onclick: () => { location.hash = searchHash({ ...state, advanced: null, offset: 0, page: "advanced" }); },
+        }, "Clear conditions") : null,
         h("button", { class: "primary", type: "submit" }, "Search")),
     ].flat(Infinity).filter(Boolean));
   }
-  rerender();
+  drawBuilder();
   // Descriptions and value lists come with the dictionary.
-  if (!dictionary) loadDictionary().then(() => { if (form.isConnected) rerender(); });
-  // The same conditions as SQL, to read, change, and run: for those who know
-  // a little SQL or are learning it. Changes to the SQL stay there.
+  if (!dictionary) loadDictionary().then(() => { if (builder.isConnected) drawBuilder(); });
+
+  // The same search as SQL, to read, change, and run: for those who know a
+  // little SQL or are learning it. Changes to the SQL stay there.
   const sqlBox = h("div", { class: "sql-view", hidden: true });
   const modeSwitch = h("div", { class: "view-toggle mode-toggle", role: "group", "aria-label": "Edit as" },
     ["Builder", "SQL"].map((label) => h("button", {
@@ -565,60 +592,50 @@ function renderAdvanced(params) {
       onclick: (e) => {
         for (const b of modeSwitch.children) b.classList.toggle("on", b === e.currentTarget);
         const sql = label === "SQL";
-        form.hidden = sql;
+        builder.hidden = sql;
         sqlBox.hidden = !sql;
-        if (sql) showSearchSql(sqlBox, { ...state, advanced, offset: 0 });
+        if (sql) showSearchSql(sqlBox, { ...state, text: input.value.trim(), advanced, offset: 0 });
       },
     }, label)));
-  const resultsBox = h("div", { class: "search-results" });
-  const facetsBox = h("aside", { class: "facets" });
-  show(
-    h("div", { class: "page-head" }, h("h1", {}, "Advanced Search"), modeSwitch),
-    h("p", { class: "sub" }, "Conditions on any item of the loaded categories",
-      help("Pick an attribute by its name or by what it means; the labeled ones come first. Switch to SQL to see, and edit, the query these conditions make.")),
-    form, sqlBox,
-    state.advanced ? [activeRefinements(state, go), searchLayout(facetsBox, resultsBox)] : null);
-  document.title = "Advanced Search · zmine";
-  if (state.advanced) runSearch(state, go, resultsBox, facetsBox);
-}
-
-// ---- Search page --------------------------------------------------------------------
-
-const searchExamples = ["hemoglobin", "kinase Homo sapiens", "HEM", "P69905", "\"spike glycoprotein\"", "4HHB"];
-
-function searchBox(state, go) {
-  const input = h("input", {
-    class: "search-input", type: "search", name: "q", value: state.text,
-    placeholder: "Search by PDB ID, title, molecule name, organism, author, ligand ID, or UniProt accession",
-    "aria-label": "Search entries", autocomplete: "off", spellcheck: "false",
+  const used = state.advanced ? state.advanced.rows.filter(rowUsed).length : 0;
+  const conditions = h("section", { class: "conditions panel", hidden: !open },
+    h("div", { class: "conditions-head" },
+      h("strong", {}, "Conditions"),
+      help("Conditions on any item of the loaded categories. Pick an attribute by its name or by what it means; the labeled ones come first. They apply together with the words above. Switch to SQL to see, and edit, the query the whole search makes."),
+      h("span", { class: "spacer" }), modeSwitch),
+    builder, sqlBox);
+  const toggle = h("button", {
+    type: "button", class: "link conditions-toggle", "aria-expanded": String(open),
+    onclick: () => {
+      open = !open;
+      conditions.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.replaceChildren(toggleLabel());
+    },
   });
-  return h("form", {
-    class: "search-box",
-    onsubmit: (e) => { e.preventDefault(); go({ ...state, text: input.value.trim(), offset: 0 }); },
-  },
-  h("div", { class: "search-row" }, input, h("button", { class: "primary", type: "submit" }, "Search")),
-  h("div", { class: "examples small" }, h("span", { class: "muted" }, "Try:"),
-    searchExamples.map((x) => h("a", { href: searchHash({ page: "search", text: x }) }, x)),
-    h("span", { class: "spacer" }),
-    h("a", { href: "#/advanced" }, "Advanced Search →")));
-}
+  const toggleLabel = () => (open ? "Hide conditions" : used ? `Conditions (${used})` : "+ Conditions on any item");
+  toggle.replaceChildren(toggleLabel());
 
-function renderSearch(params) {
-  const state = parseState(params, "search");
-  const go = (next) => { location.hash = searchHash({ ...next, page: "search" }); };
+  const box = h("form", { class: "search-box", onsubmit: submit },
+    h("div", { class: "search-row" }, input, h("button", { class: "primary", type: "submit" }, "Search")),
+    h("div", { class: "examples small" }, h("span", { class: "muted" }, "Try:"),
+      searchExamples.map((x) => h("a", { href: searchHash({ page: "search", text: x }) }, x)),
+      h("span", { class: "spacer" }), toggle));
+
   const resultsBox = h("div", { class: "search-results" });
   const facetsBox = h("aside", { class: "facets" });
-  const blank = !state.text && !state.refinements.length;
+  const blank = !state.text && !state.refinements.length && !state.advanced;
   show(
-    blank ? h("div", { class: "hero" },
+    blank && !open ? h("div", { class: "hero" },
       h("h1", {}, "Search the ", h("span", { class: "accent" }, "PDB"),
-        help("Search by any word, then narrow the results with the refinements on the left. Advanced Search sets conditions on any item.")),
-      (() => { const box = h("div", {}); overview(box); return box; })()) : null,
-    searchBox(state, go),
+        help("Search by any word, then narrow the results with the refinements on the left. Add conditions to search on any item.")),
+      (() => { const overviewBox = h("div", {}); overview(overviewBox); return overviewBox; })()) : null,
+    blank && open ? h("div", { class: "page-head" }, h("h1", {}, "Search")) : null,
+    box, conditions,
     activeRefinements(state, go),
-    searchLayout(facetsBox, resultsBox));
-  document.title = state.text ? `${state.text} · zmine` : "zmine";
-  runSearch(state, go, resultsBox, facetsBox);
+    blank && open ? null : searchLayout(facetsBox, resultsBox));
+  document.title = state.text ? `${state.text} · zmine` : blank && open ? "Search · zmine" : "zmine";
+  if (!(blank && open)) runSearch(state, go, resultsBox, facetsBox);
 }
 
 function activeRefinements(state, go) {
@@ -666,7 +683,7 @@ async function runSearch(state, go, resultsBox, facetsBox) {
   const named = sortOptions.some(([key]) => key === sort);
   const missingBox = h("div", {});
   const chartBox = h("div", {});
-  if (state.page === "advanced") missingIds(state, missingBox);
+  missingIds(state, missingBox);
   if (state.view === "chart" && data.total) chartView(state, go, chartBox);
   if (state.view === "stats" && data.total) statsView(state, go, chartBox);
   resultsBox.replaceChildren(...[

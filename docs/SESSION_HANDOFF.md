@@ -319,8 +319,9 @@ decided.
    is done (header, snapshot, validation slider, and Structure Summary,
    Experiment, Versions, and All Data tabs; `GUI.md`, "Entry page"), and so
    is the search (one free-text box, refinements with counts, result cards,
-   the builder as advanced search, all in the URL; `GUI.md`, "Entry
-   search"). Advanced Search is its own page: any item of the loaded
+   the builder as conditions on the same page, all in the URL; `GUI.md`,
+   "Entry search"). Since 2026-12-02 the conditions fold out under the
+   search box instead of being a page of their own: any item of the loaded
    categories is an attribute, picked by label, name, or dictionary
    description, and results can be a table with chosen, sortable columns.
    Measured on the full archive (250,058 entries; `GUI.md`,
