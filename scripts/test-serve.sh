@@ -96,6 +96,12 @@ has '["cell",[["angle_alpha","number",true],'
 has '],["entry_id","pdbx_refine_id"]]'
 has '"operators":{"text":["exact_match","contains_phrase","exists","in"],'
 [[ $(get /api/dictionary) == 200 ]] || fail
+# One category, loaded or not.
+[[ $(get /api/dictionary/atom_site) == 200 ]] || fail
+has '"category":"atom_site","description":"Data items in the ATOM_SITE category'
+has '"cartn_x":{"description":'
+[[ $(get /api/dictionary/no_such_thing) == 404 ]] || fail
+[[ $(get /api/dictionary) == 200 ]] || fail
 has '"refine":{"description":"Data items in the REFINE category record details about the structure-refinement parameters.","groups":["inclusive_group","refine_group"],"items":{'
 has '"parents":[{"category":"entity","columns":["entity_id"],"parent_columns":["id"]}]'
 has '"others":{"atom_site":{"description":"Data items in the ATOM_SITE category'
