@@ -156,15 +156,69 @@ function loadCategoryText(category) {
   return request.then((text) => { cifCategoryText.set(name, text); return Boolean(text); });
 }
 
-// The dictionary's words on one item, for a tooltip.
-function cifItemTitle(category, item) {
+// The dictionary's words on one item, once they are here.
+function cifItemText(category, item) {
   const name = category.toLowerCase();
   const fetched = cifCategoryText.get(name);
   const column = cifColumnName(item);
-  const d = itemDictionary(`${name}.${column}`) || (fetched && fetched.items ? fetched.items[column] || null : null);
-  const head = `_${category}.${item}`;
-  if (!d) return head;
-  return [head, d.description, d.units ? `Units: ${d.units}` : ""].filter(Boolean).join("\n");
+  return itemDictionary(`${name}.${column}`) || (fetched && fetched.items ? fetched.items[column] || null : null);
+}
+
+// ---- The hover card ------------------------------------------------------------
+
+// One card for the window: pointing at an item, or at a value in the text
+// or a table, shows the item's name, the dictionary's description and units,
+// and its allowed values with the one pointed at marked. It opens at once,
+// unlike a browser tooltip, and fetches the words of an unloaded category.
+const cifCard = { node: null, timer: 0, key: "" };
+
+function showCifCard(anchor, category, item, value) {
+  clearTimeout(cifCard.timer);
+  const key = `${category}.${item}.${value ?? ""}`;
+  cifCard.timer = setTimeout(() => {
+    cifCard.key = key;
+    drawCifCard(anchor, category, item, value);
+    loadCategoryText(category).then((fresh) => {
+      if (fresh && cifCard.key === key && anchor.isConnected) drawCifCard(anchor, category, item, value);
+    });
+  }, 120);
+}
+
+function hideCifCard() {
+  clearTimeout(cifCard.timer);
+  cifCard.key = "";
+  if (cifCard.node) cifCard.node.hidden = true;
+}
+
+function drawCifCard(anchor, category, item, value) {
+  if (!cifCard.node) {
+    cifCard.node = h("div", { class: "cif-card", role: "tooltip" });
+    document.body.append(cifCard.node);
+  }
+  const d = cifItemText(category, item);
+  const empty = value === "?" ? "? : the value is not known." : value === "." ? ". : the item does not apply here." : null;
+  const values = d && d.values ? d.values : [];
+  const shown = values.length > 16 ? values.slice(0, 16) : values;
+  cifCard.node.replaceChildren(...[
+    h("div", { class: "cif-card-name mono" }, `_${category}.${item}`),
+    d && d.description ? h("p", { class: "cif-card-text" }, d.description) : h("p", { class: "muted" }, d ? "The dictionary has no description." : "Reading the dictionary…"),
+    d && d.units ? h("p", { class: "small" }, h("span", { class: "muted" }, "Units: "), d.units) : null,
+    empty ? h("p", { class: "small muted" }, empty) : null,
+    shown.length ? h("div", { class: "cif-card-values" },
+      h("span", { class: "muted small" }, "Allowed values"),
+      h("div", {}, shown.map((v) => h("span", { class: v === value ? "chip on mono" : "chip mono" }, v)),
+        values.length > shown.length ? h("span", { class: "muted small" }, ` +${values.length - shown.length} more`) : null)) : null,
+  ].filter(Boolean));
+  const card = cifCard.node;
+  card.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const width = card.offsetWidth;
+  const height = card.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+  const below = r.bottom + 6;
+  const top = below + height > window.innerHeight - 8 ? Math.max(8, r.top - height - 6) : below;
+  card.style.left = `${left}px`;
+  card.style.top = `${top}px`;
 }
 
 const cifPalette = 8;
@@ -339,8 +393,16 @@ async function renderFileWindow(id, params) {
       return section;
     });
     box.append(...sections);
+    box.addEventListener("mouseover", (event) => {
+      const target = event.target.closest("[data-item]");
+      const holder = target && target.closest("[data-category]");
+      if (!holder) { hideCifCard(); return; }
+      showCifCard(target, holder.dataset.category, target.dataset.item, target.tagName === "TD" ? target.textContent : undefined);
+    });
+    box.addEventListener("mouseleave", hideCifCard);
     let frame = 0;
     box.addEventListener("scroll", () => {
+      hideCifCard();
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -369,14 +431,14 @@ async function renderFileWindow(id, params) {
     const category = table.category;
     const empty = (v) => v === "?" || v === ".";
     const cell = (v) => (empty(v) ? h("span", { class: "null" }, v) : v);
-    const head = (item) => h("span", { title: cifItemTitle(category, item) }, item);
+    const head = (item) => h("span", { "data-item": item }, item);
     if (!table.loop) {
       const values = table.rows[0] || [];
       const filled = table.columns.map((c, i) => i).filter((i) => !empty(values[i]));
       const shown = settings.allColumns || filled.length === table.columns.length ? table.columns.map((c, i) => i) : filled;
-      return h("div", {},
+      return h("div", { "data-category": category },
         h("table", { class: "file-pairs" }, h("tbody", {}, shown.map((i) => h("tr", {},
-          h("th", {}, head(table.columns[i])), h("td", { class: "cell" }, cell(values[i] ?? "")))))),
+          h("th", {}, head(table.columns[i])), h("td", { class: "cell", "data-item": table.columns[i] }, cell(values[i] ?? "")))))),
         shown.length < table.columns.length || settings.allColumns ? h("p", { class: "small muted file-table-note" },
           settings.allColumns ? `All ${table.columns.length} items. ` : `${shown.length} of ${table.columns.length} items with a value. `,
           h("button", { type: "button", class: "link", onclick: () => { settings.allColumns = !settings.allColumns; rebuild(); } },
@@ -390,10 +452,10 @@ async function renderFileWindow(id, params) {
     const cut = !settings.allColumns && table.columns.length > fileTableColumns;
     const shown = cut ? compact.sort((a, b) => a - b) : table.columns.map((c, i) => i);
     const total = table.complete ? table.rows.length : Math.max(block.rows, table.rows.length + 1);
-    return h("div", {},
+    return h("div", { "data-category": category },
       h("div", { class: "scroll" }, h("table", { class: "file-rows" },
         h("thead", {}, h("tr", {}, shown.map((i) => h("th", { class: keyIndex.includes(i) ? "key" : null }, head(table.columns[i]))))),
-        h("tbody", {}, table.rows.map((row) => h("tr", {}, shown.map((i) => h("td", { class: "cell" }, cell(row[i] ?? "")))))))),
+        h("tbody", {}, table.rows.map((row) => h("tr", {}, shown.map((i) => h("td", { class: "cell", "data-item": table.columns[i] }, cell(row[i] ?? "")))))))),
       h("p", { class: "small muted file-table-note" },
         `${table.rows.length.toLocaleString()} of ${total.toLocaleString()} rows`,
         !table.complete ? [" · ", h("button", { type: "button", class: "link", onclick: () => { settings.rows += 1000; rebuild(); } },
@@ -503,21 +565,21 @@ async function renderFileWindow(id, params) {
       setCurrent(blockAt(Math.floor(top) + 1));
     };
     const later = () => { if (!frame) frame = requestAnimationFrame(draw); };
-    box.addEventListener("scroll", later);
+    box.addEventListener("scroll", () => { hideCifCard(); later(); });
     new ResizeObserver(later).observe(box);
 
     // Pointing at an item or a value marks its column and names the item.
     view.addEventListener("mouseover", (event) => {
       const target = event.target.closest("[data-column]");
-      if (!target) return;
+      if (!target) { hideCifCard(); return; }
       const row = target.closest(".ln");
       const index = Number(row.firstChild.textContent);
       const block = blockAt(index - 1);
       const column = Number(target.dataset.column);
       const map = cifColumnMap(block);
-      if (!target.title && map.names[column] !== undefined) {
-        target.title = cifItemTitle(map.category, map.names[column]);
-        loadCategoryText(map.category).then((fresh) => { if (fresh) target.title = cifItemTitle(map.category, map.names[column]); });
+      if (map.names[column] !== undefined) {
+        const isTag = target.firstChild && target.firstChild.classList && target.firstChild.classList.contains("cif-category");
+        showCifCard(target, map.category, map.names[column], isTag ? undefined : cifUnquote(target.textContent));
       }
       if (pointed && pointed.block === block && pointed.column === column) return;
       pointed = { block, column };
@@ -528,6 +590,7 @@ async function renderFileWindow(id, params) {
       }
     });
     view.addEventListener("mouseleave", () => {
+      hideCifCard();
       pointed = null;
       for (const node of view.querySelectorAll(".col-on")) node.classList.remove("col-on");
     });

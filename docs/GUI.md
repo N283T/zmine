@@ -210,14 +210,16 @@ A header and six tabs, after RCSB PDB's structure page:
     folds the rest. A single-row category is a list of its items, those
     without a value (`?`, `.`) hidden until asked for. A loop shows its first
     200 rows (1,000 more per click) and, beyond 12 columns, its key columns
-    and those with a value; "Show all columns" brings back the rest. Column
-    headings carry the dictionary's description and units, for loaded and
-    unloaded categories alike.
+    and those with a value; "Show all columns" brings back the rest.
   - **Text**: every line from the first to the last with line numbers,
     coloured after Rainbow mmCIF: within a category, each item and its
-    values share one of eight colours, and pointing at one marks its column
-    and names the item. A find box takes Enter for the next line with the
+    values share one of eight colours, and pointing at one marks its column.
+    A find box takes Enter for the next line with the
     text and Shift+Enter for the one before.
+  In both, pointing at an item or a value opens a card at once with the
+  item's name, the dictionary's description and units, what `?` and `.`
+  mean, and the allowed values with the one pointed at marked, for loaded
+  and unloaded categories alike.
   Both read the file with one tokenizer in the page (`web/cifview.js`) that
   knows quoted values and text fields. Only the lines in view are drawn; a
   file of more than 750,000 lines maps the scroll position onto its lines in
