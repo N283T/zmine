@@ -721,19 +721,13 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
 }
 .file-window .file-list button .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* The file window's tables, one section per category. */
-.file-tables { overflow: auto; min-height: 0; padding: 8px 14px 40vh; outline: none; }
-.file-table { border-bottom: 1px solid var(--line); padding: 6px 0; }
-.file-table > summary { cursor: pointer; padding: 4px 0; font-size: 0.875rem; }
-.file-table > summary .mono { font-weight: 700; color: var(--accent-ink); }
-.file-table table { width: auto; min-width: 40%; margin: 4px 0; }
-.file-table th, .file-table td { padding: 3px 10px; }
-.file-table th { text-transform: none; letter-spacing: 0; font: 600 0.75rem var(--mono); }
-.file-table th.key { color: var(--accent-ink); }
-.file-pairs th { width: 1%; }
-.file-pairs td.cell { white-space: pre-wrap; max-width: 900px; }
-.file-table-note { margin: 2px 0 6px; }
-
+/* The file window's table: loops in aligned columns, a heading per category. */
+.file-lines .cell { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: pre; vertical-align: top; }
+.file-lines .file-heading { font-weight: 700; border-top: 1px solid var(--line); }
+.file-heading-name { color: var(--text); }
+.file-lines .file-names { font-weight: 700; }
+.file-pin { background: var(--panel); border-bottom: 1px solid var(--line-2); z-index: 1; }
+.file-lines .null { color: var(--muted); opacity: .7; }
 /* Rainbow text: an item and its values share one colour. */
 .file-lines .rb0 { color: #f7a41d; }
 .file-lines .rb1 { color: #6cc4f0; }
@@ -763,7 +757,6 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
   :root:not([data-theme="dark"]) .file-lines .rb6 { color: #7d6400; }
   :root:not([data-theme="dark"]) .file-lines .rb7 { color: #b2431c; }
 }
-.file-block-name { font-size: 1rem; margin: 8px 0 4px; color: var(--muted); }
 
 /* The file window's hover card: an item's dictionary entry. */
 .cif-card {
@@ -776,4 +769,3 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
 .cif-card-values { margin-top: 6px; }
 .cif-card-values .chip { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; font-size: 0.75rem; }
 .cif-card-values .chip.on { background: var(--accent); color: var(--on-accent); }
-.file-table th span[data-item] { cursor: help; }

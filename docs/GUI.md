@@ -203,27 +203,29 @@ A header and six tabs, after RCSB PDB's structure page:
   "Open in a window" on the mmCIF File tab and "In the file" on a category
   page open it, reusing one window. A list of the categories to jump to sits
   on the left (the one in view is marked and named in the URL), and the file
-  shows in one of two views:
-  - **Tables** (the default): one section per category. A file of up to
-    5,000 lines opens every section; a larger one opens the main categories
-    (entry, struct, exptl, refine, entity, assemblies, and the like) and
-    folds the rest. A single-row category is a list of its items, those
-    without a value (`?`, `.`) hidden until asked for. A loop shows its first
-    200 rows (1,000 more per click) and, beyond 12 columns, its key columns
-    and those with a value; "Show all columns" brings back the rest.
-  - **Text**: every line from the first to the last with line numbers,
-    coloured after Rainbow mmCIF: within a category, each item and its
-    values share one of eight colours, and pointing at one marks its column.
-    A find box takes Enter for the next line with the
-    text and Shift+Enter for the one before.
-  In both, pointing at an item or a value opens a card at once with the
-  item's name, the dictionary's description and units, what `?` and `.`
-  mean, and the allowed values with the one pointed at marked, for loaded
-  and unloaded categories alike.
+  shows, from its first category to its last, in one of two views:
+  - **Table** (the default): the file set out as a table, nothing folded.
+    Each category starts with a heading row (its name, rows, items); a loop
+    follows with a row of item names and one row per row in aligned
+    columns, each as wide as its name and the values of the loop's first
+    500 rows (up to 40 characters, a longer value ending in an ellipsis);
+    any other category follows with one row per item, its name beside its
+    value. A text field is one value with its lines joined. While a loop's
+    rows scroll by, its row of item names stays at the top.
+  - **Text**: every line as written, with line numbers.
+  In both, each item and its values share one of eight colours, after
+  Rainbow mmCIF, and pointing at an item or a value marks its column and
+  opens a card at once with the item's name, the dictionary's description
+  and units, what `?` and `.` mean, and the allowed values with the one
+  pointed at marked, for loaded and unloaded categories alike. A find box
+  takes Enter for the next line with the text and Shift+Enter for the one
+  before; the table shows the row that holds it.
   Both read the file with one tokenizer in the page (`web/cifview.js`) that
-  knows quoted values and text fields. Only the lines in view are drawn; a
-  file of more than 750,000 lines maps the scroll position onto its lines in
-  proportion, because browsers cap an element's height. A category page
+  knows quoted values and text fields; on opening, one pass over the file
+  notes, per line, the items and values before it, so that any row in view
+  can be read without reading its category from the start. Only the rows in
+  view are drawn; a list of more than 750,000 rows maps the scroll position
+  onto its rows in proportion, because browsers cap an element's height. A category page
   opened in the main window moves an open file window of the same entry to
   that category (`BroadcastChannel`), and the window's PDB ID and "in the
   database" buttons show the entry and the category in the window that
