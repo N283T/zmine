@@ -140,6 +140,16 @@ schema.
 
 ## Pages
 
+Every side panel of a page, a list or a set of refinements beside the main
+part, can be widened or narrowed by dragging its edge (arrow keys on the
+focused edge, a double click for the usual width) and folded away with the
+button on that edge (decided with the owner on 2026-12-02). Each panel keeps
+its width and whether it is folded on that browser (`localStorage`,
+`zmine.panel.{name}`). The panels are the refinements of the search, the
+schema tree of the SQL console, and the category lists of the mmCIF File tab
+and the file window. On a narrow screen the panels stack above the page
+instead.
+
 ### Entry search and detail
 
 - Search modelled on the RCSB PDB advanced search (decided with the owner
@@ -274,7 +284,8 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   ligand ID, and a word inside a word counts less; ties go to the newest.
 - **Download** the results as CSV or TSV: every hit up to 50,000, with the
   table's columns, or from the cards the default and searched-on ones.
-- **Refinements can be hidden**, the whole column or each group, and stay
+- **Refinements can be hidden**, the whole column (from the button beside
+  the result count or the panel's edge; see "Pages") or each group, and stay
   so on that browser (`localStorage`).
 - **The attributes searched on are shown** with the results (decided with
   the owner on 2026-12-01): the conditions' attributes become

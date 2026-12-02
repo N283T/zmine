@@ -267,7 +267,8 @@ function virtualRows(count, row, atTop, pinned) {
   sizer.style.height = `${height}px`;
   const lastTop = () => Math.max(0, count - box.clientHeight / fileLineHeight);
   const range = () => Math.max(1, height - box.clientHeight);
-  const top = () => (box.scrollTop / range()) * lastTop();
+  // A hair added, so that rounding never puts the row above at the top.
+  const top = () => (box.scrollTop / range()) * lastTop() + 1e-6;
   let frame = 0;
   let marked = -1;
   const draw = () => {
@@ -599,9 +600,11 @@ async function renderFileWindow(id, params) {
       dbLink, find, count, modeSwitch,
       iconButton("copy", "Copy the file path", () => copyText(e.source.source_path, "the file path")),
       h("a", { class: "icon-button", href: fileUrl(e), download: "", title: "Download the file", "aria-label": "Download the file" }, icon("download"))),
-    h("div", { class: "file-window-body" },
+    sidePanel(h("div", { class: "file-window-body" },
       h("div", { class: "file-side" }, filter, list),
-      table.box, text.box)));
+      h("div", { class: "file-window-main" }, table.box, text.box)), "file-window", {
+      width: 260, label: "the categories", onToggle: () => (mode === "text" ? text : table).draw(),
+    })));
   document.title = `${e.pdbid.toUpperCase()} mmCIF · zmine`;
   drawList(false);
   if (params.get("c")) goToCategory(params.get("c"));

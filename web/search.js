@@ -378,24 +378,31 @@ function setPref(key, value) {
 // The results with the refinements beside them; the refinements can be
 // hidden, and stay so on this browser.
 function searchLayout(facetsBox, resultsBox) {
-  return h("div", { class: pref("facetsHidden", false) ? "search-layout no-facets" : "search-layout" }, facetsBox, resultsBox);
+  return sidePanel(h("div", { class: "search-layout" }, facetsBox, resultsBox), "facets", {
+    width: 240, label: "the refinements", folded: pref("facetsHidden", false),
+  });
 }
 
+// The button beside the result count that folds the refinements, as the
+// one on the panel's edge does.
 function facetsToggle(resultsBox) {
-  const hidden = pref("facetsHidden", false);
-  return h("button", {
-    type: "button", class: "facets-toggle small", "aria-expanded": String(!hidden),
-    title: hidden ? "Show the refinements" : "Hide the refinements",
-    onclick: (e) => {
-      const now = !pref("facetsHidden", false);
-      setPref("facetsHidden", now);
-      resultsBox.parentElement.classList.toggle("no-facets", now);
-      e.currentTarget.setAttribute("aria-expanded", String(!now));
-      e.currentTarget.title = now ? "Show the refinements" : "Hide the refinements";
-      e.currentTarget.setAttribute("aria-label", e.currentTarget.title);
+  const label = (folded) => (folded ? "Show the refinements" : "Hide the refinements");
+  const folded = () => Boolean(resultsBox.parentElement && resultsBox.parentElement.panel && resultsBox.parentElement.panel.folded());
+  const button = h("button", {
+    type: "button", class: "facets-toggle small",
+    onclick: () => {
+      resultsBox.parentElement.panel.toggle();
+      button.title = label(folded());
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-expanded", String(!folded()));
     },
-    "aria-label": hidden ? "Show the refinements" : "Hide the refinements",
   }, icon("panel"));
+  requestAnimationFrame(() => {
+    button.title = label(folded());
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-expanded", String(!folded()));
+  });
+  return button;
 }
 
 // ---- Attribute picker ------------------------------------------------------------

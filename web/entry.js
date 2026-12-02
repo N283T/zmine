@@ -793,9 +793,9 @@ function drawFile(box, e, blocks) {
   filter.addEventListener("input", drawList);
   drawList();
   drawText();
-  box.replaceChildren(h("div", { class: "file-layout" },
+  box.replaceChildren(sidePanel(h("div", { class: "file-layout" },
     h("div", { class: "file-side" }, filter, list),
-    h("div", { class: "file-main" }, head, text)));
+    h("div", { class: "file-main" }, head, text)), "file-categories", { width: 240, label: "the categories" }));
 }
 
 function polymerDetails(t) {
