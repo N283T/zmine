@@ -730,7 +730,6 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
 .file-table th, .file-table td { padding: 3px 10px; }
 .file-table th { text-transform: none; letter-spacing: 0; font: 600 0.75rem var(--mono); }
 .file-table th.key { color: var(--accent-ink); }
-.file-table th span[title] { cursor: help; }
 .file-pairs th { width: 1%; }
 .file-pairs td.cell { white-space: pre-wrap; max-width: 900px; }
 .file-table-note { margin: 2px 0 6px; }
@@ -765,3 +764,16 @@ body.bare main { max-width: none; min-height: 0; padding: 0; }
   :root:not([data-theme="dark"]) .file-lines .rb7 { color: #b2431c; }
 }
 .file-block-name { font-size: 1rem; margin: 8px 0 4px; color: var(--muted); }
+
+/* The file window's hover card: an item's dictionary entry. */
+.cif-card {
+  position: fixed; z-index: 60; width: max-content; max-width: min(420px, 90vw); max-height: min(360px, 70vh); overflow: auto;
+  padding: 10px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2);
+  font: 400 0.8125rem/1.5 var(--sans); box-shadow: 0 6px 20px rgba(0, 0, 0, .35); pointer-events: none;
+}
+.cif-card p { margin: 4px 0 0; }
+.cif-card-name { color: var(--accent-ink); font-weight: 700; }
+.cif-card-values { margin-top: 6px; }
+.cif-card-values .chip { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; font-size: 0.75rem; }
+.cif-card-values .chip.on { background: var(--accent); color: var(--on-accent); }
+.file-table th span[data-item] { cursor: help; }
