@@ -252,6 +252,12 @@ pre.seq { font: 0.8125rem/1.5 var(--mono); margin: 4px 0; white-space: pre; over
 .hero { margin: 18px 0 6px; }
 .hero h1 { font-size: 1.5rem; }
 .search-box { margin: 10px 0 8px; }
+/* The conditions of a search, under its box. */
+.conditions { margin: 0 0 12px; }
+.conditions-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.conditions-head .spacer { flex: 1; }
+.conditions .builder { margin: 0; }
+.conditions-toggle { white-space: nowrap; }
 .search-row { display: flex; gap: 8px; }
 .search-input { flex: 1; min-width: 0; font-size: 1rem; padding: 9px 12px; }
 .search-row button { padding: 0 20px; }

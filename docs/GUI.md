@@ -244,7 +244,7 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
 - **Refinements can be hidden**, the whole column or each group, and stay
   so on that browser (`localStorage`).
 - **The attributes searched on are shown** with the results (decided with
-  the owner on 2026-12-01): the advanced conditions' attributes become
+  the owner on 2026-12-01): the conditions' attributes become
   highlighted columns of the table and rows of each card, three at most with a pointer to the table for the
   rest. The server returns at most 12 columns beyond the standard ones per
   request; the table names any it could not show.
@@ -258,23 +258,28 @@ The search page follows RCSB PDB's (decided with the owner on 2026-12-01):
   the window while the table is in view, drawn so that macOS does not hide
   it.
 - **The SQL of a search** is shown: "View SQL" on any results opens it in
-  the SQL console, and the advanced search switches between the builder
-  and its SQL, which can be changed and run in place (changes do not go back
+  the SQL console, and the conditions switch between the builder and the
+  SQL of the whole search, which can be changed and run in place (changes do not go back
   to the builder). `POST /api/entries/sql` takes a search body and returns
   `{"sql": ...}`: one row per entry with the requested columns, one
   condition per line, and the values written in as quoted literals.
-- **Advanced Search is its own page** (`#/advanced`, decided with the owner
-  on 2026-12-01), as RCSB's query builder is: conditions on any item of the
-  loaded categories, combined with all or any, each negatable, with the same
-  results, refinements, and table below. An attribute is picked from a
+- **Conditions on any item are part of the search page** (decided with the
+  owner on 2026-12-02, replacing the separate Advanced Search page of
+  2026-12-01): under the search box, "+ Conditions on any item" opens RCSB's
+  query builder, conditions on any item of the loaded categories, combined
+  with all or any, each negatable. The words, the conditions, and the
+  refinements apply together, and either Search button sends the words and
+  the conditions as they stand. The conditions fold away again and the
+  toggle then says how many apply. `#/advanced` is the same page with the
+  conditions open, so earlier links and saved searches still work. An attribute is picked from a
   searchable list: the labeled attributes by group (Entry, Publication,
   Experiment, Molecules, Ligands, Validation, Counts) first, then every item
   of the loaded categories, matched by label, name, and the words of its
   dictionary description, so that "crystal ph" finds
   `exptl_crystal_grow.ph`. Each condition shows the item's description and
   units, and offers the dictionary's enumerated values.
-- The whole search is in the URL (`#/search?q=...&f=...&sort=...&view=...&cols=...`,
-  `#/advanced?a=...`), so it can be bookmarked and shared; links such as
+- The whole search is in the URL (`#/search?q=...&a=...&f=...&sort=...&view=...&cols=...`),
+  so it can be bookmarked and shared; links such as
   "entries with this ligand" open a search with a refinement.
 
 The page builds an ordinary query tree for the API below; the free text and

@@ -572,18 +572,17 @@ function route() {
   const section = parts[0] === "sql" ? "sql"
     : parts[0] === "compounds" || parts[0] === "compound" ? "compounds"
       : ["ops", "run", "sync"].includes(parts[0]) ? "ops"
-        : parts[0] === "advanced" ? "advanced"
           : parts[0] === "categories" ? "categories"
             : parts[0] === "library" ? "library"
               : parts[0] === "ids" ? "ids"
               : parts[0] === "settings" ? "settings" : "search";
   // The selection of entries to compare belongs to the result pages.
-  document.body.classList.toggle("results-page", ["search", "advanced", "ids", "compare"].includes(section) || parts[0] === "compare" || parts[0] === "");
+  document.body.classList.toggle("results-page", ["search", "ids", "compare"].includes(section) || parts[0] === "compare" || parts[0] === "");
   for (const link of document.querySelectorAll("[data-nav]")) {
     link.classList.toggle("active", link.dataset.nav === section && parts[0] !== "entry");
   }
   if (parts[0] === "sql") return renderSql();
-  if (parts[0] === "advanced") return renderAdvanced(new URLSearchParams(query));
+  if (parts[0] === "advanced") return renderSearch(new URLSearchParams(query), { conditions: true });
   if (parts[0] === "library") return renderLibrary();
   if (parts[0] === "ids") return renderIdList(new URLSearchParams(query));
   if (parts[0] === "compare") return renderCompare(new URLSearchParams(query));

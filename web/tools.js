@@ -123,7 +123,7 @@ async function missingIds(state, box) {
   try {
     const response = await fetch("/api/entries/export", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query: searchBody({ ...state, refinements: [] }).query, format: "tsv", columns: [] }),
+      body: JSON.stringify({ query: searchBody({ ...state, text: "", refinements: [] }).query, format: "tsv", columns: [] }),
     });
     const found = new Set((await response.text()).split("\n").slice(1).filter(Boolean));
     const normal = (id) => id.toLowerCase().replace(/^pdb_0000/, "");
@@ -340,7 +340,7 @@ async function overview(box) {
       stat("Last load", last ? when(last.recorded_at) : null)),
     h("div", { class: "overview-links small" },
       h("a", { href: "#/ids" }, "Look up a list of IDs"),
-      h("a", { href: "#/advanced" }, "Search any item"),
+      h("a", { href: "#/advanced" }, "Search on any item"),
       h("a", { href: "#/categories" }, "Browse the categories"),
       h("a", { href: "#/sql" }, "Write SQL"),
       h("a", { href: "#/ops" }, "Loads and syncs")));

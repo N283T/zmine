@@ -141,7 +141,8 @@ function renderLibrary() {
   const asSql = async (hash) => {
     const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
     try {
-      pendingSql = await searchSql(parseState(new URLSearchParams(query), path), path === "advanced");
+      const state = parseState(new URLSearchParams(query), path);
+      pendingSql = await searchSql(state, Boolean(state.advanced));
       location.hash = "#/sql";
     } catch (error) {
       toast(error.message);
@@ -200,7 +201,6 @@ function renderLibrary() {
         grid(library.history, [
           ["When", (x) => h("span", { class: "small nowrap" }, when(x.at))],
           ["Search", (x) => h("a", { href: x.hash }, x.label)],
-          ["Page", (x) => x.page === "advanced" ? "Advanced" : "Search"],
           ["Entries", (x) => count(x.total), true],
         ]),
       ] : h("p", { class: "muted" }, "Searches you run are listed here, the last 200.")));
