@@ -417,6 +417,40 @@ function renderCompounds() {
   run();
 }
 
+// A structure file of the compound, written by the server from its first
+// definition: a format, a set of coordinates, and whether to keep the
+// hydrogens the definition lists (by default kept in 3D, left out in 2D).
+const structureChoice = { format: "sdf", coordinates: "ideal", hydrogens: "" };
+
+function structureDownload(id) {
+  const choose = (key, options, label) => h("select", {
+    "aria-label": label, onchange: (e) => { structureChoice[key] = e.target.value; },
+  }, options.map(([value, text]) => h("option", { value, selected: structureChoice[key] === value }, text)));
+  const download = () => {
+    const params = new URLSearchParams({ format: structureChoice.format, coordinates: structureChoice.coordinates });
+    if (structureChoice.hydrogens) params.set("hydrogens", structureChoice.hydrogens);
+    const url = `/api/compounds/${encodeURIComponent(id)}/structure?${params}`;
+    fetch(url).then(async (response) => {
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error?.message || `HTTP ${response.status}`);
+      }
+      const name = (response.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${id}.${structureChoice.format}`;
+      const link = h("a", { href: URL.createObjectURL(await response.blob()), download: name });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }).catch((error) => toast(`No file: ${error.message}`));
+  };
+  return h("span", { class: "structure-download" },
+    choose("format", [["sdf", "SDF"], ["mol", "MOL"], ["mol2", "MOL2"], ["pdb", "PDB"], ["xyz", "XYZ"]], "File format"),
+    choose("coordinates", [["ideal", "Ideal 3D"], ["model", "Model 3D"], ["2d", "2D"]], "Coordinates"),
+    choose("hydrogens", [["", "Usual H"], ["true", "With H"], ["false", "No H"]], "Hydrogens"),
+    h("button", { type: "button", class: "tool-button", onclick: download,
+      title: "Written by zchem from the definition's atoms and bonds" }, icon("download", 16), "Download"));
+}
+
 // The descriptors of each definition of a compound, one column each, in
 // groups; a row's label explains itself on hover.
 const compoundPropertyGroups = [
@@ -481,6 +515,7 @@ async function renderCompound(id) {
               icon("search", 16), `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"}`)
             : null,
           smiles ? h("button", { type: "button", class: "tool-button", onclick: () => copyText(smiles, "the SMILES") }, icon("copy", 16), "SMILES") : null,
+          info.structure_files ? structureDownload(c.compound_id) : null,
           h("span", { class: "spacer" }),
           c.source === "prd" ? null : h("span", { class: "elsewhere" },
             h("span", { class: "muted small" }, "Also at"),
