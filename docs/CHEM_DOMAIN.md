@@ -438,7 +438,7 @@ table is not created. A single-path load reports the table's row count as
 summary; both are `null` without the extension
 ([`CLI_CONTRACT.md`](CLI_CONTRACT.md)).
 
-`pixi run test-chem-search` builds the extension from the zchem checkout
+`pixi run test-chem-search` builds the extension from the zchem package
 against Pixi's PostgreSQL and tests the search on the fixtures.
 
 On the full data (2026-11-29) the extension reads all 50,413 SMILES, each
@@ -484,11 +484,11 @@ no change takes 6.5 s, against 48 s for `replace`. The SMILES and
 The chemistry needs zchem and nothing else: as a Zig package for the
 SMILES (`build.zig.zon`), and as a PostgreSQL extension for the search,
 which is optional. `build.zig.zon` pins the package to a commit of
-`github.com/N283T/zchem`; `zig build` fetches it. The package holds the
-library only, so the extension is built from a zchem checkout:
-`pixi run build-zchem-pg` builds it in `$ZCHEM_DIR` (default `../zchem`)
-against Pixi's PostgreSQL, into `$ZCHEM_DIR/zig-out/pg`. The checkout
-should be at the pinned commit or later; zmine uses the extension's `mol`,
-`qmol`, and Morgan fingerprints only. The Python tools that remain under `tools/`
+`github.com/N283T/zchem`; `zig build` fetches it. The extension comes from
+the same package: `zig build zchem-pg -Dpg-config=/path/to/pg_config`
+builds it into `zig-out/pg` (`lib/` and `share/extension/`), always
+`ReleaseSafe`, and `pixi run build-zchem-pg` does so against Pixi's
+PostgreSQL. zmine uses the extension's `mol`, `qmol`, and Morgan
+fingerprints only. The Python tools that remain under `tools/`
 generate the catalog, the fixtures, and the golden files, and have nothing
 to do with chemistry.
