@@ -20,6 +20,7 @@ const entry_page = @import("serve/entry.zig");
 const sql_console = @import("serve/sql.zig");
 const compound = @import("serve/compound.zig");
 const depict = @import("serve/depict.zig");
+const structure = @import("serve/structure.zig");
 const ops = @import("serve/ops.zig");
 const job = @import("serve/job.zig");
 const catalog = zmine.catalog;
@@ -89,6 +90,9 @@ const Chem = struct {
     detail_sql: []const u8,
     /// `select canonical_smiles` of a compound; `$1` as above.
     smiles_sql: []const u8,
+    /// The atoms and bonds of a compound's first definition, for structure
+    /// files; null unless `chem_comp_atom` and `chem_comp_bond` are loaded.
+    structure_sql: ?[]const u8,
 };
 
 pub const StartError = error{
@@ -142,6 +146,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         try stringify.write(options.chem_schema);
         try stringify.objectField("structure_search");
         try stringify.write(if (chem) |value| value.schemas.extension != null else false);
+        try stringify.objectField("structure_files");
+        try stringify.write(if (chem) |value| value.structure_sql != null else false);
         try stringify.objectField("sync_allowed");
         try stringify.write(options.sync != null);
         try stringify.endObject();
@@ -311,7 +317,9 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
     const meta = (try metadata.next()) orelse return error.InvalidSchemaMetadata;
     const version = try meta.get(i64, 0);
     const layout_is_chem = std.mem.eql(u8, try meta.get([]const u8, 1), "chem");
-    const has_descriptors = std.mem.indexOf(u8, try meta.get([]const u8, 2), "pdbx_chem_comp_descriptor") != null;
+    const chem_categories = try meta.get([]const u8, 2);
+    const has_descriptors = listsCategory(chem_categories, "pdbx_chem_comp_descriptor");
+    const has_structures = listsCategory(chem_categories, "chem_comp_atom") and listsCategory(chem_categories, "chem_comp_bond");
     try metadata.drain();
     if (version != zmine.postgres.schema_version) return error.UnsupportedSchemaVersion;
     if (!layout_is_chem or !has_compound) return error.NotChemSchema;
@@ -326,7 +334,17 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
         .schemas = schemas,
         .detail_sql = try compound.detailSqlAlloc(arena, schemas, has_descriptors),
         .smiles_sql = try std.fmt.allocPrint(arena, "select canonical_smiles from {s}.zmine_compound where compound_id = $1::text", .{quoted}),
+        .structure_sql = if (has_structures) try structure.sqlAlloc(arena, quoted) else null,
     };
+}
+
+/// Whether a comma-separated list of category names has `name`.
+fn listsCategory(list: []const u8, name: []const u8) bool {
+    var names = std.mem.splitScalar(u8, list, ',');
+    while (names.next()) |listed| {
+        if (std.mem.eql(u8, std.mem.trim(u8, listed, " "), name)) return true;
+    }
+    return false;
 }
 
 /// What the dictionary says about the selected categories: descriptions,
@@ -1180,6 +1198,22 @@ fn route(
             return queryJson(state, arena, conn, chem.detail_sql, &.{id}) orelse
                 errorResponse(arena, .not_found, "not_found", "no such compound", id);
         }
+        if (parts.len == 3 and std.mem.eql(u8, parts[2], "structure")) {
+            const sql = chem.structure_sql orelse
+                return errorResponse(arena, .not_found, "not_loaded", "the chem schema does not load chem_comp_atom and chem_comp_bond", null);
+            const request = (try structureRequest(arena, query)) orelse
+                return errorResponse(arena, .bad_request, "bad_request", "format must be sdf, mol, mol2, pdb, or xyz; coordinates ideal, model, or 2d; hydrogens true or false", null);
+            const json = (try querySmiles(state, arena, conn, sql, id)) orelse
+                return errorResponse(arena, .not_found, "not_found", "no such compound", id);
+            return switch (try structure.write(arena, json, request)) {
+                .file => |file| .{
+                    .content_type = request.format.contentType(),
+                    .body = file.body,
+                    .disposition = try std.fmt.allocPrint(arena, "attachment; filename=\"{s}\"", .{file.name}),
+                },
+                .missing => |message| errorResponse(arena, .not_found, "no_structure", message, id),
+            };
+        }
         if (parts.len == 3 and std.mem.eql(u8, parts[2], "image.svg")) {
             const smiles = (try querySmiles(state, arena, conn, chem.smiles_sql, id)) orelse
                 return errorResponse(arena, .not_found, "not_found", "the compound has no SMILES to draw", id);
@@ -1283,6 +1317,18 @@ fn querySmiles(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sq
     const owned = if (smiles) |text| try arena.dupe(u8, text) else null;
     try result.drain();
     return owned;
+}
+
+/// `format`, `coordinates`, and `hydrogens` of a structure file; null when
+/// one is not a value it can take.
+fn structureRequest(arena: std.mem.Allocator, query: []const u8) !?structure.Request {
+    var request: structure.Request = .{};
+    if (try queryParam(arena, query, "format")) |text| request.format = std.meta.stringToEnum(structure.Format, text) orelse return null;
+    if (try queryParam(arena, query, "coordinates")) |text| request.coordinates = std.meta.stringToEnum(structure.Coordinates, text) orelse return null;
+    if (try queryParam(arena, query, "hydrogens")) |text| {
+        request.hydrogens = if (std.mem.eql(u8, text, "true")) true else if (std.mem.eql(u8, text, "false")) false else return null;
+    }
+    return request;
 }
 
 fn highlightParam(arena: std.mem.Allocator, query: []const u8) !?depict.Highlight {
@@ -1500,6 +1546,7 @@ test {
     _ = sql_console;
     _ = compound;
     _ = depict;
+    _ = structure;
     _ = ops;
     _ = job;
 }

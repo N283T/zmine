@@ -628,6 +628,24 @@ the zchem descriptors of every definition as `properties`, the
 `pdbx_chem_comp_descriptor` rows when that category is loaded, and the
 entries containing the compound: their number and the first 1,000.
 
+Structure files are written by zchem inside the server too, from the
+`chem_comp_atom` and `chem_comp_bond` rows of the compound's first
+definition (the PRDCC one for a PRD), built as the chem load builds the
+molecule: `GET /api/compounds/{id}/structure?format=sdf|mol|mol2|pdb|xyz
+&coordinates=ideal|model|2d&hydrogens=true|false` (by default SDF, ideal,
+and the hydrogens the definition lists kept in 3D and left out in 2D). A
+2D set is a layout zchem draws, with the stereo read from the 3D
+coordinates. The file comes as an attachment named
+`{ID}_{coordinates}.{format}`; an SDF record carries `ID`, `NAME`, and
+`COORDINATES` fields. A definition without a complete set of the asked
+coordinates, or without atoms, answers 404 with the reason, and a schema
+that does not load both categories answers 404 for every compound
+(`/api/info` says `structure_files`). Nothing is stored. Read back with
+zchem, the files of `NAG`, `ATP`, and `PRD_000001` in every set of
+coordinates give the stored SMILES, stereo included. The compound page
+offers them as a format, coordinates, and hydrogens choice beside its
+other buttons.
+
 Structure drawings are made by zchem inside the server, so they need no
 extension: `GET /api/compounds/{id}/image.svg` draws a compound's SMILES,
 and `GET /api/depict.svg?smiles=...` any SMILES (the page shows the query
@@ -719,6 +737,7 @@ later phase are not implemented.
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |
 | `GET /api/compounds/{id}` | one compound, its definitions, their properties and descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
+| `GET /api/compounds/{id}/structure` | a structure file: `format`, `coordinates`, `hydrogens` |
 | `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
 | `GET /api/runs?offset=&limit=`, `GET /api/runs/{id}` | load runs, newest first, and one run |
 | `GET /api/syncs?offset=&limit=`, `GET /api/syncs/{id}` | syncs, newest first, and one sync's changes |

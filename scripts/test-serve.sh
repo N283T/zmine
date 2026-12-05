@@ -391,6 +391,19 @@ has '"formula":"C3H7NO2",'
 has '"comp_ids":["PRD_000001"]'
 has '"smiles":[{"block_id":"PRDCC_000001","comp_id":"PRD_000001","canonical_smiles":'
 [[ $(get /api/compounds/NOPE) == 404 ]] || fail
+# Structure files are written from the stored atoms and bonds.
+[[ $(get /api/info) == 200 ]] || fail
+has '"structure_files":true'
+[[ $(curl -sS -D "$work/headers" -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ala/structure") == '200 chemical/x-mdl-sdfile' ]] || fail
+grep -qi '^content-disposition: attachment; filename="ALA_ideal.sdf"' "$work/headers" || fail
+[[ $(head -1 "$work/body") == ALA ]] || fail
+grep -q '^\$\$\$\$$' "$work/body" || fail
+[[ $(curl -sS -o "$work/body" -w '%{http_code}' "$base/api/compounds/ALA/structure?format=mol&coordinates=2d") == 200 ]] || fail
+grep -q '2D' "$work/body" || fail
+[[ $(curl -sS -o "$work/body" -w '%{http_code}' "$base/api/compounds/PRD_000001/structure?format=pdb&coordinates=model") == 200 ]] || fail
+grep -q '^HETATM' "$work/body" || fail
+[[ $(get '/api/compounds/ALA/structure?format=cml') == 400 ]] || fail
+[[ $(get /api/compounds/NOPE/structure) == 404 ]] || fail
 [[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/image.svg") == '200 image/svg+xml' ]] || fail
 grep -q '^<svg xmlns="http://www.w3.org/2000/svg"' "$work/body" || fail
 cp "$work/body" "$work/plain.svg"
