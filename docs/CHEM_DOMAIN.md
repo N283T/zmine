@@ -359,6 +359,50 @@ SMILES now carry stereo (that step built molecules without conformers, so
 `ALA` was `CC(N)C(=O)O` and is now `C[C@H](N)C(=O)O`), and atom order and
 aromaticity follow zchem's canonical form rather than RDKit's.
 
+### Descriptors
+
+The molecule each SMILES is written from also gives the descriptors in
+`zmine_chem_descriptor`, one row per block that has a SMILES, written and
+deleted with the block as the SMILES are. They are what the CCD does not
+carry: it has the formula, the average weight, InChI, and the SMILES of
+other programs (`pdbx_chem_comp_descriptor`), but nothing computed from
+the structure. zchem computes them as RDKit's functions of the same
+meaning do, on the molecule as built above, with the hydrogens the
+component lists and its formal charges:
+
+| Column | RDKit |
+|---|---|
+| `formula` | `rdMolDescriptors.CalcMolFormula` (a charge is written as a sign, `C6H10N3O3+`) |
+| `mol_weight`, `exact_mass` | `Descriptors.MolWt`, `ExactMolWt` |
+| `formal_charge` | `Chem.GetFormalCharge` |
+| `heavy_atoms`, `heteroatoms` | `HeavyAtomCount`, `NumHeteroatoms` |
+| `rings`, `aromatic_rings` | `RingCount`, `NumAromaticRings` |
+| `rotatable_bonds` | `NumRotatableBonds` |
+| `h_bond_donors`, `h_bond_acceptors` | `NumHDonors`, `NumHAcceptors` |
+| `lipinski_donors`, `lipinski_acceptors` | `NHOHCount`, `NOCount` |
+| `tpsa` | `TPSA` (N and O only) |
+| `logp`, `molar_refractivity` | `MolLogP`, `MolMR` (Crippen) |
+| `fraction_csp3` | `FractionCSP3` |
+| `stereocenters`, `unspecified_stereocenters` | `NumAtomStereoCenters`, `NumUnspecifiedAtomStereoCenters` |
+| `qed` | `QED.qed` (mean weights) |
+| `sa_score` | the SA score of RDKit's Contrib `sascorer` |
+
+`lipinski_violations` is a generated column: how many of the rule of five's
+limits a component exceeds, of a weight over 500, a logP over 5, more than
+five NH and OH, and more than ten N and O. A real zchem cannot compute is
+NULL.
+
+On the mirror files of 2026-02-28 (2026-12-05) there are 50,413 rows, one
+per SMILES, and no NULL among them; the CCD load takes 39 s with them
+against 42 s before. The formula is written in the Hill order, as RDKit
+writes it, with no spaces and with the charge; its element counts equal
+those of `chem_comp.formula` for all but 23 components, where deuterium is
+counted as hydrogen, an unknown atom is `*`, or the dictionary's formula
+does not match its atoms (`DKH`, `5ZV`). The weight differs from
+`chem_comp.formula_weight` by more than 0.05 for 29 components. zchem's own comparison with RDKit on
+the CCD (its `docs/validation.md`) finds them equal but for a handful of
+metal complexes and the stereocentre count.
+
 ### One compound list
 
 `zmine_compound (compound_id, source, name, formula, canonical_smiles,
