@@ -93,7 +93,7 @@ grep -q "\"run_id\":$single_run" "$work/single.json"
 grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v6".*"on_conflict":"error".*"blocks_loaded":1' "$work/single.json"
 [[ $(psql -X -Atqc 'select count(*) from zmine_import_run') == 6 ]] || fail
 [[ $(psql -X -Atqc "select source || '|' || on_conflict || '|' || block_count from zmine_import_run where run_id = $single_run") == 'tests/fixtures/pdb/5pti.cif.gz|error|1' ]] || fail
-[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|27' ]] || fail
+[[ $(psql -X -Atqc "select (manifest_source is null)::text || '|' || (input_ordinal is null)::text || '|' || schema_version from zmine_import_run where run_id = $single_run") == 'true|true|28' ]] || fail
 # The run records the file as zmine found it: an absolute path, its size,
 # and its modification time to the second at least; zmine_block_source
 # shows it per block.
@@ -385,6 +385,10 @@ CIF
     [[ $(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'") == 'CCCC[C@H](NC(=O)[C@H](CC(C)C)NC(=O)OCc1ccccc1)[C@@H](O)S(=O)(=O)O' ]] || fail
     [[ $(count "select comp_id from \"Chem Ref\".zmine_chem_smiles where block_id = 'PRDCC_002386'") == PRD_002386 ]] || fail
     [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_smiles where warnings <> '{}' or error is not null") == 0 ]] || fail
+    # Every component with a SMILES has descriptors from the same molecule.
+    [[ $(count "select string_agg(block_id, ',' order by block_id) from \"Chem Ref\".zmine_chem_descriptor") == '0G6,3PX,ALA,EIZ,PRDCC_000001,PRDCC_002386,TH5' ]] || fail
+    [[ $(count "select concat_ws('|', formula, round(mol_weight::numeric, 3), round(exact_mass::numeric, 4), heavy_atoms, rotatable_bonds, h_bond_donors, h_bond_acceptors, round(tpsa::numeric, 2), round(logp::numeric, 3), stereocenters, lipinski_violations) from \"Chem Ref\".zmine_chem_descriptor where comp_id = 'ALA'") == 'C3H7NO2|89.094|89.0477|6|1|2|2|63.32|-0.582|1|0' ]] || fail
+    [[ $(count "select count(*) from \"Chem Ref\".zmine_chem_descriptor where qed is null or sa_score is null or logp is null") == 0 ]] || fail
     [[ $(count "select s.canonical_smiles from \"Chem Ref\".zmine_prd_component p join \"Chem Ref\".zmine_chem_smiles s on s.comp_id = p.comp_id where p.prd_id = 'PRD_000020'") == "$(count "select canonical_smiles from \"Chem Ref\".zmine_chem_smiles where comp_id = '0G6'")" ]] || fail
     [[ $(count "select to_regclass('\"Chem Ref\".zmine_chem_mol') is null") == t ]] || fail
 ) || fail
@@ -433,12 +437,16 @@ EOF
     grep -q '"blocks_loaded":2,.*"molecules":null}' "$work/odd.out" || fail
     [[ $(count "select canonical_smiles is null, error from zmine_chem_smiles where block_id = 'ODD1'") == "t|unknown element symbol 'Qq'" ]] || fail
     [[ $(count "select canonical_smiles, warnings from zmine_chem_smiles where block_id = 'ODD2'") == 'FC(F)(F)(F)F|{over_valence}' ]] || fail
+    # A block without a molecule has no descriptors; an over-valent one has.
+    [[ $(count "select string_agg(block_id || ':' || formula, ',' order by block_id) from zmine_chem_descriptor") == 'ODD2:CF5' ]] || fail
     sed 's/ODD1 X1 Qq/ODD1 O1 O/' "$work/odd.cif" >"$work/odd-fixed.cif"
     ./zig-out/bin/zmine load "$work/odd-fixed.cif" --profile chem-v1 --on-conflict replace >/dev/null
     [[ $(count "select canonical_smiles, error is null from zmine_chem_smiles where block_id = 'ODD1'") == '[C].[O]|t' ]] || fail
     printf 'data_ODD2\n_chem_comp.id ODD2\n' >"$work/odd.cif"
     ./zig-out/bin/zmine load "$work/odd.cif" --profile chem-v1 --on-conflict sync >/dev/null
     [[ $(count "select string_agg(block_id || ':' || coalesce(error, ''), ',' order by block_id) from zmine_chem_smiles") == 'ODD1:,ODD2:chem_comp_atom has no rows' ]] || fail
+    # The descriptors follow their blocks through replace and sync.
+    [[ $(count "select string_agg(block_id || ':' || formula, ',' order by block_id) from zmine_chem_descriptor") == 'ODD1:CO' ]] || fail
 
     # import-smiles is gone.
     set +e

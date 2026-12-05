@@ -168,7 +168,7 @@ The pre-stability schema review is complete: naming, block identity, the
 replacement and concurrency policy, and the schema-change policy are
 decided.
 
-- Schema version 27. It fails closed on earlier versions, unversioned,
+- Schema version 28. It fails closed on earlier versions, unversioned,
   incomplete, unknown, cross-schema, and temporary-schema layouts.
   Auxiliary objects, for now the dictionary tables and comments, are kept
   apart from the version and replaced in place by the next load or sync

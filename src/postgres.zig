@@ -28,7 +28,7 @@ const dictionary_tables = @import("dictionary_tables.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 27;
+pub const schema_version: i64 = 28;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -446,7 +446,10 @@ const lifecycle_tail_sql =
 /// deleted with it: the canonical SMILES zchem builds from the block's
 /// atoms and bonds (`chem/molecule.zig`), what its lenient reading accepted
 /// in `warnings`, named as zchem's `mol_warnings` names them, and in `error`
-/// why there is no SMILES.
+/// why there is no SMILES. Every block with a SMILES has a row of
+/// descriptors in `zmine_chem_descriptor`, computed from the same molecule;
+/// a real zchem could not compute is null. `lipinski_violations` counts the
+/// rule-of-five limits a component exceeds (`docs/CHEM_DOMAIN.md`).
 const chem_schema_sql =
     \\create table if not exists zmine_chem_smiles (
     \\    block_id text primary key,
@@ -457,6 +460,36 @@ const chem_schema_sql =
     \\    check ((canonical_smiles is null) = (error is not null))
     \\);
     \\create index if not exists zmine_chem_smiles_comp_id_idx on zmine_chem_smiles (comp_id);
+    \\create table if not exists zmine_chem_descriptor (
+    \\    block_id text primary key,
+    \\    comp_id text,
+    \\    formula text not null,
+    \\    mol_weight double precision,
+    \\    exact_mass double precision,
+    \\    formal_charge integer not null,
+    \\    heavy_atoms integer not null,
+    \\    heteroatoms integer not null,
+    \\    rings integer not null,
+    \\    aromatic_rings integer not null,
+    \\    rotatable_bonds integer not null,
+    \\    h_bond_donors integer not null,
+    \\    h_bond_acceptors integer not null,
+    \\    lipinski_donors integer not null,
+    \\    lipinski_acceptors integer not null,
+    \\    tpsa double precision,
+    \\    logp double precision,
+    \\    molar_refractivity double precision,
+    \\    fraction_csp3 double precision,
+    \\    stereocenters integer not null,
+    \\    unspecified_stereocenters integer not null,
+    \\    qed double precision,
+    \\    sa_score double precision,
+    \\    lipinski_violations integer generated always as (
+    \\        (mol_weight > 500)::integer + (logp > 5)::integer
+    \\        + (lipinski_donors > 5)::integer + (lipinski_acceptors > 10)::integer
+    \\    ) stored
+    \\);
+    \\create index if not exists zmine_chem_descriptor_comp_id_idx on zmine_chem_descriptor (comp_id);
 ;
 
 /// The zmine tables of a layout; the category tables are created apart.
@@ -487,6 +520,7 @@ pub fn schemaSqlFor(layout: Layout) []const u8 {
 pub const drop_schema_sql = dictionary_tables.drop_sql ++
     \\drop table if exists zmine_auxiliary;
     \\drop table if exists zmine_chem_mol;
+    \\drop table if exists zmine_chem_descriptor;
     \\drop table if exists zmine_chem_smiles;
     \\drop view if exists zmine_block_source;
     \\drop table if exists zmine_import_warning;
@@ -1565,7 +1599,10 @@ fn deleteBlocks(conn: *pg.Conn, layout: Layout, keys: []const []const u8, catego
     const deleted = (try conn.exec(keyedFor(layout, "delete from zmine_block where @key@ = any ($1::text[])"), .{keys})) orelse
         return error.MissingDeleteCount;
     if (deleted == 0) return;
-    if (layout == .chem) _ = try conn.exec("delete from zmine_chem_smiles where block_id = any ($1::text[])", .{keys});
+    if (layout == .chem) {
+        _ = try conn.exec("delete from zmine_chem_smiles where block_id = any ($1::text[])", .{keys});
+        _ = try conn.exec("delete from zmine_chem_descriptor where block_id = any ($1::text[])", .{keys});
+    }
     if (categories.count() == 0) return;
 
     const allocator = std.heap.page_allocator;
@@ -1600,20 +1637,86 @@ fn copyMolecules(conn: *pg.Conn, inputs: []const Written) !void {
     const allocator = std.heap.page_allocator;
     var tuples: std.ArrayListUnmanaged(u8) = .empty;
     defer tuples.deinit(allocator);
+    var descriptor_tuples: std.ArrayListUnmanaged(u8) = .empty;
+    defer descriptor_tuples.deinit(allocator);
     var count: usize = 0;
+    var descriptor_count: usize = 0;
     var blocks: WrittenBlocks = .{ .inputs = inputs };
     while (try blocks.next()) |written| {
         const found = &(written.block.molecule orelse continue);
         try appendMoleculeTuple(allocator, &tuples, written.block.key, found);
         count += 1;
+        if (found.descriptors) |*descriptors| {
+            try appendDescriptorTuple(allocator, &descriptor_tuples, written.block.key, found.comp_id, descriptors);
+            descriptor_count += 1;
+        }
     }
-    if (count == 0) return;
-    try copyTuples(
+    if (count != 0) try copyTuples(
         conn,
         "copy zmine_chem_smiles (block_id, comp_id, canonical_smiles, warnings, error) from stdin binary",
         tuples.items,
         count,
     );
+    if (descriptor_count != 0) try copyTuples(conn, copy_descriptor_sql, descriptor_tuples.items, descriptor_count);
+}
+
+const copy_descriptor_sql =
+    \\copy zmine_chem_descriptor (
+    \\    block_id, comp_id, formula, mol_weight, exact_mass, formal_charge,
+    \\    heavy_atoms, heteroatoms, rings, aromatic_rings, rotatable_bonds,
+    \\    h_bond_donors, h_bond_acceptors, lipinski_donors, lipinski_acceptors,
+    \\    tpsa, logp, molar_refractivity, fraction_csp3, stereocenters,
+    \\    unspecified_stereocenters, qed, sa_score
+    \\) from stdin binary
+;
+
+/// A `zmine_chem_descriptor` row as a binary COPY tuple, in the column order
+/// of `copy_descriptor_sql`. A real that is not finite is written as null.
+fn appendDescriptorTuple(
+    allocator: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(u8),
+    key: []const u8,
+    comp_id: ?[]const u8,
+    found: *const molecule.Descriptors,
+) !void {
+    const Real = struct {
+        fn append(gpa: std.mem.Allocator, to: *std.ArrayListUnmanaged(u8), value: ?f64) !void {
+            const finite = value orelse return category_value.appendNull(gpa, to);
+            if (!std.math.isFinite(finite)) return category_value.appendNull(gpa, to);
+            try appendInt(gpa, to, i32, 8);
+            try appendInt(gpa, to, u64, @bitCast(finite));
+        }
+    };
+    const Integer = struct {
+        fn append(gpa: std.mem.Allocator, to: *std.ArrayListUnmanaged(u8), value: anytype) !void {
+            try appendInt(gpa, to, i32, 4);
+            try appendInt(gpa, to, i32, std.math.cast(i32, value) orelse return error.ValueOutOfRange);
+        }
+    };
+    try appendInt(allocator, out, i16, 23);
+    try category_value.appendText(allocator, out, key);
+    try appendOptionalText(allocator, out, comp_id);
+    try category_value.appendText(allocator, out, found.formula);
+    try Real.append(allocator, out, found.mol_weight);
+    try Real.append(allocator, out, found.exact_mass);
+    try Integer.append(allocator, out, found.formal_charge);
+    try Integer.append(allocator, out, found.heavy_atoms);
+    try Integer.append(allocator, out, found.heteroatoms);
+    try Integer.append(allocator, out, found.rings);
+    try Integer.append(allocator, out, found.aromatic_rings);
+    try Integer.append(allocator, out, found.rotatable_bonds);
+    try Integer.append(allocator, out, found.h_bond_donors);
+    try Integer.append(allocator, out, found.h_bond_acceptors);
+    try Integer.append(allocator, out, found.lipinski_donors);
+    try Integer.append(allocator, out, found.lipinski_acceptors);
+    try Real.append(allocator, out, found.tpsa);
+    try Real.append(allocator, out, found.logp);
+    try Real.append(allocator, out, found.molar_refractivity);
+    try Real.append(allocator, out, found.fraction_csp3);
+    try Integer.append(allocator, out, found.stereocenters);
+    try Integer.append(allocator, out, found.unspecified_stereocenters);
+    try Real.append(allocator, out, found.qed);
+    try Real.append(allocator, out, found.sa_score);
 }
 
 fn appendOptionalText(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), text: ?[]const u8) !void {
@@ -1787,7 +1890,7 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
         \\        'zmine_sync_run', 'zmine_sync_change', 'zmine_import_run_file',
         \\        'zmine_profile', 'zmine_import_run',
         \\        'zmine_import_run_block', 'zmine_import_warning',
-        \\        'zmine_chem_smiles', 'zmine_chem_mol',
+        \\        'zmine_chem_smiles', 'zmine_chem_descriptor', 'zmine_chem_mol',
         \\        'zmine_dictionary', 'zmine_dictionary_group',
         \\        'zmine_dictionary_category', 'zmine_dictionary_item',
         \\        'zmine_dictionary_link', 'zmine_auxiliary'
@@ -1807,12 +1910,13 @@ fn pinTargetSchema(conn: *pg.Conn) !void {
 
 /// Every zmine data table of a layout is counted: an entry layout has the
 /// five lifecycle, six summary, two sync tables, and `zmine_import_run_file`,
-/// a chem layout the lifecycle tables and `zmine_chem_smiles`. Auxiliary
+/// a chem layout the lifecycle tables, `zmine_chem_smiles`, and
+/// `zmine_chem_descriptor`. Auxiliary
 /// tables count as data only for telling whether an unversioned schema has
 /// zmine tables; a versioned schema may lack them, and `refreshDictionary`
 /// makes them.
 fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, category_count: usize) !SchemaState {
-    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 6;
+    const zmine_table_count: i64 = if (layout.summarizes()) 14 else 7;
     var result = try conn.query(
         \\select
         \\    to_regclass('zmine_schema_metadata') is not null,
@@ -1832,6 +1936,7 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
         \\        to_regclass('zmine_chem_smiles'),
+        \\        to_regclass('zmine_chem_descriptor'),
         \\        to_regclass('zmine_dictionary'),
         \\        to_regclass('zmine_dictionary_group'),
         \\        to_regclass('zmine_dictionary_category'),
@@ -1854,7 +1959,8 @@ fn inspectSchemaState(conn: *pg.Conn, layout: Layout, categories: []const u8, ca
         \\        to_regclass('zmine_import_run'),
         \\        to_regclass('zmine_import_run_block'),
         \\        to_regclass('zmine_import_warning'),
-        \\        to_regclass('zmine_chem_smiles')
+        \\        to_regclass('zmine_chem_smiles'),
+        \\        to_regclass('zmine_chem_descriptor')
         \\    ) = $3::bigint
         \\    and (
         \\        select count(*)

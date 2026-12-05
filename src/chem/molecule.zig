@@ -6,7 +6,8 @@
 //! way `zchem ccd --lenient` does: hydrogens as listed, stereo from the
 //! ideal coordinates (the model ones when the ideal set is incomplete), and
 //! what the valence and aromaticity checks reject kept as written and named
-//! in `Molecule.warnings`. See `docs/CHEM_DOMAIN.md`.
+//! in `Molecule.warnings`. The same molecule gives the descriptors of
+//! `Molecule.descriptors`. See `docs/CHEM_DOMAIN.md`.
 
 const std = @import("std");
 const zchem = @import("zchem");
@@ -32,6 +33,33 @@ pub fn hasWarning(warnings: Warnings, index: usize) bool {
     unreachable;
 }
 
+/// What zchem computes from a molecule, as RDKit's functions of the same
+/// meaning do (`docs/CHEM_DOMAIN.md` names them). A value zchem cannot
+/// compute is NaN for a real and null for the SA score.
+pub const Descriptors = struct {
+    formula: []u8,
+    mol_weight: f64,
+    exact_mass: f64,
+    formal_charge: i32,
+    heavy_atoms: u32,
+    heteroatoms: u32,
+    rings: u32,
+    aromatic_rings: u32,
+    rotatable_bonds: u32,
+    h_bond_donors: u32,
+    h_bond_acceptors: u32,
+    lipinski_donors: u32,
+    lipinski_acceptors: u32,
+    tpsa: f64,
+    logp: f64,
+    molar_refractivity: f64,
+    fraction_csp3: f64,
+    stereocenters: u32,
+    unspecified_stereocenters: u32,
+    qed: f64,
+    sa_score: ?f64,
+};
+
 pub const Molecule = struct {
     /// `chem_comp.id` as written; null when the block does not give one.
     comp_id: ?[]u8,
@@ -39,12 +67,66 @@ pub const Molecule = struct {
     canonical_smiles: ?[]u8,
     warnings: Warnings,
     failure: ?[]u8,
+    /// Null exactly when `canonical_smiles` is.
+    descriptors: ?Descriptors = null,
 
     pub fn deinit(self: *Molecule, allocator: std.mem.Allocator) void {
         if (self.comp_id) |text| allocator.free(text);
         if (self.canonical_smiles) |text| allocator.free(text);
         if (self.failure) |text| allocator.free(text);
+        if (self.descriptors) |found| allocator.free(found.formula);
         self.* = undefined;
+    }
+};
+
+/// The models the descriptors need, built once and kept for every block.
+const Models = struct {
+    crippen: zchem.crippen.Model,
+    qed: zchem.qed.Model,
+    sascore: zchem.sascore.Model,
+
+    fn init(allocator: std.mem.Allocator) !Models {
+        var crippen = try zchem.crippen.Model.init(allocator);
+        errdefer crippen.deinit();
+        var qed = try zchem.qed.Model.init(allocator);
+        errdefer qed.deinit();
+        return .{ .crippen = crippen, .qed = qed, .sascore = try zchem.sascore.Model.init(allocator) };
+    }
+
+    fn deinit(self: *Models) void {
+        self.sascore.deinit();
+        self.qed.deinit();
+        self.crippen.deinit();
+        self.* = undefined;
+    }
+
+    /// The descriptors of `mol`, the formula in `arena`.
+    fn compute(self: *const Models, arena: std.mem.Allocator, mol: *zchem.Mol) !Descriptors {
+        const basic = try zchem.descriptors.calcAll(arena, mol);
+        const crippen = try self.crippen.calc(arena, mol);
+        return .{
+            .formula = basic.formula,
+            .mol_weight = basic.mol_weight,
+            .exact_mass = basic.exact_mass,
+            .formal_charge = basic.formal_charge,
+            .heavy_atoms = basic.heavy_atoms,
+            .heteroatoms = basic.heteroatoms,
+            .rings = basic.rings,
+            .aromatic_rings = basic.aromatic_rings,
+            .rotatable_bonds = basic.rotatable_bonds,
+            .h_bond_donors = basic.h_bond_donors,
+            .h_bond_acceptors = basic.h_bond_acceptors,
+            .lipinski_donors = basic.lipinski_donors,
+            .lipinski_acceptors = basic.lipinski_acceptors,
+            .tpsa = basic.tpsa,
+            .logp = crippen.logp,
+            .molar_refractivity = crippen.mr,
+            .fraction_csp3 = basic.fraction_csp3,
+            .stereocenters = basic.stereocenters,
+            .unspecified_stereocenters = basic.unspecified_stereocenters,
+            .qed = try self.qed.calc(arena, mol, &self.crippen, zchem.qed.weights_mean),
+            .sa_score = try self.sascore.calc(arena, mol),
+        };
     }
 };
 
@@ -123,6 +205,8 @@ pub const Collector = struct {
     is_component: bool = false,
     /// One entry per header of the current loop. It outlives the blocks.
     routes: std.ArrayListUnmanaged(?Route) = .empty,
+    /// Built at the first molecule.
+    models: ?Models = null,
     gpa: std.mem.Allocator,
 
     pub fn init(gpa: std.mem.Allocator) Collector {
@@ -130,6 +214,7 @@ pub const Collector = struct {
     }
 
     pub fn deinit(self: *Collector) void {
+        if (self.models) |*models| models.deinit();
         self.routes.deinit(self.gpa);
         self.arena.deinit();
         self.* = undefined;
@@ -225,7 +310,11 @@ pub const Collector = struct {
         var failure: Failure = .{};
         if (self.build(&failure)) |built| {
             molecule.canonical_smiles = try allocator.dupe(u8, built.smiles);
+            errdefer allocator.free(molecule.canonical_smiles.?);
             molecule.warnings = built.warnings;
+            var descriptors = built.descriptors;
+            descriptors.formula = try allocator.dupe(u8, built.descriptors.formula);
+            molecule.descriptors = descriptors;
         } else |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.NoMolecule => molecule.failure = try failure.textAlloc(allocator),
@@ -233,7 +322,7 @@ pub const Collector = struct {
         return molecule;
     }
 
-    const Built = struct { smiles: []const u8, warnings: Warnings };
+    const Built = struct { smiles: []const u8, warnings: Warnings, descriptors: Descriptors };
 
     /// Why no molecule was built: a message, and the value or the atom it
     /// is about when there is one.
@@ -341,7 +430,9 @@ pub const Collector = struct {
                 return error.NoMolecule;
             },
         };
-        return .{ .smiles = try zchem.writeSmiles(arena, &mol, .{}), .warnings = mol.warnings() };
+        const smiles = try zchem.writeSmiles(arena, &mol, .{});
+        if (self.models == null) self.models = try Models.init(self.gpa);
+        return .{ .smiles = smiles, .warnings = mol.warnings(), .descriptors = try self.models.?.compute(arena, &mol) };
     }
 };
 

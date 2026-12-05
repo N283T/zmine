@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 27 implemented; schema changes are applied by rebuilding, auxiliary objects are replaced in place**.
+Status: **schema version 28 implemented; schema changes are applied by rebuilding, auxiliary objects are replaced in place**.
 
 ## Schema ownership and versioning
 
@@ -125,8 +125,10 @@ RDKit cartridge. Version 27 adds the dictionary tables `zmine_dictionary`,
 `zmine_dictionary_group`, `zmine_dictionary_category`,
 `zmine_dictionary_item`, and `zmine_dictionary_link` to both layouts, and
 comments on the selected category tables
-([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)). Version 26 and earlier
-databases are rejected.
+([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)). Version 28 adds
+`zmine_chem_descriptor` to the chem layout, the descriptors zchem computes
+from each component's molecule ([`CHEM_DOMAIN.md`](CHEM_DOMAIN.md)).
+Version 27 and earlier databases are rejected.
 
 ## Layouts
 
