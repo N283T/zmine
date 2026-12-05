@@ -589,10 +589,11 @@ selects that category's rows for the entry.
 ### Compound structure search
 
 Needs `--chem-schema`. `POST /api/compounds/search` takes
-`{"mode": ..., "query": ..., "threshold": ..., "offset": 0, "limit": 24}`
-(at most 100) and answers `{"total": N, "compounds": [...]}`, each with
-`compound_id`, `source` (`ccd` or `prd`), `name`, `formula`,
-`canonical_smiles`, `similarity`, and `entries`:
+`{"mode": ..., "query": ..., "threshold": ..., "offset": 0, "limit": 24,
+"filters": [...], "sort": {...}}` (at most 100) and answers
+`{"total": N, "compounds": [...]}`, each with `compound_id`, `source`
+(`ccd` or `prd`), `name`, `formula`, `canonical_smiles`, `similarity`,
+`properties`, and `entries`:
 
 - `text` matches `zmine_compound` IDs and names case-insensitively
   anywhere in them, an exact ID first. It needs no extension.
@@ -605,6 +606,17 @@ Needs `--chem-schema`. `POST /api/compounds/search` takes
   whether structure search is available. A hit is a component definition:
   a PRDCC block is reported under its PRD ID. A query the extension cannot
   read answers 400 with its message.
+- `filters`, up to 24 of `{"name": ..., "min": ..., "max": ...}`, keep
+  the compounds whose descriptor in `zmine_chem_descriptor`
+  (`CHEM_DOMAIN.md#descriptors`) lies within the bounds, either of which
+  may be left out; a compound without descriptors fails them. `sort`,
+  `{"name": ..., "order": "asc"|"desc"}`, orders by a descriptor, missing
+  values last, instead of the mode's order. Both work in every mode, and a
+  `text` search with filters may have an empty query, which searches every
+  compound. `properties` are the compound's descriptors, or null: those of
+  its own component, or for a PRD of its first definition, the PRDCC one
+  before a CCD one. A filter over every compound of the CCD takes about
+  0.3 s.
 - `entries` counts the entries whose `chem_comp` names a CCD component, or
   whose `pdbx_molecule` names a PRD; it is null when the entry schema does
   not load that category. Each is one grouped scan of the entry table per
@@ -612,7 +624,8 @@ Needs `--chem-schema`. `POST /api/compounds/search` takes
 
 `GET /api/compounds/{id}` (the ID in any case) gives the `zmine_compound`
 row, the `chem_comp` row, the SMILES of every definition with its warnings,
-the `pdbx_chem_comp_descriptor` rows when that category is loaded, and the
+the zchem descriptors of every definition as `properties`, the
+`pdbx_chem_comp_descriptor` rows when that category is loaded, and the
 entries containing the compound: their number and the first 1,000.
 
 Structure drawings are made by zchem inside the server, so they need no
@@ -622,11 +635,19 @@ as it is typed). `highlight=PATTERN&kind=smiles|smarts` marks the atoms a
 pattern matches; a pattern that cannot be read draws without marks.
 Values in the query string are percent-decoded, and `+` stays a plus sign.
 The page shows the hits as cards with their drawings, the matched atoms
-marked for a substructure search. A compound page is laid out like an
+marked for a substructure search, and the weight, logP, and TPSA with the
+descriptor sorted by. Beside them, in a side panel, are a minimum and a
+maximum for each descriptor (the common ones first, the rest under
+"More", each explained on hover) and three presets that replace them:
+the rule of five (at most one violation), fragment-like (the rule of
+three), and lead-like. Changing a bound searches again after a pause; the
+sort is chosen above the cards. A compound page is laid out like an
 entry's: ID, name, and facts (formula, weight, type, release status in
 words) beside the drawing, buttons to search the entries that contain it
 and copy its SMILES, links to the component at RCSB PDB and PDBe, then
-the SMILES, descriptors, and entries. Its entry search is
+the SMILES, the zchem descriptors grouped as size, polarity, shape, and
+drug-likeness (one column per definition when there are several), the
+dictionary's descriptors, and the entries. Its entry search is
 for `chem_comp.id` or `pdbx_molecule.prd_id`, two attributes added to the
 entry search for it, and category pages link component and PRD IDs to
 their compound pages. A structure editor is not in this version; the query
@@ -696,7 +717,7 @@ later phase are not implemented.
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
 | `GET /api/sql/catalog` | the schemas, tables, views, columns, and keys the console can read |
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |
-| `GET /api/compounds/{id}` | one compound, its definitions, descriptors, and entries |
+| `GET /api/compounds/{id}` | one compound, its definitions, their properties and descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
 | `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
 | `GET /api/runs?offset=&limit=`, `GET /api/runs/{id}` | load runs, newest first, and one run |

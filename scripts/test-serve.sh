@@ -363,16 +363,30 @@ has '"total":2,"compounds":[{"compound_id":"ALA"'
 has '{"compound_id":"0G6","source":"ccd",'
 has '"entries":0}'
 ala_entries=$(q "select count(distinct pdbid) from $schema.chem_comp where id = 'ALA'")
-has "{\"compound_id\":\"ALA\",\"source\":\"ccd\",\"name\":\"ALANINE\",\"formula\":\"C3 H7 N O2\",\"canonical_smiles\":\"C[C@H](N)C(=O)O\",\"similarity\":null,\"entries\":$ala_entries}"
+has "{\"compound_id\":\"ALA\",\"source\":\"ccd\",\"name\":\"ALANINE\",\"formula\":\"C3 H7 N O2\",\"canonical_smiles\":\"C[C@H](N)C(=O)O\",\"similarity\":null,\"properties\":{\"qed\":"
+has "\"lipinski_violations\":0,\"unspecified_stereocenters\":0},\"entries\":$ala_entries}"
 [[ $(post /api/compounds/search '{"mode": "text", "query": "PRD_0000"}') == 200 ]] || fail
 has '"total":2'
 has '"compound_id":"PRD_000001","source":"prd"'
+# Descriptor filters alone search every compound; a sort replaces the
+# mode's order.
+[[ $(post /api/compounds/search '{"mode": "text", "query": "", "filters": [{"name": "mol_weight", "max": 100}]}') == 200 ]] || fail
+has '"total":1,"compounds":[{"compound_id":"ALA"'
+[[ $(post /api/compounds/search '{"mode": "text", "query": "", "filters": [{"name": "heavy_atoms", "min": 1}], "sort": {"name": "mol_weight", "order": "desc"}, "limit": 1}') == 200 ]] || fail
+# PRD_000020 has the descriptors of 0G6, the CCD component that defines it.
+has '"total":8,"compounds":[{"compound_id":"PRD_000001"'
+[[ $(post /api/compounds/search '{"mode": "text", "query": "", "filters": [{"name": "inchi", "min": 1}]}') == 400 ]] || fail
+has 'a filter names no known property'
+[[ $(post /api/compounds/search '{"mode": "text", "query": ""}') == 400 ]] || fail
+has 'the query is empty'
 [[ $(post /api/compounds/search '{"mode": "substructure", "query": "c1ccccc1"}') == 400 ]] || fail
 has 'structure search needs the zchem extension in the database'
 [[ $(get /api/compounds/ala) == 200 ]] || fail
 has '"compound":{"compound_id":"ALA","source":"ccd"'
 has "\"entries_known\":true,\"entry_count\":$ala_entries,"
 has '"descriptors":[{"comp_id":"ALA","type":'
+has '"properties":[{"qed":'
+has '"formula":"C3H7NO2",'
 [[ $(get /api/compounds/PRD_000001) == 200 ]] || fail
 has '"comp_ids":["PRD_000001"]'
 has '"smiles":[{"block_id":"PRDCC_000001","comp_id":"PRD_000001","canonical_smiles":'
