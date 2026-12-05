@@ -282,8 +282,8 @@ decided.
    once with its SMILES; with the zchem PostgreSQL extension installed,
    every chem load keeps `zmine_chem_mol` for substructure and similarity
    search; and `--on-conflict sync` updates a source incrementally.
-   `build.zig.zon` pins zchem to a commit on GitHub; the extension is still
-   built from a checkout (`ZCHEM_DIR`, default `../zchem`).
+   `build.zig.zon` pins zchem to a commit on GitHub, and `zig build
+   zchem-pg -Dpg-config=...` builds the extension from that package.
    The CCD is one input held until its transaction commits: 829 MB at its
    peak for 608 MiB of tuples.
 4. SIFTS is done (`SIFTS.md`, decided with the owner on 2026-10-29). The

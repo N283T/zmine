@@ -14,6 +14,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const zchem_mod = b.dependency("zchem", dependency_options).module("zchem");
+    addZchemPgExtension(b, target);
     const large_cif_mod = b.createModule(.{
         .root_source_file = b.path("tools/generate_large_cif.zig"),
         .target = target,
@@ -117,4 +118,23 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&exe_tests.step);
     check_step.dependOn(&integration_tests.step);
     check_step.dependOn(&memory_tests.step);
+}
+
+/// `zig build zchem-pg -Dpg-config=/path/to/pg_config`: the zchem PostgreSQL
+/// extension from the fetched zchem package, built against the server that
+/// `pg_config` belongs to. Always `ReleaseSafe`, so a failed safety check
+/// ends one session rather than corrupting the server. The files end up in
+/// `zig-out/pg`: `lib/zchem.{so,dylib}` and `share/extension/`.
+fn addZchemPgExtension(b: *std.Build, target: std.Build.ResolvedTarget) void {
+    const step = b.step("zchem-pg", "Build the zchem PostgreSQL extension (needs -Dpg-config)");
+    const pg_config = b.option([]const u8, "pg-config", "pg_config of the PostgreSQL to build the zchem extension for") orelse {
+        step.dependOn(&b.addFail("the zchem-pg step needs -Dpg-config=/path/to/pg_config").step);
+        return;
+    };
+    const zchem = b.dependency("zchem", .{
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .@"pg-config" = pg_config,
+    });
+    step.dependOn(&zchem.builder.top_level_steps.get("pg").?.step);
 }

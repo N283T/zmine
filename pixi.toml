@@ -23,8 +23,7 @@ test-mirror-smoke = "zig build && ./scripts/run-mirror-smoke.sh"
 test-mirror-batch-smoke = "zig build -Doptimize=ReleaseFast && ./scripts/run-mirror-batch-smoke.sh"
 check = { depends-on = ["format-check", "compile-check", "test", "test-cli"] }
 # Search over a chem load with the zchem PostgreSQL extension
-# (docs/CHEM_DOMAIN.md). The zchem package the Zig build fetches holds the
-# library only, so the extension is built from a checkout: ZCHEM_DIR,
-# default ../zchem.
+# (docs/CHEM_DOMAIN.md). The extension is built from the zchem package the
+# Zig build fetches, into zig-out/pg.
 build-zchem-pg = "./scripts/build-zchem-pg.sh"
 test-chem-search = { cmd = "ZMINE_TEST_EXTENSION_DIR=$(./scripts/build-zchem-pg.sh) ./scripts/with-test-postgres.sh ./scripts/test-chem-search.sh" }
