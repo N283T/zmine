@@ -394,9 +394,12 @@ NULL.
 
 On the mirror files of 2026-02-28 (2026-12-05) there are 50,413 rows, one
 per SMILES, and no NULL among them; the CCD load takes 39 s with them
-against 42 s before. The formula equals `chem_comp.formula` but for spaces
-and the written charge; the weight differs from `chem_comp.formula_weight`
-by more than 0.05 for 29 components. zchem's own comparison with RDKit on
+against 42 s before. The formula is written in the Hill order, as RDKit
+writes it, with no spaces and with the charge; its element counts equal
+those of `chem_comp.formula` for all but 23 components, where deuterium is
+counted as hydrogen, an unknown atom is `*`, or the dictionary's formula
+does not match its atoms (`DKH`, `5ZV`). The weight differs from
+`chem_comp.formula_weight` by more than 0.05 for 29 components. zchem's own comparison with RDKit on
 the CCD (its `docs/validation.md`) finds them equal but for a handful of
 metal complexes and the stereocentre count.
 
