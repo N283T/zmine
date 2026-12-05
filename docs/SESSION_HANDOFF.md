@@ -281,9 +281,9 @@ decided.
    version 26); the view `zmine_compound` lists every CCD component and PRD
    once with its SMILES; with the zchem PostgreSQL extension installed,
    every chem load keeps `zmine_chem_mol` for substructure and similarity
-   search; and `--on-conflict sync` updates a source incrementally. zchem
-   is a private repository, so `build.zig.zon` names it by path
-   (`../zchem`) until it is published.
+   search; and `--on-conflict sync` updates a source incrementally.
+   `build.zig.zon` pins zchem to a commit on GitHub; the extension is still
+   built from a checkout (`ZCHEM_DIR`, default `../zchem`).
    The CCD is one input held until its transaction commits: 829 MB at its
    peak for 608 MiB of tuples.
 4. SIFTS is done (`SIFTS.md`, decided with the owner on 2026-10-29). The

@@ -439,8 +439,12 @@ no change takes 6.5 s, against 48 s for `replace`. The SMILES and
 
 The chemistry needs zchem and nothing else: as a Zig package for the
 SMILES (`build.zig.zon`), and as a PostgreSQL extension for the search,
-which is optional. zchem is a private repository, so `build.zig.zon` names
-it by path, `../zchem`, a checkout next to this one; it becomes a pinned
-URL once zchem is published. The Python tools that remain under `tools/`
+which is optional. `build.zig.zon` pins the package to a commit of
+`github.com/N283T/zchem`; `zig build` fetches it. The package holds the
+library only, so the extension is built from a zchem checkout:
+`pixi run build-zchem-pg` builds it in `$ZCHEM_DIR` (default `../zchem`)
+against Pixi's PostgreSQL, into `$ZCHEM_DIR/zig-out/pg`. The checkout
+should be at the pinned commit or later; zmine uses the extension's `mol`,
+`qmol`, and Morgan fingerprints only. The Python tools that remain under `tools/`
 generate the catalog, the fixtures, and the golden files, and have nothing
 to do with chemistry.

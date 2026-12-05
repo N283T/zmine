@@ -5,7 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zchem = .{
-            .path = "../zchem",
+            .url = "git+https://github.com/N283T/zchem#dc347be39b9590e03b3eb3aced10f6f789916fc5",
+            .hash = "zchem-0.2.0-QmKyIlgBwQAtGtT2ZTio2V5vd0o6T3kYnQYqIGapaIUN",
         },
     },
     .paths = .{
