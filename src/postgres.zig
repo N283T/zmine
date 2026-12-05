@@ -901,8 +901,11 @@ pub fn dropSchema(conn: *pg.Conn) !void {
 /// Maps every PRD to the component ids that define it: the PRDCC component,
 /// whose `chem_comp.id` is the PRD id, for polymer and branched PRDs, and
 /// the CCD component a single-molecule PRD names. A PRD with both has a row
-/// for each. Created in a chem layout that loads both categories.
+/// for each. Created in a chem layout that loads both categories, with an
+/// index on `chem_comp.id`, which the primary key `(block_id, id)` does not
+/// serve and the PRDCC join and compound lookups need.
 const prd_component_view_sql =
+    \\create index chem_comp_id_idx on chem_comp (id);
     \\create view zmine_prd_component as
     \\select m.prd_id, c.id as comp_id, 'prdcc'::text as via
     \\from pdbx_reference_molecule m

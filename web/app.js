@@ -164,7 +164,7 @@ function table(rows, columns, cell) {
 
 // ---- Compounds --------------------------------------------------------------
 
-const compoundState = { mode: "text", query: "", threshold: "0.5", offset: 0, limit: 24 };
+const compoundState = { mode: "text", query: "", threshold: "0.5", offset: 0, limit: 24, filters: {}, sort: "" };
 
 const compoundModes = [
   ["text", "Name or ID", "heme, HEM, PRD_000001"],
@@ -172,6 +172,56 @@ const compoundModes = [
   ["smarts", "Substructure (SMARTS)", "[SX4](=O)(=O)[OH]"],
   ["similarity", "Similar (SMILES)", "CC(=O)Oc1ccccc1C(=O)O"],
 ];
+
+// The descriptors zchem computes at load (zmine_chem_descriptor): column,
+// label, unit, decimals, step for a filter, whether the filter list shows it
+// before "More", and what it means.
+const compoundProperties = [
+  ["mol_weight", "Molecular weight", "g/mol", 2, 10, true, "Average molecular weight, from standard atomic weights."],
+  ["exact_mass", "Monoisotopic mass", "Da", 4, 10, false, "Mass of the most abundant isotope of each atom."],
+  ["formal_charge", "Formal charge", "", 0, 1, false, "Sum of the formal charges of the atoms."],
+  ["heavy_atoms", "Heavy atoms", "", 0, 1, true, "Atoms other than hydrogen."],
+  ["heteroatoms", "Heteroatoms", "", 0, 1, false, "Atoms other than carbon and hydrogen."],
+  ["rings", "Rings", "", 0, 1, false, "Rings of the smallest set of smallest rings."],
+  ["aromatic_rings", "Aromatic rings", "", 0, 1, true, "Rings whose atoms are all aromatic."],
+  ["rotatable_bonds", "Rotatable bonds", "", 0, 1, true, "Single bonds outside rings between non-terminal heavy atoms (RDKit's strict definition)."],
+  ["h_bond_donors", "H-bond donors", "", 0, 1, true, "Hydrogen-bond donors as RDKit's NumHDonors counts them."],
+  ["h_bond_acceptors", "H-bond acceptors", "", 0, 1, true, "Hydrogen-bond acceptors as RDKit's NumHAcceptors counts them."],
+  ["lipinski_donors", "NH and OH", "", 0, 1, false, "Hydrogens on nitrogen and oxygen: the donors of Lipinski's rule of five."],
+  ["lipinski_acceptors", "N and O", "", 0, 1, false, "Nitrogen and oxygen atoms: the acceptors of Lipinski's rule of five."],
+  ["tpsa", "TPSA", "Å²", 2, 10, true, "Topological polar surface area of nitrogen and oxygen (Ertl)."],
+  ["logp", "logP", "", 2, 0.5, true, "Octanol–water partition coefficient, Crippen's atom contributions."],
+  ["molar_refractivity", "Molar refractivity", "", 2, 5, false, "Crippen's molar refractivity."],
+  ["fraction_csp3", "Fraction Csp³", "", 3, 0.05, false, "Share of the carbon atoms that are sp³."],
+  ["stereocenters", "Stereocenters", "", 0, 1, false, "Atoms that are stereocenters, assigned or not."],
+  ["unspecified_stereocenters", "Unassigned stereocenters", "", 0, 1, false, "Stereocenters whose configuration the definition leaves open."],
+  ["qed", "QED", "", 3, 0.05, true, "Quantitative estimate of drug-likeness, 0 to 1 (Bickerton et al., mean weights)."],
+  ["sa_score", "SA score", "", 2, 0.5, false, "Synthetic accessibility, 1 (easy) to 10 (hard) (Ertl and Schuffenhauer)."],
+  ["lipinski_violations", "Rule-of-five violations", "", 0, 1, true, "How many of molecular weight > 500, logP > 5, NH and OH > 5, and N and O > 10 hold."],
+];
+const compoundProperty = Object.fromEntries(compoundProperties.map((p) => [p[0], p]));
+
+// Common property windows, applied to the filters as a whole.
+const compoundPresets = [
+  ["Rule of five", "At most one of Lipinski's limits exceeded.", { lipinski_violations: { max: "1" } }],
+  ["Fragment-like", "The rule of three: weight ≤ 300, logP ≤ 3, ≤ 3 donors, ≤ 3 acceptors, ≤ 3 rotatable bonds.",
+    { mol_weight: { max: "300" }, logp: { max: "3" }, h_bond_donors: { max: "3" }, h_bond_acceptors: { max: "3" }, rotatable_bonds: { max: "3" } }],
+  ["Lead-like", "Weight 250 to 350, logP ≤ 3.5, ≤ 7 rotatable bonds.",
+    { mol_weight: { min: "250", max: "350" }, logp: { max: "3.5" }, rotatable_bonds: { max: "7" } }],
+];
+
+function propertyValue(name, value) {
+  if (value === null || value === undefined) return null;
+  const [, , unit, decimals] = compoundProperty[name];
+  const text = decimals ? Number(value).toFixed(decimals) : String(value);
+  return unit ? `${text} ${unit}` : text;
+}
+
+function activeFilters() {
+  return Object.entries(compoundState.filters)
+    .filter(([, f]) => (f.min ?? "").trim() !== "" || (f.max ?? "").trim() !== "")
+    .map(([name, f]) => ({ name, min: (f.min ?? "").trim() || null, max: (f.max ?? "").trim() || null }));
+}
 
 function structureUrl(id, highlight, kind) {
   let url = `/api/compounds/${encodeURIComponent(id)}/image.svg`;
@@ -189,6 +239,7 @@ function renderCompounds() {
   const structural = () => compoundState.mode !== "text";
   const resultsBox = h("div", {});
   const preview = h("div", { class: "preview" });
+  const filtersBox = h("div", { class: "facets compound-filters" });
   const form = h("form", { class: "panel", onsubmit: (e) => { e.preventDefault(); compoundState.offset = 0; run(); } });
 
   function drawForm() {
@@ -218,6 +269,41 @@ function renderCompounds() {
       preview);
   }
 
+  // One row per property: a minimum and a maximum. Typing waits a moment
+  // before searching again; a preset replaces every bound.
+  let filterTimer = null;
+  function filtersChanged() {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => { compoundState.offset = 0; run(); }, 400);
+  }
+  function drawFilters() {
+    const row = ([name, label, unit, , step, , meaning]) => {
+      const bound = (which) => h("input", {
+        type: "number", step: String(step), value: compoundState.filters[name]?.[which] ?? "",
+        placeholder: which, "aria-label": `${label}, ${which === "min" ? "at least" : "at most"}`,
+        oninput: (e) => { (compoundState.filters[name] ||= {})[which] = e.target.value; filtersChanged(); },
+      });
+      return h("div", { class: "prop-filter" },
+        h("span", { class: "prop-label", title: meaning }, label, unit ? h("span", { class: "muted small" }, ` ${unit}`) : null),
+        bound("min"), h("span", { class: "muted" }, "–"), bound("max"));
+    };
+    const active = activeFilters().length;
+    filtersBox.replaceChildren(
+      h("div", { class: "facet-panel" },
+        h("h3", {}, "Presets"),
+        h("div", { class: "prop-presets" }, compoundPresets.map(([label, meaning, filters]) =>
+          h("button", { type: "button", class: "tool-button", title: meaning,
+            onclick: () => { compoundState.filters = structuredClone(filters); drawFilters(); compoundState.offset = 0; run(); } }, label)))),
+      h("div", { class: "facet-panel" },
+        h("h3", {}, "Properties", active ? h("button", { type: "button", class: "link small clear-filters",
+          onclick: () => { compoundState.filters = {}; drawFilters(); compoundState.offset = 0; run(); } }, "Clear") : null),
+        compoundProperties.filter((p) => p[5]).map(row),
+        h("details", { open: activeFilters().some((f) => !compoundProperty[f.name][5]) },
+          h("summary", { class: "small" }, "More"),
+          compoundProperties.filter((p) => !p[5]).map(row)),
+        h("p", { class: "muted small" }, "Computed by zchem from each definition's atoms and bonds, as RDKit computes them.")));
+  }
+
   let previewTimer = null;
   function updatePreview() {
     clearTimeout(previewTimer);
@@ -231,21 +317,58 @@ function renderCompounds() {
     }, 300);
   }
 
+  let generation = 0;
   async function run() {
-    if (!compoundState.query.trim()) return;
+    const filters = activeFilters();
+    // Filters alone search every compound by name or ID.
+    if (!compoundState.query.trim() && !(compoundState.mode === "text" && filters.length)) {
+      drawEmpty();
+      return;
+    }
+    const mine = ++generation;
     resultsBox.replaceChildren(h("p", { class: "muted" }, "Searching…"));
     const body = {
       mode: compoundState.mode, query: compoundState.query,
       offset: compoundState.offset, limit: compoundState.limit,
     };
     if (compoundState.mode === "similarity") body.threshold = compoundState.threshold;
+    if (filters.length) body.filters = filters;
+    if (compoundState.sort) {
+      const [name, order] = compoundState.sort.split(":");
+      body.sort = { name, order };
+    }
     try {
       const started = performance.now();
       const data = await api("/api/compounds/search", body);
+      if (mine !== generation) return;
       resultsBox.replaceChildren(compoundResults(data, Math.round(performance.now() - started), run));
     } catch (error) {
+      if (mine !== generation) return;
       resultsBox.replaceChildren(h("p", { class: "error" }, error.message));
     }
+  }
+
+  function sortSelect() {
+    return h("select", {
+      "aria-label": "Sort by",
+      onchange: (e) => { compoundState.sort = e.target.value; compoundState.offset = 0; run(); },
+    },
+    h("option", { value: "", selected: !compoundState.sort }, compoundState.mode === "similarity" ? "Most similar" : "Best match"),
+    compoundProperties.flatMap(([name, label]) => ["asc", "desc"].map((order) =>
+      h("option", { value: `${name}:${order}`, selected: compoundState.sort === `${name}:${order}` },
+        `${label}, ${order === "asc" ? "lowest" : "highest"} first`))));
+  }
+
+  // The few properties a card shows, and the one sorted by.
+  function cardProperties(p) {
+    if (!p) return null;
+    const shown = ["mol_weight", "logp", "tpsa"];
+    const sorted = compoundState.sort.split(":")[0];
+    if (sorted && !shown.includes(sorted)) shown.push(sorted);
+    return h("div", { class: "card-props" }, shown.map((name) =>
+      h("span", { title: compoundProperty[name][6], class: name === sorted ? "sorted" : null },
+        h("span", { class: "muted" }, compoundProperty[name][1].replace("Molecular weight", "MW") + " "),
+        propertyValue(name, p[name]) ?? "—")));
   }
 
   function compoundResults(data, ms, rerun) {
@@ -255,9 +378,10 @@ function renderCompounds() {
     const kind = compoundState.mode === "smarts" ? "smarts" : "smiles";
     return h("div", {},
       h("div", { class: "pager" },
-        `${first}–${last} of ${data.total.toLocaleString()} compounds`,
+        `${first}–${last} of ${data.total.toLocaleString()} ${data.total === 1 ? "compound" : "compounds"}`,
         h("span", { class: "muted" }, ` (${ms} ms)`),
         h("span", { class: "spacer" }),
+        sortSelect(),
         h("button", { disabled: compoundState.offset === 0, onclick: () => { compoundState.offset = Math.max(0, compoundState.offset - compoundState.limit); rerun(); } }, "Previous"),
         h("button", { disabled: last >= data.total, onclick: () => { compoundState.offset += compoundState.limit; rerun(); } }, "Next")),
       h("div", { class: "cards" }, data.compounds.map((c) => h("div", { class: "card" },
@@ -269,23 +393,57 @@ function renderCompounds() {
         h("div", { class: "name", title: c.name || "" }, c.name || "—"),
         h("div", { class: "meta" },
           h("span", { class: "mono" }, c.formula || ""),
-          c.entries !== null && c.entries !== undefined ? h("span", {}, `${c.entries.toLocaleString()} entries`) : null)))));
+          c.entries !== null && c.entries !== undefined ? h("span", {}, `${c.entries.toLocaleString()} ${c.entries === 1 ? "entry" : "entries"}`) : null),
+        cardProperties(c.properties)))));
   }
 
-  drawForm();
-  updatePreview();
-  show(h("h1", {}, "Compounds"),
-    h("p", { class: "sub" }, "Chemical components and BIRD molecules",
-      help(`From the ${info.chem_schema} schema.` + (info.structure_search ? " Search by name or ID, or by structure as SMILES or SMARTS." : " Structure search needs the zchem extension in the database."))),
-    form, resultsBox);
-  if (compoundState.query.trim()) run();
-  else {
+  function drawEmpty() {
     resultsBox.replaceChildren(h("div", { class: "empty-help" },
-      h("p", { class: "muted" }, "Search by name or ID, or by structure written as SMILES or SMARTS. Try one:"),
+      h("p", { class: "muted" }, "Search by name or ID, or by structure written as SMILES or SMARTS, or set properties at the side. Try one:"),
       h("ul", {}, compoundModes.filter(([mode]) => mode === "text" || info.structure_search).map(([mode, label, example]) =>
         h("li", {}, h("button", { type: "button", class: "link", onclick: () => { compoundState.mode = mode; compoundState.query = example.split(",")[0].trim(); renderCompounds(); } },
           label), h("span", { class: "mono muted small" }, "  ", example))))));
   }
+
+  drawForm();
+  drawFilters();
+  updatePreview();
+  show(h("h1", {}, "Compounds"),
+    h("p", { class: "sub" }, "Chemical components and BIRD molecules",
+      help(`From the ${info.chem_schema} schema.` + (info.structure_search ? " Search by name or ID, or by structure as SMILES or SMARTS." : " Structure search needs the zchem extension in the database.") +
+        " The properties at the side narrow any search; set them with an empty query to search every compound.")),
+    form,
+    sidePanel(h("div", { class: "search-layout" }, filtersBox, resultsBox), "compound-filters", { width: 300, label: "the property filters" }));
+  run();
+}
+
+// The descriptors of each definition of a compound, one column each, in
+// groups; a row's label explains itself on hover.
+const compoundPropertyGroups = [
+  ["Size", ["mol_weight", "exact_mass", "heavy_atoms", "heteroatoms", "formal_charge"]],
+  ["Polarity", ["logp", "molar_refractivity", "tpsa", "h_bond_donors", "h_bond_acceptors", "lipinski_donors", "lipinski_acceptors"]],
+  ["Shape", ["rings", "aromatic_rings", "rotatable_bonds", "fraction_csp3", "stereocenters", "unspecified_stereocenters"]],
+  ["Drug-likeness", ["qed", "sa_score", "lipinski_violations"]],
+];
+
+function compoundPropertyTable(rows) {
+  if (!rows || !rows.length) return null;
+  const several = rows.length > 1;
+  return [
+    h("div", { class: "scroll" }, h("table", { class: "entry-table prop-table" },
+      several ? h("thead", {}, h("tr", {}, h("th", {}, "Property"), rows.map((r) => h("th", { class: "num mono" }, r.comp_id)))) : null,
+      h("tbody", {}, compoundPropertyGroups.map(([group, names]) => [
+        h("tr", { class: "prop-group" }, h("th", { colspan: String(rows.length + 1) }, group)),
+        names.map((name) => h("tr", {},
+          h("td", { title: compoundProperty[name][6] }, compoundProperty[name][1]),
+          rows.map((r) => {
+            const v = propertyValue(name, r[name]);
+            return h("td", { class: "num" }, v ?? h("span", { class: "null" }, "—"));
+          }))),
+      ])))),
+    h("p", { class: "muted small" }, "Computed by zchem from the atoms and bonds of the definition", several ? "s" : "",
+      ", as RDKit computes them; the formula is ", rows.map((r, i) => [i ? ", " : "", h("span", { class: "mono" }, r.formula)]), "."),
+  ];
 }
 
 // The release status codes of the Chemical Component Dictionary.
@@ -333,6 +491,7 @@ async function renderCompound(id) {
     section("SMILES",
       grid(data.smiles, [["Block", (r) => r.block_id], ["Canonical SMILES", (r) => present(r.canonical_smiles) ? h("span", { class: "mono" }, r.canonical_smiles) : null],
         ["Warnings", (r) => r.warnings], ["Error", (r) => r.error]])),
+    section("Properties", compoundPropertyTable(data.properties)),
     data.descriptors.length ? section("Descriptors",
       grid(data.descriptors, [["Component", (r) => r.comp_id], ["Type", (r) => r.type], ["Program", (r) => r.program],
         ["Descriptor", (r) => h("span", { class: "mono descriptor" }, r.descriptor)]])) : null,
