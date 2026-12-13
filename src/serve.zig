@@ -20,6 +20,7 @@ const entry_page = @import("serve/entry.zig");
 const sql_console = @import("serve/sql.zig");
 const compound = @import("serve/compound.zig");
 const depict = @import("serve/depict.zig");
+const picture = @import("serve/picture.zig");
 const structure = @import("serve/structure.zig");
 const ops = @import("serve/ops.zig");
 const job = @import("serve/job.zig");
@@ -46,6 +47,9 @@ pub const Options = struct {
     chem_schema: ?[]const u8 = null,
     /// With a mirror folder, the operations page can start a sync of it.
     sync: ?SyncOptions = null,
+    /// A folder to keep entry pictures in; without one each is drawn
+    /// whenever it is asked for.
+    picture_cache: ?[]const u8 = null,
 };
 
 pub const SyncOptions = struct {
@@ -82,6 +86,10 @@ const State = struct {
     /// Present with `--allow-sync`.
     job: ?*job.Job,
     server: *std.Io.net.Server,
+    /// Present with `--picture-cache`.
+    picture_cache: ?std.Io.Dir,
+    /// Pictures drawn at once, each holding a whole file in memory.
+    picture_slots: std.Io.Semaphore,
 };
 
 const Chem = struct {
@@ -155,6 +163,12 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
     var attributes: std.Io.Writer.Allocating = .init(arena);
     try search.writeAttributes(&attributes.writer, &metadata.selection);
 
+    const picture_cache: ?std.Io.Dir = if (options.picture_cache) |path| blk: {
+        try std.Io.Dir.cwd().createDirPath(io, path);
+        break :blk try std.Io.Dir.cwd().openDir(io, path, .{});
+    } else null;
+    defer if (picture_cache) |dir| dir.close(io);
+
     var server = try options.address.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);
 
@@ -171,6 +185,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .chem = chem,
         .job = if (sync_job) |*value| value else null,
         .server = &server,
+        .picture_cache = picture_cache,
+        .picture_slots = .{ .permits = @max(1, options.workers / 2) },
     };
 
     try ready.print("{f}\n", .{server.socket.address});
@@ -694,6 +710,13 @@ fn handleConnection(state: *State, stream: std.Io.net.Stream, conn: *?pg.Conn) !
             return err;
         };
     }
+    if (entryPictureId(target)) |id| {
+        if (method != .GET) return respond(&request, methodNotAllowed(arena));
+        return sendEntryPicture(state, arena, conn, &request, id, target) catch |err| {
+            logError(target, err);
+            return err;
+        };
+    }
     if (std.mem.eql(u8, target, "/api/sql")) {
         if (method != .POST) return respond(&request, methodNotAllowed(arena));
         return runSql(state, arena, conn, &request, body) catch |err| {
@@ -789,6 +812,96 @@ fn sendEntryFile(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, 
         _ = try reader.interface.streamRemaining(&body.writer);
     }
     try body.end();
+}
+
+/// The ID of `/api/entries/{id}/picture`, with or without a query.
+fn entryPictureId(target: []const u8) ?[]const u8 {
+    const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
+    const prefix = "/api/entries/";
+    const suffix = "/picture";
+    if (!std.mem.startsWith(u8, path, prefix) or !std.mem.endsWith(u8, path, suffix)) return null;
+    if (path.len <= prefix.len + suffix.len) return null;
+    const id = path[prefix.len .. path.len - suffix.len];
+    return if (isIdentifier(id)) id else null;
+}
+
+/// A PNG of the entry, drawn by zdepict from the file it was loaded from
+/// (`serve/picture.zig`); `size` is `thumb` (the default) or `large`. The
+/// ETag names the file as it is and the renderer, so that a browser asks
+/// again after a sync but downloads only what changed.
+fn sendEntryPicture(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request: *std.http.Server.Request, id: []const u8, target: []const u8) !void {
+    const query = if (std.mem.indexOfScalar(u8, target, '?')) |at| target[at + 1 ..] else "";
+    const size: picture.Size = if (try queryParam(arena, query, "size")) |text|
+        std.meta.stringToEnum(picture.Size, text) orelse
+            return respond(request, errorResponse(arena, .bad_request, "bad_size", "size is thumb or large", text))
+    else
+        .thumb;
+
+    const row = queryRow2(state, arena, conn_slot, "select source_path, pdbid from zmine_block_source where pdbid = zmine_pdbid($1::text)", id) catch |err|
+        return respond(request, queryFailure(arena, conn_slot, err, false));
+    const found = row orelse
+        return respond(request, errorResponse(arena, .not_found, "not_found", "the entry is not loaded, or its source file is not recorded", id));
+    const source = found[0];
+    // The stored ID, so that every spelling of one entry shares its pictures.
+    const pdbid = found[1];
+    if (!isIdentifier(pdbid)) return respond(request, errorResponse(arena, .not_found, "not_found", "the entry ID cannot name a picture", pdbid));
+
+    const stat = std.Io.Dir.cwd().statFile(state.io, source, .{}) catch
+        return respond(request, errorResponse(arena, .not_found, "file_gone", "the file the entry was loaded from cannot be opened", source));
+    if (stat.size > picture.max_source_bytes)
+        return respond(request, errorResponse(arena, .unprocessable_entity, "too_large", "the file is too large to draw here", source));
+    const picture_key = picture.key(source, stat.size, stat.mtime.nanoseconds, size);
+    const etag = try std.fmt.allocPrint(arena, "\"{x:0>16}\"", .{picture_key});
+    if (ifNoneMatch(request, etag)) return sendPng(request, etag, null);
+
+    var name_buffer: [64]u8 = undefined;
+    const name = picture.fileName(&name_buffer, size, picture_key);
+    if (state.picture_cache) |cache| {
+        if (picture.readCached(state.io, arena, cache, pdbid, name)) |png| return sendPng(request, etag, png);
+    }
+
+    state.picture_slots.waitUncancelable(state.io);
+    const drawing = blk: {
+        defer state.picture_slots.post(state.io);
+        const raw = std.Io.Dir.cwd().readFileAlloc(state.io, source, state.gpa, .limited(picture.max_source_bytes + 1)) catch
+            return respond(request, errorResponse(arena, .not_found, "file_gone", "the file the entry was loaded from cannot be read", source));
+        defer state.gpa.free(raw);
+        break :blk try picture.draw(state.gpa, arena, raw, size);
+    };
+    const png = switch (drawing) {
+        .failure => |message| return respond(request, errorResponse(arena, .unprocessable_entity, "cannot_draw", message, pdbid)),
+        .png => |bytes| bytes,
+    };
+    if (state.picture_cache) |cache| picture.writeCached(state.io, cache, pdbid, size, name, png) catch |err| logError("picture cache", err);
+    return sendPng(request, etag, png);
+}
+
+fn ifNoneMatch(request: *std.http.Server.Request, etag: []const u8) bool {
+    var headers = request.iterateHeaders();
+    while (headers.next()) |header| {
+        if (!std.ascii.eqlIgnoreCase(header.name, "if-none-match")) continue;
+        var tags = std.mem.splitScalar(u8, header.value, ',');
+        while (tags.next()) |tag| {
+            const trimmed = std.mem.trim(u8, tag, " \t");
+            if (std.mem.eql(u8, trimmed, etag) or std.mem.eql(u8, trimmed, "*")) return true;
+        }
+    }
+    return false;
+}
+
+/// A picture, or with no bytes `304 Not Modified`. `no-cache` lets the
+/// browser keep it but has it ask, with the ETag, before each use.
+fn sendPng(request: *std.http.Server.Request, etag: []const u8, png: ?[]const u8) !void {
+    try request.respond(png orelse "", .{
+        .status = if (png == null) .not_modified else .ok,
+        .keep_alive = false,
+        .extra_headers = &.{
+            .{ .name = "content-type", .value = "image/png" },
+            .{ .name = "cache-control", .value = "no-cache" },
+            .{ .name = "etag", .value = etag },
+            .{ .name = "x-content-type-options", .value = "nosniff" },
+        },
+    });
 }
 
 /// Run one statement of the SQL console in a read-only transaction that is
@@ -1307,6 +1420,18 @@ fn compoundQuery(state: *State, arena: std.mem.Allocator, conn: *?pg.Conn, sql: 
 }
 
 /// The SMILES of a compound, or null when it has none or does not exist.
+/// The first row's two text columns, both not null; null when no row.
+fn queryRow2(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sql: []const u8, id: []const u8) !?[2][]const u8 {
+    if (conn_slot.* == null) conn_slot.* = try openConnection(state.gpa, state.options);
+    const conn = &conn_slot.*.?;
+    var result = try conn.queryText(sql, &.{id});
+    defer result.deinit();
+    const row = (try result.next()) orelse return null;
+    const owned: [2][]const u8 = .{ try arena.dupe(u8, try row.get([]const u8, 0)), try arena.dupe(u8, try row.get([]const u8, 1)) };
+    try result.drain();
+    return owned;
+}
+
 fn querySmiles(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sql: []const u8, id: []const u8) !?[]const u8 {
     if (conn_slot.* == null) conn_slot.* = try openConnection(state.gpa, state.options);
     const conn = &conn_slot.*.?;
@@ -1546,6 +1671,7 @@ test {
     _ = sql_console;
     _ = compound;
     _ = depict;
+    _ = picture;
     _ = structure;
     _ = ops;
     _ = job;

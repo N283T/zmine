@@ -17,12 +17,14 @@ psql -c "grant select on all tables in schema pdb, chem to zmine_reader"
 # Entries in pdb, the chemistry reference data in chem, the mirror sync
 # allowed as a role that may write; open http://127.0.0.1:8080/.
 PGUSER=zmine_reader zmine serve --schema pdb --chem-schema chem \
-    --allow-sync /path/to/mirror --sync-user zmine_writer
+    --allow-sync /path/to/mirror --sync-user zmine_writer \
+    --picture-cache /path/to/pictures
 ```
 
 `--listen 0.0.0.0:8080` serves the lab network. Without `--chem-schema` the
 compound pages are hidden, and without `--allow-sync` the operations page
-only reads.
+only reads. Without `--picture-cache` the entry pictures are drawn again
+whenever a browser does not have them.
 
 This is goal 4 of the project. It waited until the database layer was
 settled; schema version 26 is the starting point.
@@ -712,6 +714,39 @@ entry page loads Mol* (5 MB) only when "Show 3D structure" is pressed, and
 disposes of the viewer when the page changes. Updating it is copying a
 newer bundle; no Node toolchain is needed to build zmine.
 
+## Entry pictures
+
+Search results and the entry page show a picture of each entry, drawn in
+the server by [zdepict](https://github.com/N283T/zdepict), a Zig library
+of the same family, from the file the entry was loaded from:
+`GET /api/entries/{pdbid}/picture?size=thumb` (320 x 240, the default) or
+`size=large` (960 x 720), a PNG with a transparent background, so that it
+sits on the light and the dark theme alike.
+
+- **What is drawn.** The first biological assembly, where the file has
+  one, else the deposited coordinates, in zdepict's automatic style and
+  look (a cartoon for polymers). zdepict draws the same bytes from the same
+  file, so a picture needs no other name than the file and how it is drawn.
+- **When.** A picture is drawn when it is first asked for, not at load:
+  most entries are never looked at, and pictures of all of them would take
+  about 7 GB. A thumbnail takes 0.05 to 0.3 s on an M2 Max (ReleaseFast);
+  the largest entries, such as the 2.4-million-atom 3J3Q, about 3 s.
+  At most half the workers draw at once, since each holds a whole file in
+  memory, and a file larger than 512 MiB as stored is not drawn (422
+  `too_large`). A file zdepict cannot read answers 422 `cannot_draw`; the
+  page then shows an empty frame.
+- **Keeping them.** With `--picture-cache DIR` the server keeps each
+  picture in `DIR/{pdbid}/{size}-{key}.png`, where the key is a hash of the
+  source path, its size and modification time, the size, and the renderer
+  (`picture.renderer`, the pinned zdepict commit and a version of the
+  options). A sync that replaces the file, or a new zdepict, gives a new
+  key; the older picture of that size is deleted when the new one is
+  written. The folder can be emptied at any time.
+- **In the browser.** The key is also the ETag, sent with
+  `Cache-Control: no-cache`, so a browser keeps the picture and asks
+  before each use, and the server answers `304` without drawing or reading
+  the cache.
+
 ## HTTP API
 
 JSON throughout, deterministic field order, errors as
@@ -732,6 +767,7 @@ later phase are not implemented.
 | `GET /api/entries/{pdbid}` | the entry page's data (see "Entry page"), overview, summaries, provenance, warning count, and the categories with rows |
 | `GET /api/entries/{pdbid}/categories/{name}?limit=N` | one category's rows for the entry, key columns first, at most `N` (default 1,000, at most 100,000) |
 | `GET /api/entries/{pdbid}/file` | the source file, gzip as stored with `Content-Encoding` |
+| `GET /api/entries/{pdbid}/picture?size=` | a PNG of the entry, `thumb` or `large` (see "Entry pictures") |
 | `POST /api/sql` | run one read-only statement (see "SQL console") |
 | `GET /api/sql/catalog` | the schemas, tables, views, columns, and keys the console can read |
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |

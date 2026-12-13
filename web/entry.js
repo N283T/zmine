@@ -76,6 +76,23 @@ function viewerBox(entry) {
   return box;
 }
 
+// ---- Pictures ----------------------------------------------------------------
+
+// A picture of the entry drawn by zdepict in the server, from the file it
+// was loaded from (GET /api/entries/{id}/picture). One that cannot be drawn
+// leaves an empty frame of the same size, so that lists keep their shape.
+function entryPicture(id, size, cls) {
+  const img = h("img", {
+    class: `entry-picture ${cls || ""}`.trim(),
+    src: `/api/entries/${encodeURIComponent(id)}/picture?size=${size}`,
+    alt: `Structure of ${id.toUpperCase()}`,
+    loading: "lazy",
+    decoding: "async",
+  });
+  img.addEventListener("error", () => img.replaceWith(h("div", { class: `entry-picture missing ${cls || ""}`.trim(), title: "No picture" })), { once: true });
+  return img;
+}
+
 // ---- Formatting ------------------------------------------------------------
 
 function present(v) {
@@ -291,7 +308,9 @@ function entryHeader(e, c) {
         ["Funding", shortList(unique(funding), 2)],
       ]),
       entryActions(e)),
-    h("aside", { class: "entry-side" }, snapshot(e), validationSlider(e)));
+    h("aside", { class: "entry-side" },
+      e.source && e.source.source_path ? entryPicture(e.pdbid, "large", "large") : null,
+      snapshot(e), validationSlider(e)));
 }
 
 // A list that shows its first `limit` items and the rest on a click. With a

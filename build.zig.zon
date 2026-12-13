@@ -5,8 +5,12 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zchem = .{
-            .url = "git+https://github.com/N283T/zchem#e69dc41b29965fd7653271852a19614126d36ce2",
-            .hash = "zchem-0.2.0-QmKyItUWxABeumBgqc79iEuELv-qxIZxODDTND8ipJuN",
+            .url = "git+https://github.com/N283T/zchem#570c9ceeb80938d2a703f2d831080af2ce1cb532",
+            .hash = "zchem-0.2.0-QmKyItWxyADeukKgX-9fhrv9w_0nHPKSlnRicLuqin4x",
+        },
+        .zdepict = .{
+            .url = "git+https://github.com/N283T/zdepict#792871aebf1866f35c3f951704f6273925c02e8a",
+            .hash = "zdepict-0.3.0-8jJw7D2WHAAqxeZBv_pFsYz5WIiBu8IZHeQZnrHeG5da",
         },
     },
     .paths = .{

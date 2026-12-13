@@ -280,7 +280,13 @@ details.advanced > summary { font-size: 0.875rem; }
 .facet-panel details > summary { margin: 2px 6px; }
 .results-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
 .results-head .spacer { flex: 1; }
-.result-card { border-bottom: 1px solid var(--line); padding: 10px 0 12px; display: flex; flex-direction: column; gap: 4px; }
+.result-card { border-bottom: 1px solid var(--line); padding: 10px 0 12px; display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 14px; align-items: start; }
+.result-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.result-picture { display: block; }
+.entry-picture { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+.entry-picture.missing { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7px); opacity: 0.5; }
+.entry-picture.large { border: 1px solid var(--line); }
+@media (max-width: 640px) { .result-card { grid-template-columns: 88px minmax(0, 1fr); gap: 10px; } }
 .result-id { display: flex; gap: 10px; align-items: center; font-size: 1rem; font-weight: 700; }
 .result-title { font-weight: 600; color: var(--text); }
 .result-card .facts { margin-top: 2px; font-size: 0.875rem; }

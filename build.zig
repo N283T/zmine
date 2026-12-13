@@ -14,6 +14,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const zchem_mod = b.dependency("zchem", dependency_options).module("zchem");
+    // Pictures of entries for `zmine serve`.
+    const zdepict_mod = b.dependency("zdepict", dependency_options).module("zdepict");
     addZchemPgExtension(b, target);
     const large_cif_mod = b.createModule(.{
         .root_source_file = b.path("tools/generate_large_cif.zig"),
@@ -52,6 +54,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "pg", .module = pg_mod },
                 .{ .name = "web", .module = web_mod },
                 .{ .name = "zchem", .module = zchem_mod },
+                .{ .name = "zdepict", .module = zdepict_mod },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),
