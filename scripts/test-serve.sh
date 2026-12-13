@@ -51,7 +51,7 @@ cp tests/fixtures/pdb/1crn.cif.gz "$mirror/cr/"
 cp tests/fixtures/pdb/1ubq.cif.gz "$mirror/ub/"
 
 PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 --chem-schema "$chem" \
-    --allow-sync "$mirror" --sync-user "$PGUSER" \
+    --allow-sync "$mirror" --sync-user "$PGUSER" --picture-cache "$work/pictures" \
     >"$work/stdout.txt" 2>"$work/stderr.txt" &
 server_pid=$!
 for _ in $(seq 100); do
@@ -474,10 +474,27 @@ grep -qi '^content-encoding' "$work/headers" && fail
 gzip -dc tests/fixtures/pdb/5pti.cif.gz | cmp -s - "$work/plain" || fail
 [[ $(get /settings.js) == 200 ]] || fail
 [[ $(get /api/entries/9xyz/file) == 404 ]] || fail
+
+# Pictures: drawn once, kept in the cache under the stored ID, and not sent
+# again to a browser that has the same one.
+[[ $(curl -sS -o "$work/thumb.png" -D "$work/headers" -w '%{http_code} %{content_type}' "$base/api/entries/5PTI/picture") == '200 image/png' ]] || fail
+head -c 8 "$work/thumb.png" | cmp -s - <(printf '\x89PNG\r\n\x1a\n') || fail
+etag=$(grep -i '^etag:' "$work/headers" | tr -d '\r' | cut -d' ' -f2)
+[[ $etag =~ ^\"[0-9a-f]{16}\"$ ]] || fail
+ls "$work/pictures/5pti/"thumb-*.png >/dev/null || fail
+[[ $(curl -sS -o "$work/again.png" -w '%{http_code}' "$base/api/entries/5pti/picture?size=thumb") == 200 ]] || fail
+cmp -s "$work/thumb.png" "$work/again.png" || fail
+[[ $(curl -sS -o /dev/null -w '%{http_code}' -H "if-none-match: $etag" "$base/api/entries/5pti/picture") == 304 ]] || fail
+[[ $(get '/api/entries/5pti/picture?size=large') == 200 ]] || fail
+[[ $(ls "$work/pictures/5pti" | wc -l | tr -d ' ') == 2 ]] || fail
+[[ $(get '/api/entries/5pti/picture?size=huge') == 400 ]] || fail
+[[ $(get /api/entries/9xyz/picture) == 404 ]] || fail
 # After the sync, 1crn was loaded from the mirror; once that file is gone
 # there is nothing to send.
 rm "$mirror/cr/1crn.cif.gz"
 [[ $(get /api/entries/1crn/file) == 404 ]] || fail
+has '"code":"file_gone"'
+[[ $(get /api/entries/1crn/picture) == 404 ]] || fail
 has '"code":"file_gone"'
 # The vendored Mol*, which a browser may keep.
 [[ $(curl -sS -o "$work/molstar.js" -D "$work/headers" -w '%{http_code}' "$base/vendor/molstar-5.13.1/molstar.js") == 200 ]] || fail

@@ -863,6 +863,8 @@ function resultCard(e, state) {
   const resolution = present(e["zmine.resolution"]) ? `${Number(e["zmine.resolution"]).toFixed(2)} Å` : null;
   const href = "#/entry/" + encodeURIComponent(id);
   return h("article", { class: "result-card" },
+    h("a", { href, class: "result-picture", tabindex: "-1", "aria-hidden": "true" }, entryPicture(id, "thumb")),
+    h("div", { class: "result-body" },
     h("div", { class: "result-id" }, selectBox(id), h("a", { href, class: "mono" }, id.toUpperCase()),
       present(e["struct_keywords.pdbx_keywords"]) ? h("span", { class: "tag" }, titleCase(e["struct_keywords.pdbx_keywords"])) : null),
     h("a", { href, class: "result-title" }, e["struct.title"] || "(no title)"),
@@ -878,7 +880,7 @@ function resultCard(e, state) {
       shownSearched.map((c) => [h("dt", { title: c }, attributeLabel(c)), h("dd", {}, cellValue(c, e[c]))]),
       searched.length > shownSearched.length
         ? [h("dt", {}, ""), h("dd", { class: "muted small" }, `+${searched.length - shownSearched.length} more searched attributes; see the Table view`)]
-        : null) : null);
+        : null) : null));
 }
 
 // Values the archive writes in capitals, shown in the usual spelling.

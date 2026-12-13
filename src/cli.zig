@@ -83,6 +83,8 @@ pub const ServeRequest = struct {
     allow_sync: ?[]const u8 = null,
     /// The role that sync connects as.
     sync_user: ?[]const u8 = null,
+    /// The folder entry pictures are kept in.
+    picture_cache: ?[]const u8 = null,
 };
 
 pub const max_serve_rows: u32 = 1_000_000;
@@ -525,7 +527,7 @@ fn parseServe(args: []const []const u8) ParseResult {
         const valued = std.mem.eql(u8, argument, "--listen") or std.mem.eql(u8, argument, "--jobs") or
             std.mem.eql(u8, argument, "--schema") or std.mem.eql(u8, argument, "--max-rows") or
             std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
-            std.mem.eql(u8, argument, "--sync-user");
+            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache");
         if (!valued) {
             if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
             return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
@@ -551,12 +553,14 @@ fn parseServe(args: []const []const u8) ParseResult {
             if (rows == 0 or rows > max_serve_rows) return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
             request.max_rows = rows;
         } else if (std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
-            std.mem.eql(u8, argument, "--sync-user"))
+            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache"))
         {
             const field = if (std.mem.eql(u8, argument, "--chem-schema"))
                 &request.chem_schema
             else if (std.mem.eql(u8, argument, "--allow-sync"))
                 &request.allow_sync
+            else if (std.mem.eql(u8, argument, "--picture-cache"))
+                &request.picture_cache
             else
                 &request.sync_user;
             if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
@@ -594,6 +598,8 @@ test "argument parser accepts serve" {
     try std.testing.expectEqualStrings("writer", syncing.sync_user.?);
     try std.testing.expectEqual(.sync_user_requires_allow_sync, parse(&.{ "serve", "--sync-user", "writer" }).failure.kind);
     try std.testing.expectEqual(@as(u32, 500), parse(&.{ "serve", "--max-rows", "500" }).command.serve.max_rows);
+    try std.testing.expectEqualStrings("/cache", parse(&.{ "serve", "--picture-cache", "/cache" }).command.serve.picture_cache.?);
+    try std.testing.expectEqual(.duplicate_option, parse(&.{ "serve", "--picture-cache", "a", "--picture-cache", "b" }).failure.kind);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "0" }).failure.kind);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "1000001" }).failure.kind);
 }

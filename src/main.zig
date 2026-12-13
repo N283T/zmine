@@ -34,6 +34,7 @@ const usage =
     \\      [--allow-many-removals]
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
     \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]]
+    \\      [--picture-cache DIR]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -67,7 +68,8 @@ const usage =
     \\                   --jobs requests at a time, each with its own connection;
     \\                   --max-rows caps a SQL console result (default 10000);
     \\                   --chem-schema adds compound search over a chem schema;
-    \\                   --allow-sync lets the operations page sync DIR, as ROLE
+    \\                   --allow-sync lets the operations page sync DIR, as ROLE;
+    \\                   --picture-cache keeps entry pictures in DIR
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -178,6 +180,7 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         .max_rows = request.max_rows,
         .chem_schema = request.chem_schema,
         .sync = if (sync_root) |root| .{ .root = root, .user = request.sync_user, .environ = init.environ_map } else null,
+        .picture_cache = request.picture_cache,
     }, &stdout.interface) catch |err| {
         if (err == error.NotChemSchema) {
             var buffer: [512]u8 = undefined;

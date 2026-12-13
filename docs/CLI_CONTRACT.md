@@ -19,7 +19,7 @@ zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
-zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]]
+zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]] [--picture-cache DIR]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -213,7 +213,10 @@ resolved. Every connection's transactions are read only and stopped after
 of a SQL console result shown as JSON. `--chem-schema NAME` adds the
 compound pages over a chem schema, which must be a zmine chem layout of the
 current version. `--allow-sync DIR` lets the operations page start `zmine
-sync DIR` of the schema, as `--sync-user ROLE` when given. The pages and the API are described in [`GUI.md`](GUI.md).
+sync DIR` of the schema, as `--sync-user ROLE` when given.
+`--picture-cache DIR` keeps the entry pictures the server draws in `DIR`,
+creating it, so that each is drawn once; without it each is drawn when it
+is asked for. The pages and the API are described in [`GUI.md`](GUI.md).
 The exit code is 2 for an invalid or occupied address and 5 when the
 schema cannot be served.
 
