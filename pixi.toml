@@ -6,6 +6,7 @@ platforms = ["osx-arm64", "linux-64"]
 [dependencies]
 zig = "==0.17.1"
 postgresql = ">=18,<19"
+rsync = ">=3.4.2,<4"
 
 [tasks]
 build = "zig build"

@@ -126,11 +126,18 @@ pub const Stats = struct {
 
 pub fn parseStats(text: []const u8) Stats {
     var stats: Stats = .{};
+    // macOS's own rsync, openrsync, writes `Number of files transferred:`
+    // and no created or deleted counts; rsync 3 writes both lines.
+    var any_files: ?u64 = null;
+    var regular = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \r\t");
-        if (std.mem.startsWith(u8, line, "Number of regular files transferred:")) {
+        if (std.mem.startsWith(u8, line, "Number of files transferred:")) {
+            any_files = firstNumber(line);
+        } else if (std.mem.startsWith(u8, line, "Number of regular files transferred:")) {
             stats.files = firstNumber(line);
+            regular = true;
         } else if (std.mem.startsWith(u8, line, "Number of created files:")) {
             stats.created = regularOrFirst(line);
         } else if (std.mem.startsWith(u8, line, "Number of deleted files:")) {
@@ -139,6 +146,9 @@ pub fn parseStats(text: []const u8) Stats {
             stats.bytes = firstNumber(line);
         }
     }
+    if (!regular) if (any_files) |count| {
+        stats.files = count;
+    };
     return stats;
 }
 
@@ -314,6 +324,14 @@ test "the figures come from rsync's summary" {
     try testing.expectEqual(@as(u64, 61), stats.deleted);
     try testing.expectEqual(@as(u64, 19_805_086_709), stats.bytes);
     try testing.expectEqual(@as(u64, 0), parseStats("Number of deleted files: 0").deleted);
+    // openrsync, macOS's rsync: files and bytes, no created or deleted.
+    const open = parseStats(
+        \\Number of files: 5
+        \\Number of files transferred: 2
+        \\Total file size: 44495 B
+        \\Total transferred file size: 44495 B
+    );
+    try testing.expectEqual(Stats{ .files = 2, .created = 0, .deleted = 0, .bytes = 44495 }, open);
 }
 
 test "a missing rsync is said, not raised" {

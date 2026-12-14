@@ -264,6 +264,13 @@ options come after zmine's own, so they can add to them: `--bwlimit=20m`
 to leave bandwidth for others, `-z` to compress, `--checksum` to have rsync
 compare contents (slow), `--contimeout=60`.
 
+rsync 3 is expected. macOS ships openrsync as `/usr/bin/rsync`, which
+fetches the same files, but its `--stats` gives no counts of new and
+deleted files: with it the report and `zmine_sync_run` count every fetched
+file as changed and none as deleted. `--rsync PATH` picks another rsync
+(Nix, Homebrew, or conda-forge's `rsync`, which the Pixi environment
+has).
+
 When the schema loads the validation reports (`pdbx_vrpt_*` categories) and
 `--validation DIR` is given, the reports are fetched into that folder too,
 `*_validation.cif.gz` only: the sites keep a PDF, XML, images, and map
