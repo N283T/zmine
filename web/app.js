@@ -235,6 +235,19 @@ function structureImage(src, alt, large) {
   return img;
 }
 
+// A compound in 3D, drawn by zdepict in the server from its coordinates
+// (GET /api/compounds/{id}/picture); nothing when it has none.
+function compoundPicture3d(id) {
+  const make = () => {
+    const img = h("img", { class: "compound-3d", src: `/api/compounds/${encodeURIComponent(id)}/picture`, alt: `${id} in 3D`, loading: "lazy" });
+    img.addEventListener("error", () => img.closest(".compound-picture")?.remove(), { once: true });
+    return img;
+  };
+  return h("figure", { class: "panel compound-picture" },
+    zoomable(make, `${id} in 3D`),
+    h("figcaption", { class: "muted small" }, "3D (ideal coordinates)"));
+}
+
 function renderCompounds() {
   const structural = () => compoundState.mode !== "text";
   const resultsBox = h("div", {});
@@ -498,17 +511,6 @@ async function renderCompound(id) {
   show(
     h("header", { class: "entry-head compound-page" },
       h("div", {},
-        h("div", { class: "entry-actions" },
-          data.entries_known && data.entry_count
-            ? h("button", { type: "button", class: "tool-button", onclick: () => findEntriesWith(entryAttribute, c.compound_id) },
-              icon("search", 16), `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"}`)
-            : null,
-          smiles ? h("button", { type: "button", class: "tool-button", onclick: () => copyText(smiles, "the SMILES") }, icon("copy", 16), "SMILES") : null,
-          info.structure_files ? structureDownload(c.compound_id) : null,
-          c.source === "prd" ? null : h("span", { class: "elsewhere" },
-            h("span", { class: "muted small" }, "Also at"),
-            external(`https://www.rcsb.org/ligand/${encodeURIComponent(c.compound_id)}`, "RCSB PDB"),
-            external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe"))),
         h("div", { class: "entry-id" }, h("span", { class: "mono" }, c.compound_id), h("span", { class: "tag" }, c.source.toUpperCase())),
         h("h1", { class: "entry-title" }, c.name || ""),
         facts([
@@ -519,9 +521,24 @@ async function renderCompound(id) {
           ["Released", cc.pdbx_initial_date],
           ["Modified", cc.pdbx_modified_date],
           ["Definitions", c.comp_ids.length > 1 || c.comp_ids[0] !== c.compound_id ? c.comp_ids.join(", ") : null],
-        ])),
-      h("aside", { class: "entry-side" },
-        c.canonical_smiles ? h("div", { class: "panel compound-picture" }, structureImage(structureUrl(c.compound_id), c.compound_id, true)) : null)),
+        ]),
+        h("div", { class: "entry-actions" },
+          data.entries_known && data.entry_count
+            ? h("button", { type: "button", class: "tool-button", onclick: () => findEntriesWith(entryAttribute, c.compound_id) },
+              icon("search", 16), `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"}`)
+            : null,
+          smiles ? h("button", { type: "button", class: "tool-button", onclick: () => copyText(smiles, "the SMILES") }, icon("copy", 16), "SMILES") : null,
+          info.structure_files ? structureDownload(c.compound_id) : null,
+          c.source === "prd" ? null : h("details", { class: "menu open-in" },
+            h("summary", { title: "The compound at another PDB site" }, icon("open"), "Open in"),
+            h("div", { class: "menu-panel" },
+              external(`https://www.rcsb.org/ligand/${encodeURIComponent(c.compound_id)}`, "RCSB PDB"),
+              external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe"))))),
+      h("aside", { class: "compound-pictures" },
+        c.canonical_smiles ? h("figure", { class: "panel compound-picture" },
+          zoomable(() => structureImage(structureUrl(c.compound_id), `${c.compound_id} in 2D`, true), `${c.compound_id} in 2D`),
+          h("figcaption", { class: "muted small" }, "2D")) : null,
+        info.structure_files ? compoundPicture3d(c.compound_id) : null)),
     section("SMILES",
       grid(data.smiles, [["Block", (r) => r.block_id], ["Canonical SMILES", (r) => present(r.canonical_smiles) ? h("span", { class: "mono" }, r.canonical_smiles) : null],
         ["Warnings", (r) => r.warnings], ["Error", (r) => r.error]])),

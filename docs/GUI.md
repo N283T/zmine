@@ -55,7 +55,7 @@ Decided with the owner on 2026-11-29:
 7. **3D view.** The entry page embeds a viewer and shows the file the entry
    was loaded from. Since 2026-12-14 it is zdepict's viewer, not Mol*
    (see "Structure files"): zmine runs on the lab's own machines, analysis
-   is done by opening the file in ChimeraX or PyMOL (Path, Open in), and a
+   is done by opening the file in ChimeraX or PyMOL (Path), and a
    5 MB foreign viewer did not fit ZBioKit's standalone tools.
 
 Decided with the owner on 2026-12-01, after trying the first version:
@@ -179,10 +179,12 @@ A header and six tabs, after RCSB PDB's structure page:
   enlarged over the page on a click; to its right the PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
   release dates, deposition authors (the first twelve, the rest on a
-  click), and funding, one organization to a line; above them, at the top
-  right, a row of buttons to download the mmCIF file, copy its path, and
-  copy a viewer command, with the entry at RCSB PDB, PDBj, and PDBe at its
-  end. Values the PDB writes
+  click), and funding, one organization to a line; under them a row of
+  buttons to download the mmCIF file, copy its path, and an **Open in**
+  menu: the file in zmine's mmCIF viewer or in zdepict's 3D viewer, each in
+  a window of its own, or the entry at RCSB PDB, PDBj, or PDBe. (Copying a
+  command for an external viewer was dropped on 2026-12-14: a browser
+  cannot start a program, and the path is all such a command needs.) Values the PDB writes
   as all-capital terms ("SUBTOMOGRAM AVERAGING") are shown in title case
   here and in the Experiment tab; names such as microscopes are not.
   Below both, side by side, the experimental
@@ -488,19 +490,12 @@ viewer's own, kept in the browser (`localStorage`, decided with the owner on
   for a saved search, and export to and import from a JSON file, the way to
   keep them or pass them to a colleague. Importing adds to what is there.
 
-### Settings and external viewers
+### Settings
 
 `#/settings` keeps the viewer's display defaults (results as cards or a
-table, the sort, entries per page, the text size) and external viewers in
-the browser; the
-Library export carries them along. A browser cannot start a program, so a
-viewer is a command template that the entry page's **Open in** menu fills
-in and copies, to paste into a terminal or the viewer's own command line
-(decided with the owner on 2026-12-01). `{path}` is the entry's file on the
-server, for sites where the server's disks are shared; `{url}` is the file
-from `zmine serve` over HTTP, which PyMOL's `load` and ChimeraX's `open`
-read; `{id}` and `{ID}` are the PDB ID. The presets cover PyMOL and
-ChimeraX both ways. Because a viewer's HTTP client does not ask for gzip,
+table, the sort, entries per page, the text size) in the browser; the
+Library export carries them along. Because PyMOL's and ChimeraX's HTTP
+clients do not ask for gzip,
 `/api/entries/{pdbid}/file` sends a gzip file decompressed to a client
 whose `Accept-Encoding` lacks gzip.
 
@@ -671,8 +666,12 @@ the rule of five (at most one violation), fragment-like (the rule of
 three), and lead-like. Changing a bound searches again after a pause; the
 sort is chosen above the cards. A compound page is laid out like an
 entry's: ID, name, and facts (formula, weight, type, release status in
-words) beside the drawing, buttons to search the entries that contain it
-and copy its SMILES, links to the component at RCSB PDB and PDBe, then
+words) beside two pictures, the 2D drawing and the compound in 3D drawn by
+zdepict from its ideal coordinates (`GET /api/compounds/{id}/picture`,
+from the SDF the download writes, model coordinates where the ideal ones
+are incomplete; either is enlarged on a click); under the facts, buttons
+to search the entries that contain it and copy its SMILES, the structure
+download, and an Open in menu with the component at RCSB PDB and PDBe; then
 the SMILES, the zchem descriptors grouped as size, polarity, shape, and
 drug-likeness (one column per definition when there are several), the
 dictionary's descriptors, and the entries. Its entry search is
@@ -795,6 +794,7 @@ later phase are not implemented.
 | `POST /api/compounds/search` | compound search (see "Compound structure search") |
 | `GET /api/compounds/{id}` | one compound, its definitions, their properties and descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
+| `GET /api/compounds/{id}/picture` | the compound in 3D as a PNG, drawn by zdepict |
 | `GET /api/compounds/{id}/structure` | a structure file: `format`, `coordinates`, `hydrogens` |
 | `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
 | `GET /api/runs?offset=&limit=`, `GET /api/runs/{id}` | load runs, newest first, and one run |
