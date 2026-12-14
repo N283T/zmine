@@ -20,6 +20,7 @@ zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--validation DIR] [--keep-removed] [--allow-many-removals] [--compare LIST | --reload-all] [--fetch SOURCE [--fetch-validation SOURCE] [--rsync PATH] [--rsync-arg ARG]...]
 zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]] [--picture-cache DIR]
+zmine mcp [--schema NAME] [--chem-schema NAME] [--max-rows N] [--max-output-bytes N]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -224,6 +225,20 @@ creating it, so that each is drawn once; without it each is drawn when it
 is asked for. The pages and the API are described in [`GUI.md`](GUI.md).
 The exit code is 2 for an invalid or occupied address and 5 when the
 schema cannot be served.
+
+## MCP
+
+`mcp` answers Model Context Protocol messages, one JSON-RPC message per
+line, on standard input and output until standard input ends, over one
+entry schema (`--schema NAME` or the connection's current schema) and
+optionally a chem schema (`--chem-schema NAME`), checked as `serve` checks
+them. Its tools are read-only routes of `serve` and its SQL console.
+`--max-rows N` (1 to 100,000, default 1,000) caps a `run_sql` answer and
+`--max-output-bytes N` (1,000 to 10,000,000, default 100,000) any answer.
+Standard output carries protocol messages only; a warning that the role may
+write, and failures, go to standard error. The exit code is 0 when standard
+input ends, 2 for invalid options, and 5 when the schema cannot be served.
+The tools are described in [`MCP.md`](MCP.md).
 
 ## Survey
 

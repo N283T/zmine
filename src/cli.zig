@@ -108,6 +108,20 @@ pub const ServeRequest = struct {
 
 pub const max_serve_rows: u32 = 1_000_000;
 
+/// `mcp`.
+pub const McpRequest = struct {
+    schema: ?[]const u8 = null,
+    chem_schema: ?[]const u8 = null,
+    /// The most rows `run_sql` may return.
+    max_rows: u32 = 1000,
+    /// The most bytes of one tool answer.
+    max_output_bytes: usize = 100_000,
+};
+
+pub const max_mcp_rows: u32 = 100_000;
+pub const min_mcp_output_bytes: usize = 1000;
+pub const max_mcp_output_bytes: usize = 10_000_000;
+
 pub const default_serve_address = "127.0.0.1:8080";
 
 pub const Command = union(enum) {
@@ -120,6 +134,7 @@ pub const Command = union(enum) {
     survey: SurveyRequest,
     sync: SyncRequest,
     serve: ServeRequest,
+    mcp: McpRequest,
 };
 
 pub const ArgumentFailure = struct {
@@ -144,6 +159,7 @@ pub const ArgumentFailure = struct {
         survey_requires_manifest,
         invalid_listen_address,
         invalid_max_rows,
+        invalid_max_output_bytes,
         sync_user_requires_allow_sync,
         sync_fetch_requires_allow_sync,
         invalid_fetch_source,
@@ -226,6 +242,7 @@ pub fn parse(args: []const []const u8) ParseResult {
     }
     if (std.mem.eql(u8, first, "sync")) return parseSync(args[1..]);
     if (std.mem.eql(u8, first, "serve")) return parseServe(args[1..]);
+    if (std.mem.eql(u8, first, "mcp")) return parseMcp(args[1..]);
     if (std.mem.startsWith(u8, first, "-")) {
         return .{ .failure = .{ .kind = .unknown_argument, .value = first } };
     }
@@ -641,6 +658,59 @@ fn parseServe(args: []const []const u8) ParseResult {
         if (fetch.resolve(value) == null) return .{ .failure = .{ .kind = .invalid_fetch_source, .value = value } };
     }
     return .{ .command = .{ .serve = request } };
+}
+
+fn parseMcp(args: []const []const u8) ParseResult {
+    var request: McpRequest = .{};
+    var seen: struct { max_rows: bool = false, max_output_bytes: bool = false } = .{};
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        const argument = args[index];
+        const valued = std.mem.eql(u8, argument, "--schema") or std.mem.eql(u8, argument, "--chem-schema") or
+            std.mem.eql(u8, argument, "--max-rows") or std.mem.eql(u8, argument, "--max-output-bytes");
+        if (!valued) {
+            if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
+            return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+        }
+        if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+        index += 1;
+        const value = args[index];
+        if (std.mem.eql(u8, argument, "--max-rows")) {
+            if (seen.max_rows) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            seen.max_rows = true;
+            const rows = std.fmt.parseInt(u32, value, 10) catch return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
+            if (rows == 0 or rows > max_mcp_rows) return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
+            request.max_rows = rows;
+        } else if (std.mem.eql(u8, argument, "--max-output-bytes")) {
+            if (seen.max_output_bytes) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            seen.max_output_bytes = true;
+            const bytes = std.fmt.parseInt(usize, value, 10) catch return .{ .failure = .{ .kind = .invalid_max_output_bytes, .value = value } };
+            if (bytes < min_mcp_output_bytes or bytes > max_mcp_output_bytes) return .{ .failure = .{ .kind = .invalid_max_output_bytes, .value = value } };
+            request.max_output_bytes = bytes;
+        } else {
+            const field = if (std.mem.eql(u8, argument, "--schema")) &request.schema else &request.chem_schema;
+            if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            field.* = value;
+        }
+    }
+    return .{ .command = .{ .mcp = request } };
+}
+
+test "argument parser accepts mcp" {
+    const plain = parse(&.{"mcp"}).command.mcp;
+    try std.testing.expectEqual(@as(?[]const u8, null), plain.schema);
+    try std.testing.expectEqual(@as(u32, 1000), plain.max_rows);
+    try std.testing.expectEqual(@as(usize, 100_000), plain.max_output_bytes);
+    const full = parse(&.{ "mcp", "--schema", "pdb", "--chem-schema", "chem", "--max-rows", "50", "--max-output-bytes", "20000" }).command.mcp;
+    try std.testing.expectEqualStrings("pdb", full.schema.?);
+    try std.testing.expectEqualStrings("chem", full.chem_schema.?);
+    try std.testing.expectEqual(@as(u32, 50), full.max_rows);
+    try std.testing.expectEqual(@as(usize, 20000), full.max_output_bytes);
+    try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "mcp", "--max-rows", "100001" }).failure.kind);
+    try std.testing.expectEqual(.invalid_max_output_bytes, parse(&.{ "mcp", "--max-output-bytes", "999" }).failure.kind);
+    try std.testing.expectEqual(.duplicate_option, parse(&.{ "mcp", "--schema", "a", "--schema", "b" }).failure.kind);
+    try std.testing.expectEqual(.unknown_argument, parse(&.{ "mcp", "--listen", "127.0.0.1:1" }).failure.kind);
+    try std.testing.expectEqual(.extra_argument, parse(&.{ "mcp", "x" }).failure.kind);
 }
 
 test "argument parser accepts serve" {

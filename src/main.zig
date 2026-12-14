@@ -10,6 +10,7 @@ const cli = @import("cli.zig");
 const input = @import("input.zig");
 const survey = @import("survey.zig");
 const serve = @import("serve.zig");
+const mcp = @import("mcp.zig");
 const sync = @import("sync.zig");
 const fetch = @import("fetch.zig");
 const profile = zmine.profile;
@@ -37,6 +38,7 @@ const usage =
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
     \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]]
     \\      [--picture-cache DIR]
+    \\  zmine mcp [--schema NAME] [--chem-schema NAME] [--max-rows N] [--max-output-bytes N]
     \\
     \\commands:
     \\  inspect PATH     Parse PATH and write one compact JSON document
@@ -76,6 +78,11 @@ const usage =
     \\                   --allow-sync lets the operations page sync DIR, as ROLE,
     \\                   fetching it first from --sync-fetch SOURCE;
     \\                   --picture-cache keeps entry pictures in DIR
+    \\  mcp              Answer Model Context Protocol requests on stdin and stdout:
+    \\                   the read-only tools of serve and its SQL console, for an
+    \\                   AI client such as Claude Code; --max-rows caps a SQL
+    \\                   answer (default 1000), --max-output-bytes any answer
+    \\                   (default 100000)
     \\
     \\input:
     \\  Plain CIF and gzip-compressed CIF are supported. Gzip is detected by
@@ -151,6 +158,7 @@ pub fn main(init: std.process.Init) !u8 {
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
         .sync => |request| runSync(init, request),
         .serve => |request| runServe(init, request),
+        .mcp => |request| runMcp(init, request),
     };
 }
 
@@ -208,6 +216,65 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         }
         try writeDatabaseFailure(init.io, what, err, null);
         return Exit.database_error;
+    };
+    return Exit.success;
+}
+
+/// Answer MCP messages on stdin until it ends (docs/MCP.md). Nothing but
+/// protocol messages goes to stdout; failures go to stderr.
+fn runMcp(init: std.process.Init, request: cli.McpRequest) !u8 {
+    const what = request.schema orelse "the current schema";
+    const connection = connectionOptions(init, what) catch |err| {
+        try writeDatabaseFailure(init.io, what, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var auth = connection.auth;
+    auth.application_name = "zmine mcp";
+    const local = serve.Local.open(init.gpa, init.io, .{
+        .address = undefined,
+        .schema = request.schema,
+        .workers = 1,
+        .connect = connection.connect,
+        .auth = auth,
+        .chem_schema = request.chem_schema,
+    }) catch |err| {
+        var buffer: [512]u8 = undefined;
+        const message: ?[]const u8 = switch (err) {
+            error.NotZmineSchema => "is not a zmine schema",
+            error.UnsupportedSchemaVersion => "has a schema version this zmine does not serve; rebuild it",
+            error.NotEntryLayout => "is a chem layout; mcp needs an entry schema",
+            error.InvalidSchemaMetadata => "has invalid zmine metadata",
+            error.NotChemSchema => {
+                try writeStderr(init.io, try std.fmt.bufPrint(&buffer, "error: {s} is not a zmine chem schema with the compound view (chem_comp and pdbx_reference_molecule loaded)\n", .{request.chem_schema.?}));
+                return Exit.database_error;
+            },
+            else => null,
+        };
+        if (message) |text| {
+            try writeStderr(init.io, try std.fmt.bufPrint(&buffer, "error: {s} {s}\n", .{ what, text }));
+        } else try writeDatabaseFailure(init.io, what, err, null);
+        return Exit.database_error;
+    };
+    defer local.deinit();
+    if (local.canWrite() catch false) try writeStderr(
+        init.io,
+        "zmine mcp: warning: the database role may write to the schema; use a role that may only read (docs/MCP.md)\n",
+    );
+
+    var server: mcp.Server = .{
+        .backend = .local(local),
+        .limits = .{ .max_rows = request.max_rows, .max_output_bytes = request.max_output_bytes },
+    };
+    const input_buffer = try init.gpa.alloc(u8, mcp.max_message_bytes);
+    defer init.gpa.free(input_buffer);
+    var stdin = std.Io.File.stdin().readerStreaming(init.io, input_buffer);
+    var output_buffer: [16 * 1024]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &output_buffer);
+    mcp.serveStream(init.gpa, &server, &stdin.interface, &stdout.interface) catch |err| switch (err) {
+        // The client went away.
+        error.ReadFailed, error.WriteFailed => return Exit.success,
+        else => return err,
     };
     return Exit.success;
 }
@@ -1414,7 +1481,12 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .compare_with_reload_all => "error: --reload-all loads every entry again; it cannot be used with --compare\n",
         .invalid_max_rows => try std.fmt.bufPrint(
             &buffer,
-            "error: invalid --max-rows value '{s}' (expected 1..1000000)\n",
+            "error: invalid --max-rows value '{s}' (expected 1..1000000, or 1..100000 for mcp)\n",
+            .{failure.value.?},
+        ),
+        .invalid_max_output_bytes => try std.fmt.bufPrint(
+            &buffer,
+            "error: invalid --max-output-bytes value '{s}' (expected 1000..10000000)\n",
             .{failure.value.?},
         ),
     };
@@ -1590,6 +1662,7 @@ test {
     _ = batch;
     _ = sync;
     _ = serve;
+    _ = mcp;
     _ = profile;
     _ = survey;
 }
