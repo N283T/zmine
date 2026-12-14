@@ -88,7 +88,8 @@ const State = struct {
     chem: ?Chem,
     /// Present with `--allow-sync`.
     job: ?*job.Job,
-    server: *std.Io.net.Server,
+    /// Null in `zmine mcp`, which answers without HTTP.
+    server: ?*std.Io.net.Server,
     /// Present with `--picture-cache`.
     picture_cache: ?std.Io.Dir,
     /// Pictures drawn at once, each holding a whole file in memory.
@@ -127,10 +128,9 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
     var conn = try openConnection(gpa, options);
     var conn_owned = true;
     defer if (conn_owned) conn.deinit();
-    const metadata = try readMetadata(arena, &conn);
-    const chem: ?Chem = if (options.chem_schema) |name| try readChem(arena, &conn, name, &metadata.selection) else null;
+    const prepared = try prepare(gpa, io, arena, options, &conn);
     var sync_job: ?job.Job = if (options.sync) |sync_options|
-        .{ .io = io, .gpa = gpa, .config = try syncConfig(arena, io, sync_options, options.schema, metadata.categories) }
+        .{ .io = io, .gpa = gpa, .config = try syncConfig(arena, io, sync_options, options.schema, prepared.metadata.categories) }
     else
         null;
     if (options.sync != null and !isLoopback(options.address)) std.debug.print(
@@ -138,6 +138,123 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .{options.address},
     );
 
+    const picture_cache: ?std.Io.Dir = if (options.picture_cache) |path| blk: {
+        try std.Io.Dir.cwd().createDirPath(io, path);
+        break :blk try std.Io.Dir.cwd().openDir(io, path, .{});
+    } else null;
+    defer if (picture_cache) |dir| dir.close(io);
+
+    var server = try options.address.listen(io, .{ .reuse_address = true });
+    defer server.deinit(io);
+
+    var state = prepared.state;
+    state.job = if (sync_job) |*value| value else null;
+    state.server = &server;
+    state.picture_cache = picture_cache;
+
+    try ready.print("{f}\n", .{server.socket.address});
+    try ready.flush();
+
+    const threads = try gpa.alloc(std.Thread, options.workers - 1);
+    defer gpa.free(threads);
+    var spawned: usize = 0;
+    defer for (threads[0..spawned]) |thread| thread.join();
+    for (threads) |*thread| {
+        thread.* = try std.Thread.spawn(.{}, workerMain, .{ &state, @as(?pg.Conn, null) });
+        spawned += 1;
+    }
+    // Count the facets of every entry, the search page's first view, so
+    // that its first visitor does not wait for them.
+    if (std.Thread.spawn(.{}, warmFacets, .{&state})) |thread| thread.detach() else |err| logError("warm facets", err);
+    // This thread is a worker too, with the connection that checked the schema.
+    conn_owned = false;
+    workerMain(&state, conn);
+}
+
+/// The server's routes without HTTP, for `zmine mcp` (docs/MCP.md): one
+/// connection, set up as the server's are, answering one call at a time.
+pub const Local = struct {
+    arena_state: std.heap.ArenaAllocator,
+    state: State,
+    conn: ?pg.Conn,
+
+    /// Connect and check the schemas as `run` does. `options.address`,
+    /// `workers`, `sync`, and `picture_cache` are not used.
+    pub fn open(gpa: std.mem.Allocator, io: std.Io, options: Options) !*Local {
+        const self = try gpa.create(Local);
+        errdefer gpa.destroy(self);
+        self.arena_state = .init(gpa);
+        errdefer self.arena_state.deinit();
+        var conn = try openConnection(gpa, options);
+        errdefer conn.deinit();
+        const prepared = try prepare(gpa, io, self.arena_state.allocator(), options, &conn);
+        self.state = prepared.state;
+        self.conn = conn;
+        return self;
+    }
+
+    pub fn deinit(self: *Local) void {
+        const gpa = self.state.gpa;
+        if (self.conn) |*open_conn| open_conn.deinit();
+        self.state.facets.clear(gpa);
+        self.state.facets.entries.deinit(gpa);
+        gpa.free(self.state.facets.generation);
+        self.arena_state.deinit();
+        gpa.destroy(self);
+    }
+
+    pub fn selection(self: *const Local) *const Selection {
+        return &self.state.selection;
+    }
+
+    /// The response of `GET` or `POST` to an `/api/` target, as the server
+    /// would send it. Picture, file, and console targets are not routed.
+    pub fn call(self: *Local, arena: std.mem.Allocator, method: std.http.Method, target: []const u8, body: []const u8) Response {
+        return route(&self.state, arena, &self.conn, method, target, body) catch |err| blk: {
+            logError(target, err);
+            if (err != error.PG) self.dropConnection();
+            break :blk errorResponse(arena, .internal_server_error, "internal", "the request failed", @errorName(err));
+        };
+    }
+
+    /// One read-only statement, as the SQL console runs it, with at most
+    /// `max_rows` rows.
+    pub fn sql(self: *Local, arena: std.mem.Allocator, text: []const u8, max_rows: u32) Response {
+        return consoleJson(&self.state, arena, &self.conn, text, max_rows) catch |err| blk: {
+            logError("sql", err);
+            self.dropConnection();
+            break :blk errorResponse(arena, .internal_server_error, "internal", "the statement failed", @errorName(err));
+        };
+    }
+
+    /// Whether the role may insert into `zmine_block`: a sign that it is
+    /// not the read-only role the guarantees rest on.
+    pub fn canWrite(self: *Local) !bool {
+        if (self.conn == null) self.conn = try openConnection(self.state.gpa, self.state.options);
+        const found = try self.conn.?.row("select has_table_privilege('zmine_block', 'INSERT')", .{});
+        var row = found orelse return false;
+        defer row.deinit() catch {};
+        return try row.get(bool, 0);
+    }
+
+    fn dropConnection(self: *Local) void {
+        if (self.conn) |*open_conn| {
+            open_conn.deinit();
+            self.conn = null;
+        }
+    }
+};
+
+const Prepared = struct {
+    metadata: Metadata,
+    /// Without the HTTP server, the sync job, and the picture cache.
+    state: State,
+};
+
+/// Check the schemas on `conn` and build what every request reads.
+fn prepare(gpa: std.mem.Allocator, io: std.Io, arena: std.mem.Allocator, options: Options, conn: *pg.Conn) !Prepared {
+    const metadata = try readMetadata(arena, conn);
+    const chem: ?Chem = if (options.chem_schema) |name| try readChem(arena, conn, name, &metadata.selection) else null;
     var info: std.Io.Writer.Allocating = .init(arena);
     {
         var stringify: std.json.Stringify = .{ .writer = &info.writer };
@@ -170,16 +287,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
     var attributes: std.Io.Writer.Allocating = .init(arena);
     try search.writeAttributes(&attributes.writer, &metadata.selection);
 
-    const picture_cache: ?std.Io.Dir = if (options.picture_cache) |path| blk: {
-        try std.Io.Dir.cwd().createDirPath(io, path);
-        break :blk try std.Io.Dir.cwd().openDir(io, path, .{});
-    } else null;
-    defer if (picture_cache) |dir| dir.close(io);
-
-    var server = try options.address.listen(io, .{ .reuse_address = true });
-    defer server.deinit(io);
-
-    var state: State = .{
+    return .{ .metadata = metadata, .state = .{
         .io = io,
         .gpa = gpa,
         .options = options,
@@ -190,29 +298,11 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         .dictionary_categories = try dictionaryCategoriesAlloc(arena),
         .entry_sql = try entrySqlAlloc(arena, &metadata.selection),
         .chem = chem,
-        .job = if (sync_job) |*value| value else null,
-        .server = &server,
-        .picture_cache = picture_cache,
+        .job = null,
+        .server = null,
+        .picture_cache = null,
         .picture_slots = .{ .permits = @max(1, options.workers / 2) },
-    };
-
-    try ready.print("{f}\n", .{server.socket.address});
-    try ready.flush();
-
-    const threads = try gpa.alloc(std.Thread, options.workers - 1);
-    defer gpa.free(threads);
-    var spawned: usize = 0;
-    defer for (threads[0..spawned]) |thread| thread.join();
-    for (threads) |*thread| {
-        thread.* = try std.Thread.spawn(.{}, workerMain, .{ &state, @as(?pg.Conn, null) });
-        spawned += 1;
-    }
-    // Count the facets of every entry, the search page's first view, so
-    // that its first visitor does not wait for them.
-    if (std.Thread.spawn(.{}, warmFacets, .{&state})) |thread| thread.detach() else |err| logError("warm facets", err);
-    // This thread is a worker too, with the connection that checked the schema.
-    conn_owned = false;
-    workerMain(&state, conn);
+    } };
 }
 
 fn openConnection(gpa: std.mem.Allocator, options: Options) !pg.Conn {
@@ -596,7 +686,7 @@ fn workerMain(state: *State, initial: ?pg.Conn) void {
     var conn: ?pg.Conn = initial;
     defer if (conn) |*open| open.deinit();
     while (true) {
-        const stream = state.server.accept(state.io) catch |err| switch (err) {
+        const stream = state.server.?.accept(state.io) catch |err| switch (err) {
             error.ConnectionAborted => continue,
             error.SocketNotListening => return,
             else => {
@@ -671,7 +761,7 @@ const generation_sql =
     \\    (select count(*) from zmine_sync_run)::text
 ;
 
-const Response = struct {
+pub const Response = struct {
     status: std.http.Status = .ok,
     content_type: []const u8 = "application/json",
     body: []const u8,
@@ -940,9 +1030,70 @@ fn runSql(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request
         .refusal => |message| return respond(request, errorResponse(arena, .bad_request, "bad_request", message, null)),
         .request => |value| value,
     };
+    if (query.format != .csv) return respond(request, try consoleJson(state, arena, conn_slot, query.sql, state.options.max_rows));
     if (conn_slot.* == null) conn_slot.* = openConnection(state.gpa, state.options) catch |err| {
         logError("connect", err);
         return respond(request, errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err)));
+    };
+    const conn = &conn_slot.*.?;
+
+    _ = try conn.exec("begin transaction read only", .{});
+    // `rollback`, unlike `exec`, also ends a transaction a failed statement
+    // left aborted.
+    defer conn.rollback() catch |err| {
+        logError("rollback", err);
+        if (conn_slot.*) |*open| {
+            open.deinit();
+            conn_slot.* = null;
+        }
+    };
+
+    var result = conn.queryTextOpts(query.sql, &.{}, .{
+        .text_results = true,
+        .column_names = true,
+        .max_rows = 0,
+    }) catch |err| switch (err) {
+        error.PG => return respond(request, sqlErrorResponse(arena, conn)),
+        error.WrongNumberOfParameters => return respond(request, errorResponse(arena, .bad_request, "sql_error", "parameters such as $1 cannot be used in the console", null)),
+        else => return err,
+    };
+    defer result.deinit();
+
+    var buffer: [16 * 1024]u8 = undefined;
+    var out = try request.respondStreaming(&buffer, .{ .respond_options = .{
+        .keep_alive = false,
+        .extra_headers = &.{
+            .{ .name = "content-type", .value = "text/csv; charset=utf-8" },
+            .{ .name = "content-disposition", .value = "attachment; filename=\"zmine.csv\"" },
+            .{ .name = "cache-control", .value = "no-store" },
+        },
+    } });
+    for (result.column_names, 0..) |name, index| {
+        if (index != 0) try out.writer.writeByte(',');
+        try sql_console.writeCsvField(&out.writer, name);
+    }
+    try out.writer.writeAll("\r\n");
+    // An error after the header was sent can only cut the stream short.
+    while (result.next() catch |err| {
+        logError("csv", err);
+        return;
+    }) |row| {
+        for (row.values, 0..) |value, index| {
+            if (index != 0) try out.writer.writeByte(',');
+            try sql_console.writeCsvField(&out.writer, if (value.is_null) null else value.data);
+        }
+        try out.writer.writeAll("\r\n");
+    }
+    try out.end();
+}
+
+/// Run one console statement in a read-only transaction that is always
+/// rolled back, and answer its first `max_rows` rows as JSON
+/// (docs/GUI.md#sql-console). `zmine mcp` runs its statements here too.
+fn consoleJson(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, sql: []const u8, max_rows: u32) !Response {
+    if (conn_slot.* == null) conn_slot.* = openConnection(state.gpa, state.options) catch |err| {
+        logError("connect", err);
+        return errorResponse(arena, .service_unavailable, "database", "the database could not be reached", @errorName(err));
     };
     const conn = &conn_slot.*.?;
     const started = std.Io.Timestamp.now(state.io, .awake);
@@ -958,49 +1109,18 @@ fn runSql(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request
         }
     };
 
-    const csv = query.format == .csv;
-    var result = conn.queryTextOpts(query.sql, &.{}, .{
+    var result = conn.queryTextOpts(sql, &.{}, .{
         .text_results = true,
         .column_names = true,
         // One row more than shown tells that the result was cut.
-        .max_rows = if (csv) 0 else state.options.max_rows + 1,
+        .max_rows = max_rows + 1,
     }) catch |err| switch (err) {
-        error.PG => return respond(request, sqlErrorResponse(arena, conn)),
-        error.WrongNumberOfParameters => return respond(request, errorResponse(arena, .bad_request, "sql_error", "parameters such as $1 cannot be used in the console", null)),
+        error.PG => return sqlErrorResponse(arena, conn),
+        error.WrongNumberOfParameters => return errorResponse(arena, .bad_request, "sql_error", "parameters such as $1 cannot be used in the console", null),
         else => return err,
     };
     var result_open = true;
     defer if (result_open) result.deinit();
-
-    if (csv) {
-        var buffer: [16 * 1024]u8 = undefined;
-        var out = try request.respondStreaming(&buffer, .{ .respond_options = .{
-            .keep_alive = false,
-            .extra_headers = &.{
-                .{ .name = "content-type", .value = "text/csv; charset=utf-8" },
-                .{ .name = "content-disposition", .value = "attachment; filename=\"zmine.csv\"" },
-                .{ .name = "cache-control", .value = "no-store" },
-            },
-        } });
-        for (result.column_names, 0..) |name, index| {
-            if (index != 0) try out.writer.writeByte(',');
-            try sql_console.writeCsvField(&out.writer, name);
-        }
-        try out.writer.writeAll("\r\n");
-        // An error after the header was sent can only cut the stream short.
-        while (result.next() catch |err| {
-            logError("csv", err);
-            return;
-        }) |row| {
-            for (row.values, 0..) |value, index| {
-                if (index != 0) try out.writer.writeByte(',');
-                try sql_console.writeCsvField(&out.writer, if (value.is_null) null else value.data);
-            }
-            try out.writer.writeAll("\r\n");
-        }
-        try out.end();
-        return;
-    }
 
     const kinds = try arena.alloc(sql_console.JsonKind, result.number_of_columns);
     for (kinds, result._oids) |*kind, oid| kind.* = sql_console.jsonKind(oid);
@@ -1011,11 +1131,11 @@ fn runSql(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request
     var truncated = false;
     while (true) {
         const next = result.next() catch |err| switch (err) {
-            error.PG => return respond(request, sqlErrorResponse(arena, conn)),
+            error.PG => return sqlErrorResponse(arena, conn),
             else => return err,
         };
         const row = next orelse break;
-        if (count == state.options.max_rows) {
+        if (count == max_rows) {
             truncated = true;
             continue;
         }
@@ -1061,11 +1181,11 @@ fn runSql(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Conn, request
     try json.objectField("truncated");
     try json.write(truncated);
     try json.objectField("max_rows");
-    try json.write(state.options.max_rows);
+    try json.write(max_rows);
     try json.objectField("elapsed_ms");
     try json.write(@divTrunc(elapsed_ns, std.time.ns_per_ms));
     try json.endObject();
-    try respond(request, .{ .body = out.written() });
+    return .{ .body = out.written() };
 }
 
 fn typeNames(arena: std.mem.Allocator, conn: *pg.Conn, oids: []const i32) ![]const []const u8 {

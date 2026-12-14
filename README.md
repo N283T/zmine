@@ -19,8 +19,10 @@ is a standalone-first member of the
 > files load into tables of their own (`docs/SIFTS.md`). `zmine serve` is
 > the GUI: entry search, entry pages with pictures and a 3D view drawn by
 > [zdepict](https://github.com/N283T/zdepict), a SQL console, compound
-> search, and an operations page with sync, in a browser (`docs/GUI.md`). The CLI, database schema, and HTTP API are not a stable
-> release surface.
+> search, and an operations page with sync, in a browser (`docs/GUI.md`).
+> `zmine mcp` lets Claude and other MCP clients query the same database,
+> read only (`docs/MCP.md`). The CLI, database schema, HTTP API, and MCP
+> tools are not a stable release surface.
 
 ## Goals
 
@@ -99,6 +101,7 @@ load every category.
 - [SIFTS](docs/SIFTS.md)
 - [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
 - [The browser front end (`zmine serve`)](docs/GUI.md)
+- [The MCP server (`zmine mcp`)](docs/MCP.md)
 - [Validation reports](docs/VALIDATION_REPORTS.md)
 - [Architecture outline](docs/ARCHITECTURE.md)
 - [Open design decisions](docs/DESIGN_DECISIONS.md)
