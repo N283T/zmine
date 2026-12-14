@@ -12,6 +12,13 @@ zmine loads the PDB archive into your own PostgreSQL and serves it to your lab i
 
 The CLI, schema, HTTP API and MCP tools are not yet a stable interface.
 
+| Goal | How |
+| --- | --- |
+| Speed | parsing, transformation and import in Zig, streaming, with binary COPY |
+| Load what you use | Mine has a table for every category; zmine loads the ones you choose |
+| More than the metadata | the coordinates are read for summaries, without storing every atom row |
+| A GUI | `zmine serve`, for the whole lab |
+
 ## Requirements
 
 | What | Version | For |
