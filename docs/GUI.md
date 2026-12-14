@@ -671,10 +671,16 @@ A compound page (`#/compound/{id}`, reworked with the owner on
 the compound in 3D drawn by zdepict from its ideal coordinates (`GET
 /api/compounds/{id}/picture`, from the SDF the download writes, model
 coordinates where the ideal ones are incomplete; either is enlarged on a
-click). To their right are the ID with a Files button and an Open in menu
-(the component at RCSB PDB and PDBe), the name, the facts (formula,
+click). To their right are the ID with a Files button and an Open in menu,
+the name, the facts (formula,
 weight, type, release status in words), the SMILES and InChIKey, each
 copied on a click, and a button that finds the entries containing it.
+The Open in menu has the definition in the mmCIF viewer (the file window
+of entries at `#/compound-file/{id}`, reading the mmCIF the Files tab
+writes, with each category linked to the Definition tab), the ideal
+coordinates as SDF in zdepict's viewer, and, for a CCD component, the
+component at RCSB PDB and PDBe. The Files tab has the same two viewers
+beside Copy and Download.
 Four tabs follow:
 
 - **Summary:** the zchem descriptors as four cards (size, polarity,
