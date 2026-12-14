@@ -8,11 +8,13 @@
 
 const std = @import("std");
 const zdepict = @import("zdepict");
+const build_options = @import("build_options");
 
 /// Changes whenever pictures would come out differently: the zdepict
-/// commit pinned in `build.zig.zon`, or the options below. Cached pictures
-/// under another name are drawn again.
-pub const renderer = "zdepict-792871a/1";
+/// commit pinned in `build.zig.zon`, or the version of the options below,
+/// the number after the slash. Cached pictures under another name are
+/// drawn again.
+pub const renderer = "zdepict-" ++ build_options.zdepict_commit ++ "/1";
 
 /// A source file larger than this, as stored, is not drawn: it is read
 /// whole and decompressed into memory.

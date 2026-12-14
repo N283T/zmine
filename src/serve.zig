@@ -158,6 +158,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options, ready: *std.Io.
         try stringify.write(if (chem) |value| value.structure_sql != null else false);
         try stringify.objectField("sync_allowed");
         try stringify.write(options.sync != null);
+        try stringify.objectField("viewer");
+        try stringify.write(web.zdepict_viewer_path);
         try stringify.endObject();
     }
     var attributes: std.Io.Writer.Allocating = .init(arena);

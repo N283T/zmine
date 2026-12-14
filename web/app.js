@@ -820,7 +820,6 @@ function isNumeric(type) {
 // ---- Routing ---------------------------------------------------------------
 
 function route() {
-  disposeViewer();
   const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").map(decodeURIComponent);
   document.title = "zmine";

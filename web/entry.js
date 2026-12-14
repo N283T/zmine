@@ -4,36 +4,20 @@
 // call time. Everything comes from GET /api/entries/{id} (docs/GUI.md).
 "use strict";
 
-// ---- Mol* ------------------------------------------------------------------
+// ---- 3D view ---------------------------------------------------------------
 
-// The vendored Mol* (web/vendor/molstar/README.md), loaded the first time a
-// structure is shown.
-const molstarBase = "/vendor/molstar-5.13.1/";
-let molstarLoading = null;
-let currentViewer = null;
-
-function loadMolstar() {
-  if (!molstarLoading) {
-    molstarLoading = new Promise((resolve, reject) => {
-      document.head.append(h("link", { rel: "stylesheet", href: molstarBase + "molstar.css" }));
-      const script = h("script", { src: molstarBase + "molstar.js" });
-      script.addEventListener("load", () => resolve(window.molstar));
-      script.addEventListener("error", () => { molstarLoading = null; reject(new Error("Mol* could not be loaded")); });
-      document.head.append(script);
-    });
-  }
-  return molstarLoading;
-}
-
-function disposeViewer() {
-  if (currentViewer) {
-    try { currentViewer.plugin.dispose(); } catch { /* already gone */ }
-    currentViewer = null;
-  }
-}
+// zdepict's viewer page, which the server embeds as the pinned zdepict wrote
+// it (GET /api/info names its path). It opens the entry's source file from
+// this server by its link's url (`#url=/api/entries/{id}/file`) and fetches
+// nothing elsewhere. It is loaded into a frame only when asked for, and the
+// frame goes with the page.
 
 function fileUrl(entry) {
   return `/api/entries/${encodeURIComponent(entry.pdbid)}/file`;
+}
+
+function viewerUrl(entry) {
+  return `${info.viewer}#url=${encodeURIComponent(fileUrl(entry))}`;
 }
 
 function viewerBox(entry) {
@@ -42,37 +26,16 @@ function viewerBox(entry) {
     box.append(h("p", { class: "muted" }, "The file this entry was loaded from is not recorded, so it cannot be shown in 3D."));
     return box;
   }
-  const start = async () => {
-    button.disabled = true;
-    button.textContent = "Loading the viewer…";
-    const host = h("div", { class: "viewer" });
-    try {
-      const molstar = await loadMolstar();
-      box.replaceChildren(host);
-      disposeViewer();
-      currentViewer = await molstar.Viewer.create(host, {
-        layoutIsExpanded: false,
-        layoutShowControls: false,
-        layoutShowRemoteState: false,
-        layoutShowSequence: true,
-        layoutShowLog: false,
-        layoutShowLeftPanel: false,
-        viewportShowExpand: true,
-        viewportShowSelectionMode: false,
-        viewportShowAnimation: false,
-        collapseLeftPanel: true,
-        pdbProvider: "rcsb",
-        emdbProvider: "rcsb",
-      });
-      await currentViewer.loadStructureFromUrl(fileUrl(entry), "mmcif", false, { label: entry.pdbid.toUpperCase() });
-    } catch (error) {
-      box.replaceChildren(h("p", { class: "error" }, String(error.message || error)));
-    }
+  const start = () => {
+    box.replaceChildren(
+      h("iframe", { class: "viewer", src: viewerUrl(entry), title: `3D view of ${entry.pdbid.toUpperCase()}` }),
+      h("div", { class: "viewer-foot muted small" },
+        h("a", { href: viewerUrl(entry), target: "_blank", rel: "noopener" }, "Open in a window"),
+        " · For measuring and analysis, open the file in ChimeraX or PyMOL with Path or Open in, above."));
   };
-  const button = h("button", { type: "button", class: "primary", onclick: start }, "Show in 3D");
   box.append(h("div", { class: "viewer-placeholder" },
-    button,
-    h("span", { class: "muted small" }, "The deposited model in Mol*")));
+    h("button", { type: "button", class: "primary", onclick: start }, "Show in 3D"),
+    h("span", { class: "muted small" }, "The entry in the zdepict viewer")));
   return box;
 }
 

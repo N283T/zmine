@@ -2,8 +2,8 @@
 
 Status: designed with the owner on 2026-11-29, and all five phases are
 implemented: the server, entry search, entry pages, the SQL console,
-compound search, the operations page with its sync job, and the Mol* view
-of an entry. The HTTP API is not a stable public
+compound search, the operations page with its sync job, and the 3D view
+of an entry, now zdepict's viewer in place of Mol*. The HTTP API is not a stable public
 interface.
 
 ## Running it
@@ -51,8 +51,11 @@ Decided with the owner on 2026-11-29:
    only toolchain.
 6. **Authentication.** `zmine serve` does not authenticate. Access control
    is the network's (lab LAN, VPN) or a reverse proxy's.
-7. **3D view.** The entry page embeds Mol* and shows the file the entry was
-   loaded from.
+7. **3D view.** The entry page embeds a viewer and shows the file the entry
+   was loaded from. Since 2026-12-14 it is zdepict's viewer, not Mol*
+   (see "Structure files"): zmine runs on the lab's own machines, analysis
+   is done by opening the file in ChimeraX or PyMOL (Path, Open in), and a
+   5 MB foreign viewer did not fit ZBioKit's standalone tools.
 
 Decided with the owner on 2026-12-01, after trying the first version:
 
@@ -160,7 +163,7 @@ instead.
   table of PDB ID, title, method, resolution, and initial release date.
 - The entry page is laid out after RCSB PDB's structure page (see "Entry
   page" below).
-- Mol* shows the source file (see "Structure files").
+- zdepict's viewer shows the source file (see "Structure files").
 
 A PDB ID typed in the header opens its entry page directly. Each category
 page lists the key columns first and hides columns with no value in any
@@ -185,7 +188,7 @@ A header and six tabs, after RCSB PDB's structure page:
   entry's percentile rank among all entries and among entries of similar
   resolution, from `pdbx_vrpt_percentile_*`, with a link to the full report
   PDF at wwPDB.
-- **Structure Summary:** the Mol* view, the primary citation (others
+- **Structure Summary:** the 3D view, the primary citation (others
   folded), macromolecules grouped by polymer type (molecule, chains,
   length, organism, gene, UniProt, mutation, EC; a Sequence button opens
   the sequence in a row of its own across the table, so the columns keep
@@ -696,23 +699,34 @@ two seconds while a sync runs.
 
 ## Structure files
 
-Mol* fetches `GET /api/entries/{pdbid}/file`, which streams the file named
-in `zmine_block_source`. A gzip file is sent as stored with
+The 3D view fetches `GET /api/entries/{pdbid}/file`, which streams the file
+named in `zmine_block_source`. A gzip file is sent as stored with
 `Content-Encoding: gzip`, so the browser decompresses it and no CPU is
 spent on it in the server; the same link downloads the file. The server
 serves only paths that `zmine_block_source` records, so the endpoint cannot
 be used to read other files. An entry whose recorded file has since moved
 or gone answers 404 `file_gone`.
 
-Mol* 5.13.1 is the prebuilt viewer of the `molstar` npm package,
-`molstar.js` and `molstar.css` copied unchanged into `web/vendor/molstar/`
-with the licence (MIT) and a README giving the package's integrity. They
-are embedded like the rest of the front end and served under
-`/vendor/molstar-5.13.1/` with a long cache lifetime, so that the server
-works without internet access; Mol* itself makes no other request. The
-entry page loads Mol* (5 MB) only when "Show 3D structure" is pressed, and
-disposes of the viewer when the page changes. Updating it is copying a
-newer bundle; no Node toolchain is needed to build zmine.
+The viewer is [zdepict](https://github.com/N283T/zdepict)'s, one HTML page
+with zdepict built to WebAssembly inside it. It is not kept in this
+repository: `build.zig` runs the zdepict that `build.zig.zon` pins, on the
+build machine, as `zdepict --format html -o viewer.html`, and embeds what it
+writes. The server sends it under `/vendor/zdepict-{commit}/viewer.html`,
+the first seven characters of the pinned commit, with a long cache
+lifetime; `/api/info` names that path as `viewer`. Updating the viewer is
+pinning a newer zdepict, which also draws the pictures (see "Entry
+pictures"); no Node toolchain or copied bundle is involved. The page
+carries zdepict's licence (MIT) and its third-party notices in a comment
+at its top.
+
+"Show in 3D" on the Structure Summary loads the page (1.7 MB) into a frame
+as `viewer.html#url=%2Fapi%2Fentries%2F{pdbid}%2Ffile`: a link's `url`
+fetches a file from the page's own host and refuses any other, so the
+viewer reads the entry from this server and makes no other request unless
+someone fetches an ID in it by hand. "Open in a window" opens the same
+address in a tab. The viewer turns, colours, selects and saves pictures and
+movies; it does not measure, which is left to ChimeraX or PyMOL through the
+entry's Path and Open in buttons.
 
 ## Entry pictures
 
@@ -855,7 +869,7 @@ those of every entry are counted when the server starts.
    `--sync-user`), and the sync lock. Progress comes from the database, so
    `zmine sync` needed no `--progress`.
 5. Done: `/api/entries/{pdbid}/file` and the vendored Mol* on the entry
-   page.
+   page; Mol* was replaced by zdepict's viewer on 2026-12-14.
 
 After the owner tried the first version (2026-12-01), the pages are being
 reworked after RCSB PDB's: the entry page and the search are done.

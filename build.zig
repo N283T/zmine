@@ -16,6 +16,13 @@ pub fn build(b: *std.Build) void {
     const zchem_mod = b.dependency("zchem", dependency_options).module("zchem");
     // Pictures of entries for `zmine serve`.
     const zdepict_mod = b.dependency("zdepict", dependency_options).module("zdepict");
+    // The entry page's 3D viewer: the empty viewer page the pinned
+    // zdepict writes, made on the build machine and embedded like the rest
+    // of the front end.
+    const zdepict_host = b.dependency("zdepict", .{ .target = b.graph.host, .optimize = .ReleaseSafe }).artifact("zdepict");
+    const write_viewer = b.addRunArtifact(zdepict_host);
+    write_viewer.addArgs(&.{ "--format", "html", "-o" });
+    const viewer_page = write_viewer.addOutputFileArg("viewer.html");
     addZchemPgExtension(b, target);
     const large_cif_mod = b.createModule(.{
         .root_source_file = b.path("tools/generate_large_cif.zig"),
@@ -33,15 +40,19 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", version);
+    options.addOption([]const u8, "zdepict_commit", zdepictCommit());
+    const options_mod = options.createModule();
+
     // The front end of `zmine serve`, embedded in the executable.
     const web_mod = b.createModule(.{
         .root_source_file = b.path("web/assets.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "build_options", .module = options_mod }},
     });
-
-    const options = b.addOptions();
-    options.addOption([]const u8, "version", version);
+    web_mod.addAnonymousImport("zdepict-viewer.html", .{ .root_source_file = viewer_page });
 
     const exe = b.addExecutable(.{
         .name = "zmine",
@@ -55,7 +66,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "web", .module = web_mod },
                 .{ .name = "zchem", .module = zchem_mod },
                 .{ .name = "zdepict", .module = zdepict_mod },
-                .{ .name = "build_options", .module = options.createModule() },
+                .{ .name = "build_options", .module = options_mod },
             },
         }),
     });
@@ -121,6 +132,15 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&exe_tests.step);
     check_step.dependOn(&integration_tests.step);
     check_step.dependOn(&memory_tests.step);
+}
+
+/// The first seven characters of the zdepict commit `build.zig.zon` pins,
+/// which name the viewer's path and the pictures' renderer.
+fn zdepictCommit() []const u8 {
+    const zon = @embedFile("build.zig.zon");
+    const mark = "github.com/N283T/zdepict#";
+    const at = std.mem.indexOf(u8, zon, mark) orelse @panic("build.zig.zon pins no zdepict commit");
+    return zon[at + mark.len ..][0..7];
 }
 
 /// `zig build zchem-pg -Dpg-config=/path/to/pg_config`: the zchem PostgreSQL
