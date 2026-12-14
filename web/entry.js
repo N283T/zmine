@@ -252,28 +252,49 @@ function entryHeader(e, c) {
     ? (polymers.some((t) => present(t.mutation)) ? "Yes" : "No") : null;
   const classification = entry.keywords && entry.keywords.classification;
   const funding = (entry.funding || []).map((f) => f.country ? `${f.organization} (${f.country})` : f.organization);
+  const picture = e.source && e.source.source_path ? zoomablePicture(e.pdbid) : null;
+  const panels = [snapshot(e), validationSlider(e)].filter(Boolean);
   return h("header", { class: "entry-head" },
-    h("div", {},
-      h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
-        present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
-      h("h1", { class: "entry-title" }, title),
-      facts([
-        ["PDB DOI", present(entry.doi) ? external("https://doi.org/" + entry.doi, entry.doi) : null],
-        ["Classification", present(classification)
-          ? h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("struct_keywords.pdbx_keywords", classification); } }, titleCase(classification))
-          : null],
-        ["Organisms", organisms.length ? organismLinks(organisms) : null],
-        ["Expression System", hosts.length ? organismLinks(hosts) : null],
-        ["Mutations", mutation],
-        ["Deposited", entry.status && entry.status.deposited],
-        ["Released", releaseDate(e)],
-        ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
-        ["Funding", shortList(unique(funding), 2)],
-      ]),
-      entryActions(e)),
-    h("aside", { class: "entry-side" },
-      e.source && e.source.source_path ? entryPicture(e.pdbid, "large", "large") : null,
-      snapshot(e), validationSlider(e)));
+    h("div", { class: picture ? "entry-top" : "entry-top no-picture" },
+      picture,
+      h("div", { class: "entry-info" },
+        h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
+          present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
+        h("h1", { class: "entry-title" }, title),
+        facts([
+          ["PDB DOI", present(entry.doi) ? external("https://doi.org/" + entry.doi, entry.doi) : null],
+          ["Classification", present(classification)
+            ? h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("struct_keywords.pdbx_keywords", classification); } }, titleCase(classification))
+            : null],
+          ["Organisms", organisms.length ? organismLinks(organisms) : null],
+          ["Expression System", hosts.length ? organismLinks(hosts) : null],
+          ["Mutations", mutation],
+          ["Deposited", entry.status && entry.status.deposited],
+          ["Released", releaseDate(e)],
+          ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
+          ["Funding", shortList(unique(funding), 2)],
+        ]),
+        entryActions(e))),
+    panels.length ? h("div", { class: "entry-panels" }, ...panels) : null);
+}
+
+// The large picture at the head of an entry page, as a button that shows it
+// over the page at the size it was drawn. A click anywhere or Escape closes
+// it again.
+function zoomablePicture(pdbid) {
+  const id = pdbid.toUpperCase();
+  const button = h("button", { type: "button", class: "picture-button", title: `Enlarge the picture of ${id}` },
+    entryPicture(pdbid, "large", "large"));
+  button.addEventListener("click", () => {
+    if (button.querySelector(".missing")) return;
+    const dialog = h("dialog", { class: "picture-zoom", "aria-label": `Structure of ${id}` },
+      entryPicture(pdbid, "large", "zoomed"));
+    dialog.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  return button;
 }
 
 // A list that shows its first `limit` items and the rest on a click. With a

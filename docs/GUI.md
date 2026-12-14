@@ -175,7 +175,8 @@ row unless asked.
 
 A header and six tabs, after RCSB PDB's structure page:
 
-- **Header:** PDB ID, title, PDB DOI, classification, organisms,
+- **Header:** the entry's picture (see "Entry pictures") on the left,
+  enlarged over the page on a click; to its right the PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
   release dates, deposition authors (the first twelve, the rest on a
   click), and funding, one organization to a line; a row of buttons to
@@ -183,13 +184,14 @@ A header and six tabs, after RCSB PDB's structure page:
   the entry at RCSB PDB, PDBj, and PDBe at its end. Values the PDB writes
   as all-capital terms ("SUBTOMOGRAM AVERAGING") are shown in title case
   here and in the Experiment tab; names such as microscopes are not.
-  Beside it, the experimental
+  Below both, side by side, the experimental
   data snapshot (method; resolution and R-values for crystallography;
   resolution, aggregation state, and reconstruction method for EM;
   conformers for NMR) and the wwPDB validation slider: per metric, the
   entry's percentile rank among all entries and among entries of similar
   resolution, from `pdbx_vrpt_percentile_*`, with a link to the full report
-  PDF at wwPDB.
+  PDF at wwPDB. On a narrow screen everything stacks: picture, facts,
+  snapshot, validation.
 - **Structure Summary:** the 3D view, the primary citation (others
   folded), macromolecules grouped by polymer type (molecule, chains,
   length, organism, gene, UniProt, mutation, EC; a Sequence button opens
