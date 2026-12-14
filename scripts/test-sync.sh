@@ -183,6 +183,27 @@ grep -q '^rsync could not be started' "$work/no-rsync.txt"
 fsync --reload-all >"$work/reload.txt"
 grep -q '^  updated:   1$' "$work/reload.txt"
 [[ $(q 'select compare from zmine_sync_run order by sync_id desc limit 1') == all ]] || fail
+# relocate moves the recorded paths with the mirror: a copy that keeps the
+# times is then unchanged, and its entries are under the new folder.
+moved=$work/moved
+cp -Rp "$fetched" "$moved"
+"$zmine" relocate --from "$fetched/" --to "$moved" --schema zmine_fetch_test --dry-run >"$work/relocate-dry.json"
+grep -q '"dry_run":true,"runs":[1-9][0-9]*,"merged_files":0}' "$work/relocate-dry.json"
+[[ $(q "select count(*) from zmine_block_source where starts_with(source_path, '$moved/')") == 0 ]] || fail
+"$zmine" relocate --from "$fetched" --to "$moved" --schema zmine_fetch_test >"$work/relocate.json"
+grep -q '"from":"'"$fetched"'","to":"'"$moved"'","dry_run":false,"runs":[1-9]' "$work/relocate.json"
+[[ $(q "select count(*) from zmine_block_source where not starts_with(source_path, '$moved/')") == 0 ]] || fail
+"$zmine" sync "$moved" --schema zmine_fetch_test >"$work/relocated-sync.txt"
+grep -q '^  unchanged: *1$' "$work/relocated-sync.txt"
+grep -q '^  removed:   0$' "$work/relocated-sync.txt" || ! grep -q '^  removed' "$work/relocated-sync.txt"
+# A folder that is a prefix of another name is not that folder.
+"$zmine" relocate --from "${moved%ed}" --to /elsewhere --schema zmine_fetch_test >"$work/relocate-prefix.json"
+grep -q '"runs":0,"merged_files":0}' "$work/relocate-prefix.json"
+set +e
+"$zmine" relocate --from relative --to /b >/dev/null 2>&1
+status=$?
+set -e
+[[ $status -eq 2 ]] || fail
 export PGOPTIONS="-c search_path=$schema"
 q "drop schema zmine_fetch_test cascade" >/dev/null
 
@@ -192,6 +213,10 @@ PGOPTIONS="-c search_path=zmine_validation_test" "$zmine" load tests/fixtures/pd
     --schema zmine_validation_test --validation tests/fixtures/validation >/dev/null
 [[ $(PGOPTIONS="-c search_path=zmine_validation_test" q "select pdbid || '|' || pdb_deposition_date from pdbx_vrpt_summary") == '1crn|1981-04-30' ]] || fail
 [[ $(PGOPTIONS="-c search_path=zmine_validation_test" q "select role || '|' || path from zmine_import_run_file") == "validation|$root/tests/fixtures/validation/cr/1crn/1crn_validation.cif.gz" ]] || fail
+# relocate moves the merged files too.
+"$zmine" relocate --from "$root/tests/fixtures" --to /data/fixtures --schema zmine_validation_test >"$work/relocate-merged.json"
+grep -q '"runs":1,"merged_files":1}' "$work/relocate-merged.json"
+[[ $(PGOPTIONS="-c search_path=zmine_validation_test" q "select path from zmine_import_run_file") == "/data/fixtures/validation/cr/1crn/1crn_validation.cif.gz" ]] || fail
 
 q "drop schema zmine_validation_test cascade" >/dev/null
 q "drop schema $schema cascade" >/dev/null

@@ -100,6 +100,7 @@ load every category.
 - [Chemistry reference data](docs/CHEM_DOMAIN.md)
 - [SIFTS](docs/SIFTS.md)
 - [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
+- [Database dumps: restoring one, `zmine relocate`, making one](docs/DUMP.md)
 - [The browser front end (`zmine serve`)](docs/GUI.md)
 - [The MCP server (`zmine mcp`)](docs/MCP.md)
 - [Validation reports](docs/VALIDATION_REPORTS.md)

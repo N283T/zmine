@@ -87,6 +87,16 @@ pub const SyncRequest = struct {
     }
 };
 
+/// `relocate --from OLD --to NEW`.
+pub const RelocateRequest = struct {
+    /// The folder the recorded paths start with, without a trailing slash.
+    from: []const u8,
+    /// The folder they are to start with instead.
+    to: []const u8,
+    schema: ?[]const u8 = null,
+    dry_run: bool = false,
+};
+
 /// `serve`.
 pub const ServeRequest = struct {
     address: std.Io.net.IpAddress,
@@ -133,6 +143,7 @@ pub const Command = union(enum) {
     import_sifts: ImportRequest,
     survey: SurveyRequest,
     sync: SyncRequest,
+    relocate: RelocateRequest,
     serve: ServeRequest,
     mcp: McpRequest,
 };
@@ -167,6 +178,8 @@ pub const ArgumentFailure = struct {
         fetch_option_requires_fetch,
         too_many_rsync_args,
         compare_with_reload_all,
+        relocate_requires_folders,
+        invalid_relocate_folder,
     },
     value: ?[]const u8 = null,
 };
@@ -175,6 +188,52 @@ pub const ParseResult = union(enum) {
     command: Command,
     failure: ArgumentFailure,
 };
+
+/// An absolute folder, its trailing slashes dropped; null when it is not
+/// absolute or is the root itself.
+fn relocateFolder(value: []const u8) ?[]const u8 {
+    if (value.len == 0 or value[0] != '/') return null;
+    const trimmed = std.mem.trimEnd(u8, value, "/");
+    return if (trimmed.len == 0) null else trimmed;
+}
+
+fn parseRelocate(args: []const []const u8) ParseResult {
+    var from: ?[]const u8 = null;
+    var to: ?[]const u8 = null;
+    var schema: ?[]const u8 = null;
+    var dry_run = false;
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        const argument = args[index];
+        if (std.mem.eql(u8, argument, "--dry-run")) {
+            if (dry_run) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            dry_run = true;
+            continue;
+        }
+        const slot: *?[]const u8 = if (std.mem.eql(u8, argument, "--from"))
+            &from
+        else if (std.mem.eql(u8, argument, "--to"))
+            &to
+        else if (std.mem.eql(u8, argument, "--schema"))
+            &schema
+        else if (std.mem.startsWith(u8, argument, "-"))
+            return .{ .failure = .{ .kind = .unknown_argument, .value = argument } }
+        else
+            return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
+        if (slot.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+        if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
+        index += 1;
+        slot.* = args[index];
+    }
+    const old = from orelse return .{ .failure = .{ .kind = .relocate_requires_folders } };
+    const new = to orelse return .{ .failure = .{ .kind = .relocate_requires_folders } };
+    return .{ .command = .{ .relocate = .{
+        .from = relocateFolder(old) orelse return .{ .failure = .{ .kind = .invalid_relocate_folder, .value = old } },
+        .to = relocateFolder(new) orelse return .{ .failure = .{ .kind = .invalid_relocate_folder, .value = new } },
+        .schema = schema,
+        .dry_run = dry_run,
+    } } };
+}
 
 /// Parse arguments after argv[0]. No allocation or configuration discovery is
 /// performed here, making the provisional grammar straightforward to test.
@@ -215,6 +274,7 @@ pub fn parse(args: []const []const u8) ParseResult {
         }
         return .{ .command = .{ .profile_show = show } };
     }
+    if (std.mem.eql(u8, first, "relocate")) return parseRelocate(args[1..]);
     if (std.mem.eql(u8, first, "import-sifts")) {
         var path: ?[]const u8 = null;
         var schema: ?[]const u8 = null;
@@ -1004,4 +1064,19 @@ test "inspect JSON is compact and deterministic" {
         json,
     );
     try std.testing.expect(std.mem.indexOfScalar(u8, json, '\n') == null);
+}
+
+test "relocate takes two absolute folders" {
+    const ok = parse(&.{ "relocate", "--from", "/a/pdb/", "--to", "/data/pdb", "--schema", "pdb", "--dry-run" }).command.relocate;
+    try std.testing.expectEqualStrings("/a/pdb", ok.from);
+    try std.testing.expectEqualStrings("/data/pdb", ok.to);
+    try std.testing.expectEqualStrings("pdb", ok.schema.?);
+    try std.testing.expect(ok.dry_run);
+    try std.testing.expect(!parse(&.{ "relocate", "--from", "/a", "--to", "/b" }).command.relocate.dry_run);
+    try std.testing.expectEqual(.relocate_requires_folders, parse(&.{ "relocate", "--from", "/a" }).failure.kind);
+    try std.testing.expectEqual(.invalid_relocate_folder, parse(&.{ "relocate", "--from", "a", "--to", "/b" }).failure.kind);
+    try std.testing.expectEqual(.invalid_relocate_folder, parse(&.{ "relocate", "--from", "/a", "--to", "//" }).failure.kind);
+    try std.testing.expectEqual(.duplicate_option, parse(&.{ "relocate", "--from", "/a", "--from", "/b" }).failure.kind);
+    try std.testing.expectEqual(.extra_argument, parse(&.{ "relocate", "/a" }).failure.kind);
+    try std.testing.expectEqual(.missing_option_value, parse(&.{ "relocate", "--from" }).failure.kind);
 }
