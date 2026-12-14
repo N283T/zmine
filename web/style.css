@@ -234,7 +234,7 @@ a.external::after { content: "↗"; font-size: 0.6875rem; margin-left: 2px; colo
 pre.seq { font: 0.8125rem/1.5 var(--mono); margin: 4px 0; white-space: pre; overflow-x: auto; }
 .citation p { margin: 2px 0; }
 .citation-title { font-weight: 600; }
-.ligand-image { width: 120px; }
+.ligand-image { width: 200px; }
 .ligand-image .structure { aspect-ratio: 4 / 3; }
 .assemblies { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .viewer-placeholder { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 72px; border: 1px dashed var(--line); }
@@ -662,10 +662,10 @@ a.tool-button:hover, button.tool-button:hover { border-color: var(--accent); col
 .results-head { align-items: center; }
 .sort-control { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 
-/* The entry's actions under its facts, and the same entry elsewhere. */
-.entry-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.entry-actions .spacer { flex: 1; }
-.elsewhere { display: inline-flex; gap: 12px; align-items: baseline; }
+/* The entry's actions and the same entry elsewhere, at the top right of
+   its facts. */
+.entry-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin: 0 0 10px; }
+.elsewhere { display: inline-flex; gap: 12px; align-items: baseline; margin-left: 8px; }
 button.link.more { padding: 0; font: inherit; font-size: 0.875rem; }
 .snapshot .facts.wide { grid-template-columns: max-content minmax(0, 1fr); }
 
