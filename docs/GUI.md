@@ -179,9 +179,10 @@ A header and six tabs, after RCSB PDB's structure page:
   enlarged over the page on a click; to its right the PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
   release dates, deposition authors (the first twelve, the rest on a
-  click), and funding, one organization to a line; a row of buttons to
-  download the mmCIF file, copy its path, and copy a viewer command, with
-  the entry at RCSB PDB, PDBj, and PDBe at its end. Values the PDB writes
+  click), and funding, one organization to a line; above them, at the top
+  right, a row of buttons to download the mmCIF file, copy its path, and
+  copy a viewer command, with the entry at RCSB PDB, PDBj, and PDBe at its
+  end. Values the PDB writes
   as all-capital terms ("SUBTOMOGRAM AVERAGING") are shown in title case
   here and in the Experiment tab; names such as microscopes are not.
   Below both, side by side, the experimental

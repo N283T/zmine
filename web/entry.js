@@ -258,6 +258,7 @@ function entryHeader(e, c) {
     h("div", { class: picture ? "entry-top" : "entry-top no-picture" },
       picture,
       h("div", { class: "entry-info" },
+        entryActions(e),
         h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
           present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
         h("h1", { class: "entry-title" }, title),
@@ -273,8 +274,7 @@ function entryHeader(e, c) {
           ["Released", releaseDate(e)],
           ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
           ["Funding", shortList(unique(funding), 2)],
-        ]),
-        entryActions(e))),
+        ]))),
     panels.length ? h("div", { class: "entry-panels" }, ...panels) : null);
 }
 
@@ -311,7 +311,7 @@ function shortList(items, limit, separator) {
 }
 
 // What can be done with the entry, as one row of buttons, and the same entry
-// at the other PDB sites.
+// at the other PDB sites, at the top right of the entry's facts.
 function entryActions(e) {
   const id = e.pdbid.toUpperCase();
   const pid = encodeURIComponent(e.pdbid);
@@ -321,7 +321,6 @@ function entryActions(e) {
       ? h("button", { type: "button", class: "tool-button", title: `Copy the file path: ${e.source.source_path}`, onclick: () => copyText(e.source.source_path, "the file path") }, icon("copy", 16), "Path")
       : null,
     openInMenu(e),
-    h("span", { class: "spacer" }),
     h("span", { class: "elsewhere" },
       h("span", { class: "muted small" }, "Also at"),
       external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
