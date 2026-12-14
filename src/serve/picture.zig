@@ -44,6 +44,16 @@ pub const Drawing = union(enum) {
 /// the file has one, else the deposited coordinates. The PNG is allocated
 /// from `out`; the work is done in `gpa` and freed before returning.
 pub fn draw(gpa: std.mem.Allocator, out: std.mem.Allocator, raw: []const u8, size: Size) !Drawing {
+    return drawWith(gpa, out, raw, size, "1");
+}
+
+/// Draw `sdf`, one compound in 3D as an SDF, at `size`, as zdepict draws a
+/// small molecule: balls and sticks, without hydrogens.
+pub fn drawCompound(gpa: std.mem.Allocator, out: std.mem.Allocator, sdf: []const u8, size: Size) !Drawing {
+    return drawWith(gpa, out, sdf, size, null);
+}
+
+fn drawWith(gpa: std.mem.Allocator, out: std.mem.Allocator, raw: []const u8, size: Size, assembly: ?[]const u8) !Drawing {
     const source = zdepict.input.decode(gpa, raw) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return .{ .failure = "the file cannot be decompressed" },
@@ -51,7 +61,7 @@ pub fn draw(gpa: std.mem.Allocator, out: std.mem.Allocator, raw: []const u8, siz
     defer gpa.free(source);
 
     const wh = size.dimensions();
-    var options: zdepict.Options = .{ .format = .png, .width = wh[0], .height = wh[1], .assembly = "1" };
+    var options: zdepict.Options = .{ .format = .png, .width = wh[0], .height = wh[1], .assembly = assembly };
     var loaded = zdepict.load(gpa, source, options) catch |err| switch (err) {
         error.AssemblyNotFound, error.BadAssembly => retry: {
             options.assembly = null;
@@ -169,6 +179,28 @@ test "the same file draws the same bytes" {
     const second = (try draw(gpa, gpa, raw, .thumb)).png;
     defer gpa.free(second);
     try testing.expectEqualSlices(u8, first, second);
+}
+
+test "a compound is drawn from an SDF" {
+    const gpa = testing.allocator;
+    const sdf =
+        \\ethanol
+        \\  zmine
+        \\
+        \\  3  2  0  0  0  0  0  0  0  0999 V2000
+        \\   -0.9000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+        \\    0.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+        \\    1.1000    1.2000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+        \\  1  2  1  0
+        \\  2  3  1  0
+        \\M  END
+        \\$$$$
+        \\
+    ;
+    const drawing = try drawCompound(gpa, gpa, sdf, .thumb);
+    const png = drawing.png;
+    defer gpa.free(png);
+    try testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", png[0..8]);
 }
 
 test "what is not a structure is a failure, not an error" {

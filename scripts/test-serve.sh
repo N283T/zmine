@@ -405,6 +405,10 @@ grep -q '2D' "$work/body" || fail
 [[ $(curl -sS -o "$work/body" -w '%{http_code}' "$base/api/compounds/PRD_000001/structure?format=pdb&coordinates=model") == 200 ]] || fail
 grep -q '^HETATM' "$work/body" || fail
 [[ $(get '/api/compounds/ALA/structure?format=cml') == 400 ]] || fail
+# The compound in 3D, drawn by zdepict.
+[[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/picture") == '200 image/png' ]] || fail
+[[ $(head -c 4 "$work/body" | od -An -c | tr -d ' ') == '211PNG' ]] || fail
+[[ $(get '/api/compounds/NOPE/picture') == 404 ]] || fail
 [[ $(get /api/compounds/NOPE/structure) == 404 ]] || fail
 [[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/image.svg") == '200 image/svg+xml' ]] || fail
 grep -q '^<svg xmlns="http://www.w3.org/2000/svg"' "$work/body" || fail

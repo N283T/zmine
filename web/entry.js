@@ -31,7 +31,7 @@ function viewerBox(entry) {
       h("iframe", { class: "viewer", src: viewerUrl(entry), title: `3D view of ${entry.pdbid.toUpperCase()}` }),
       h("div", { class: "viewer-foot muted small" },
         h("a", { href: viewerUrl(entry), target: "_blank", rel: "noopener" }, "Open in a window"),
-        " · For measuring and analysis, open the file in ChimeraX or PyMOL with Path or Open in, above."));
+        " · For measuring and analysis, open the file in ChimeraX or PyMOL with its Path, above."));
   };
   box.append(h("div", { class: "viewer-placeholder" },
     h("button", { type: "button", class: "primary", onclick: start }, "Show in 3D"),
@@ -258,7 +258,6 @@ function entryHeader(e, c) {
     h("div", { class: picture ? "entry-top" : "entry-top no-picture" },
       picture,
       h("div", { class: "entry-info" },
-        entryActions(e),
         h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
           present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
         h("h1", { class: "entry-title" }, title),
@@ -274,21 +273,27 @@ function entryHeader(e, c) {
           ["Released", releaseDate(e)],
           ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
           ["Funding", shortList(unique(funding), 2)],
-        ]))),
+        ]),
+        entryActions(e))),
     panels.length ? h("div", { class: "entry-panels" }, ...panels) : null);
 }
 
-// The large picture at the head of an entry page, as a button that shows it
-// over the page at the size it was drawn. A click anywhere or Escape closes
-// it again.
+// The large picture at the head of an entry page, enlarged on a click.
 function zoomablePicture(pdbid) {
   const id = pdbid.toUpperCase();
-  const button = h("button", { type: "button", class: "picture-button", title: `Enlarge the picture of ${id}` },
-    entryPicture(pdbid, "large", "large"));
+  return zoomable(() => entryPicture(pdbid, "large", "large"), `the picture of ${id}`);
+}
+
+// A picture as a button that shows it over the page at the size it was
+// drawn; a click anywhere or Escape closes it again. `make` draws a new
+// image each time, so that the page's own one stays where it is.
+function zoomable(make, what) {
+  const button = h("button", { type: "button", class: "picture-button", title: `Enlarge ${what}` }, make());
   button.addEventListener("click", () => {
     if (button.querySelector(".missing")) return;
-    const dialog = h("dialog", { class: "picture-zoom", "aria-label": `Structure of ${id}` },
-      entryPicture(pdbid, "large", "zoomed"));
+    const picture = make();
+    picture.classList.add("zoomed");
+    const dialog = h("dialog", { class: "picture-zoom", "aria-label": what }, picture);
     dialog.addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => dialog.remove());
     document.body.append(dialog);
@@ -310,22 +315,34 @@ function shortList(items, limit, separator) {
   return box;
 }
 
-// What can be done with the entry, as one row of buttons, and the same entry
-// at the other PDB sites, at the top right of the entry's facts.
+// What can be done with the entry, as one row of buttons under its facts.
 function entryActions(e) {
-  const id = e.pdbid.toUpperCase();
-  const pid = encodeURIComponent(e.pdbid);
   return h("div", { class: "entry-actions" },
     h("a", { class: "tool-button", href: fileUrl(e), download: "", title: "Download the mmCIF file" }, icon("download", 16), "mmCIF"),
     e.source && e.source.source_path
       ? h("button", { type: "button", class: "tool-button", title: `Copy the file path: ${e.source.source_path}`, onclick: () => copyText(e.source.source_path, "the file path") }, icon("copy", 16), "Path")
       : null,
-    openInMenu(e),
-    h("span", { class: "elsewhere" },
-      h("span", { class: "muted small" }, "Also at"),
-      external(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
-      external(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
-      external(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe")));
+    openInMenu(e));
+}
+
+// The "Open in" menu: the entry's file in zmine's mmCIF and 3D viewers, each
+// in a window of its own, and the entry's page at the other PDB sites.
+function openInMenu(e) {
+  const id = e.pdbid.toUpperCase();
+  const pid = encodeURIComponent(e.pdbid);
+  const close = (ev) => { ev.currentTarget.closest("details").open = false; };
+  const site = (url, name) => h("a", { href: url, target: "_blank", rel: "noopener", class: "external", onclick: close }, name);
+  return h("details", { class: "menu open-in" },
+    h("summary", { title: "Open the entry in a viewer or at another PDB site" }, icon("open"), "Open in"),
+    h("div", { class: "menu-panel" },
+      h("button", { type: "button", onclick: (ev) => { close(ev); openFileWindow(e.pdbid); } }, "mmCIF viewer"),
+      e.source && e.source.source_path
+        ? h("a", { href: viewerUrl(e), target: "_blank", rel: "noopener", onclick: close }, "3D viewer (zdepict)")
+        : null,
+      h("hr", {}),
+      site(`https://www.rcsb.org/structure/${id}`, "RCSB PDB"),
+      site(`https://pdbj.org/mine/summary/${pid}`, "PDBj"),
+      site(`https://www.ebi.ac.uk/pdbe/entry/pdb/${pid}`, "PDBe")));
 }
 
 // A value the PDB writes as an all-capital term ("SUBTOMOGRAM AVERAGING"),

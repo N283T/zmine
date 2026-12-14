@@ -882,6 +882,24 @@ fn sendEntryPicture(state: *State, arena: std.mem.Allocator, conn_slot: *?pg.Con
     return sendPng(request, etag, png);
 }
 
+/// A PNG of a compound in 3D, drawn by zdepict from its ideal coordinates
+/// (else its model coordinates) as the SDF download writes them. A small
+/// molecule draws in milliseconds, so it is not cached.
+fn compoundPicture(state: *State, arena: std.mem.Allocator, json: []const u8, id: []const u8) !Response {
+    var sdf = try structure.write(arena, json, .{ .format = .sdf, .coordinates = .ideal, .hydrogens = false });
+    if (sdf == .missing) sdf = try structure.write(arena, json, .{ .format = .sdf, .coordinates = .model, .hydrogens = false });
+    const file = switch (sdf) {
+        .file => |file| file,
+        .missing => |message| return errorResponse(arena, .not_found, "no_structure", message, id),
+    };
+    state.picture_slots.waitUncancelable(state.io);
+    defer state.picture_slots.post(state.io);
+    return switch (try picture.drawCompound(state.gpa, arena, file.body, .large)) {
+        .png => |png| .{ .content_type = "image/png", .body = png },
+        .failure => |message| errorResponse(arena, .unprocessable_entity, "cannot_draw", message, id),
+    };
+}
+
 fn ifNoneMatch(request: *std.http.Server.Request, etag: []const u8) bool {
     var headers = request.iterateHeaders();
     while (headers.next()) |header| {
@@ -1332,6 +1350,13 @@ fn route(
                 },
                 .missing => |message| errorResponse(arena, .not_found, "no_structure", message, id),
             };
+        }
+        if (parts.len == 3 and std.mem.eql(u8, parts[2], "picture")) {
+            const sql = chem.structure_sql orelse
+                return errorResponse(arena, .not_found, "not_loaded", "the chem schema does not load chem_comp_atom and chem_comp_bond", null);
+            const json = (try querySmiles(state, arena, conn, sql, id)) orelse
+                return errorResponse(arena, .not_found, "not_found", "no such compound", id);
+            return compoundPicture(state, arena, json, id);
         }
         if (parts.len == 3 and std.mem.eql(u8, parts[2], "image.svg")) {
             const smiles = (try querySmiles(state, arena, conn, chem.smiles_sql, id)) orelse
