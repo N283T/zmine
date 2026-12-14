@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zmine demo</title>
+<meta name="description" content="A recorded demo of the zmine browser GUI: search, entry pages, compounds and statistics.">
+<style>
+  html { background: #060606; color: #b6b6b6; font: 14px/1.5 ui-monospace, Menlo, monospace; }
+  body { display: grid; place-items: center; min-height: 90vh; margin: 0; text-align: center; }
+  b { color: #f7a41d; }
+</style>
+</head>
+<body>
+<p id="state"><b>zmine</b> demo · loading…</p>
+<script>
+  // The demo's pages come from its service worker; on the first visit, start
+  // it, then load the page again under it.
+  const state = document.getElementById("state");
+  if (!("serviceWorker" in navigator)) {
+    state.textContent = "This demo needs a browser with service workers.";
+  } else if (navigator.serviceWorker.controller) {
+    // Under the worker this page is the GUI; seeing it means the worker
+    // could not answer, so do not load it again and again.
+    if (sessionStorage.getItem("zmine-demo-reloaded")) state.textContent = "The demo could not start. Reload the page to try again.";
+    else { sessionStorage.setItem("zmine-demo-reloaded", "1"); location.reload(); }
+  } else {
+    navigator.serviceWorker.register("sw.js", { scope: "./" }).then(() => navigator.serviceWorker.ready).then(() => {
+      sessionStorage.setItem("zmine-demo-reloaded", "1");
+      if (navigator.serviceWorker.controller) location.reload();
+      else navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+    }).catch((error) => (state.textContent = "The demo could not start: " + error.message));
+  }
+</script>
+</body>
+</html>

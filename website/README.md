@@ -10,6 +10,7 @@ The site at <https://n283t.github.io/zmine/> is built from this directory by a s
 | `src/assets/` | Stylesheet and script (`site.css`, `site.js`), taken from the zdepict site |
 | `templates/` | Shared page chrome and the docs page template |
 | `static/` | Files copied to the site root as they are; `static/img/` has the zmine logos of the ZBioKit brand (`zbiokit-projects/brand/logos/zmine`, commit 7204083), unchanged |
+| `static/demo/` | The demo: its start page, service worker and bar; the recording itself is fetched (see Demo) |
 | `scripts/check_site.py` | Checks the built site for broken links and missing pictures |
 | `build.py` | The builder |
 
@@ -46,6 +47,23 @@ cwebp -q 80 search.png -o website/docs/img/gui-search.webp
 ```
 
 The others are `#/entry/4hhb`, `#/compound/HEM`, and `#/search?q=&view=stats`.
+
+## Demo
+
+`/demo/` is the GUI of `zmine serve` over the full database, recorded: a service worker (`static/demo/sw.js`) answers each request the GUI makes from what the real server answered. Searches, entries, compounds, statistics and SQL examples that were visited while recording work; anything else says it is not in the demo.
+
+The recording (about 150 MB) is not in git. It is `zmine-demo.tar.gz` on the `demo-recording` prerelease, which `scripts/demo-fetch.sh` unpacks into `static/demo/` before a build, as the Pages workflow does.
+
+To record it again, start the recorder in front of a running `zmine serve`, walk the GUI through it in a browser, then compact and upload:
+
+```bash
+website/scripts/demo-record.py --upstream http://127.0.0.1:8766 --listen 8791 --mirror-root /path/of/the/mirror
+# visit http://127.0.0.1:8791/ ...
+website/scripts/demo-record.py --compact
+website/scripts/demo-pack.sh
+```
+
+The recorder rewrites root paths (`/api/`, `/vendor/`) to start at `/zmine/demo/`, writes the mirror's folder as `/data/pdb`, and adds `static/demo/demo.js`, the demo's bar, to the GUI's page. A service worker needs a real browser: the Claude app's own browser pane cannot run it.
 
 ## Deploying
 
