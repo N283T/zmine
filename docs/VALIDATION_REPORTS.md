@@ -43,10 +43,14 @@ block, the way `--plus` adds a plus file's:
 The report's data block must have the entry's key: the current archive
 names it `data_1ABC`, the beta archive too (only its file name and some
 items carry the extended ID), and both give the key `1abc`. A few reports
-the wwPDB published in 2026 (3zp9, 8dfx and others) name their block with
-the placeholder `data_BlockName` and carry no ID at all; since the report
-was found by the entry's key, such a block is taken as the entry's. Any
-other name that is not the entry's key fails the entry. The report's
+the wwPDB published in 2026 (36za, 3zp9, 8dfx and others, identical at
+PDBj, RCSB and PDBe) name their block with the template placeholder
+`data_BlockName`. They carry no entry ID and none of the report's checks,
+only its creation date, software, and percentile tables, so such a report
+is taken as no report: the entry loads without `pdbx_vrpt_*` rows. The file
+is still recorded as one the entry was merged from, so when the archive
+replaces it, `zmine sync` reloads the entry. Any other block name that is
+not the entry's key fails the entry. The report's
 own `entry`, `entity`, and `struct_asym` are not taken, so they never
 clash with the entry's. An entry without a report simply has no rows in the
 `pdbx_vrpt_*` tables. A report that is there but cannot be read fails the

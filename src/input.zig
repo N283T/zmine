@@ -203,7 +203,9 @@ fn addValidation(
     defer report.deinit();
     if (report.blocks.len != 1) return error.ValidationNotOneBlock;
     const report_block = &report.blocks[0];
-    if (!reportBlockMatches(report_block.key, block.key)) return error.ValidationBlockMismatch;
+    // The file stays recorded above, so a fixed report reloads the entry.
+    if (isPlaceholderBlock(report_block.key)) return;
+    if (!std.mem.eql(u8, report_block.key, block.key)) return error.ValidationBlockMismatch;
     block.categories.merge(&report_block.categories) catch |err| return switch (err) {
         error.CategoryOverlap => error.ValidationCategoryOverlap,
         else => err,
@@ -211,13 +213,13 @@ fn addValidation(
     report_block.categories = zmine.category.rows.BlockRows.empty(allocator);
 }
 
-/// Whether a validation report's block may be merged into the entry block
-/// KEY. The report was found by KEY, so its own block name only confirms it.
-/// Some reports the wwPDB published in 2026 name their block with the
-/// template placeholder `data_BlockName` and carry no other ID; those are
-/// taken as the entry's. Any other name must be the entry's key.
-fn reportBlockMatches(report_key: []const u8, key: []const u8) bool {
-    return std.mem.eql(u8, report_key, key) or std.ascii.eqlIgnoreCase(report_key, "BlockName");
+/// Whether a validation report's block is the template placeholder
+/// `data_BlockName`. Some reports the wwPDB published in 2026 (36za, 3zp9,
+/// 8dfx and others, the same at every site) have it: they hold no entry ID
+/// and none of the report's checks, only its creation date, software, and
+/// percentile tables. They are taken as no report at all.
+fn isPlaceholderBlock(report_key: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(report_key, "BlockName");
 }
 
 /// Merge the plus file of one block, if it has one.
@@ -409,12 +411,11 @@ test "a validation report is found next to a beta entry or in a report tree" {
     try std.testing.expect((try validationPathAlloc(allocator, io, "x/y.cif", "notanid", null, null)) == null);
 }
 
-test "a report block must be the entry's or the placeholder" {
-    try std.testing.expect(reportBlockMatches("1abc", "1abc"));
-    try std.testing.expect(reportBlockMatches("blockname", "1abc"));
-    try std.testing.expect(reportBlockMatches("BlockName", "1abc"));
-    try std.testing.expect(!reportBlockMatches("2abc", "1abc"));
-    try std.testing.expect(!reportBlockMatches("block", "1abc"));
+test "the placeholder report block" {
+    try std.testing.expect(isPlaceholderBlock("blockname"));
+    try std.testing.expect(isPlaceholderBlock("BlockName"));
+    try std.testing.expect(!isPlaceholderBlock("1abc"));
+    try std.testing.expect(!isPlaceholderBlock("block"));
 }
 
 test "gzip detection preserves bytes" {
