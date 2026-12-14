@@ -2,8 +2,8 @@
 
 Status: **first dump made on 2026-12-14** (schema version 29). The owner
 asked for a dump so that a lab can start from a loaded database without
-loading the whole PDB itself, published on both Zenodo (with a DOI) and
-the GitHub release of the zmine version it was made with.
+loading the whole PDB itself. It is attached to the GitHub release of the
+zmine version it was made with, and archived with that release on Zenodo.
 
 ## What a release holds
 
@@ -124,33 +124,29 @@ dump jobs, default 8). The dump reads a consistent snapshot, so the server
 may keep serving; a sync during it is not in it. The 2026-12-14 dump took
 under a minute.
 
-The same three files go to two places, and `SHA256SUMS` lets anyone check
-they agree:
+The three files are attached to the GitHub release of the zmine version
+(`gh release upload TAG` with the files, on a draft release). Its notes
+give the folders the recorded paths start with (for `zmine relocate`), the
+entry count, and the date. Publishing the release archives it on Zenodo,
+dump included:
 
-1. **Zenodo**, as a dataset record of its own, apart from the software
-   record that Zenodo's GitHub integration makes from each release (that
-   archives the source only). One dump is one version of the record, so a
-   citation keeps naming the data it used:
-
-   ```sh
-   ZENODO_TOKEN=... scripts/zenodo-dump.sh /path/to/OUT
-   ZENODO_TOKEN=... ZENODO_RECORD=123456 scripts/zenodo-dump.sh /path/to/OUT
-   ```
-
-   The first makes the record, the second a new version of the published
-   record `123456` (the id of its latest version). The script checks the
-   checksums, uploads the files, writes the description (with the entry
-   count when the `PG*` variables reach the database), and leaves a
-   **draft**: it prints the draft's address, where a person reads it and
-   presses Publish, because a published DOI cannot be withdrawn. The token
-   is a Zenodo personal access token with `deposit:write` (Zenodo, Account,
-   Applications); `ZENODO_URL=https://sandbox.zenodo.org` tries it on the
-   sandbox, and `ZENODO_CREATOR` sets the creator (`Family, Given`; git's
-   `user.name` otherwise).
-2. **The GitHub release** of the zmine version: `gh release upload TAG`
-   with the three files. Its notes give the dump's DOI, the folders the
-   recorded paths start with (for `zmine relocate`), the entry count, and
-   the date.
+- `.github/workflows/zenodo.yml` runs `scripts/zenodo-release.sh TAG` when
+  a release is published (or by hand, with the tag, from the Actions tab).
+  It downloads the release's files and source, checks `SHA256SUMS`,
+  uploads them all to one Zenodo record with the metadata in
+  `.zenodo.json`, publishes it, and adds the DOI to the release notes.
+- Zenodo's own GitHub integration is off for this repository: it archives
+  the source alone, never the files attached to a release
+  ([zenodo/zenodo#1235](https://github.com/zenodo/zenodo/issues/1235)),
+  and would make a second record.
+- The first release makes the record. Its id then goes in
+  `.github/zenodo-record` (the script prints it), and every later release
+  becomes a new version of the same record, so one DOI names all versions
+  and each version has its own.
+- The repository secret `ZENODO_TOKEN` is a Zenodo personal access token
+  with `deposit:write` and `deposit:actions`. `ZENODO_URL=https://sandbox.zenodo.org`
+  tries the script on Zenodo's sandbox, and `ZENODO_DRAFT=1` stops at the
+  draft.
 
 The tar of the entry schema must stay under 2 GiB for GitHub; past that,
 split it by table files into several tars.

@@ -1,0 +1,23 @@
+{
+  "title": "zmine",
+  "description": "<p>zmine renews PDB Mine: it loads every PDBx/mmCIF entry of the PDB archive into PostgreSQL with a Zig-native streaming pipeline, with the mmCIF categories loaded chosen by the user, summaries computed from the coordinates, the Chemical Component Dictionary with structure search, a browser front end, sync from a wwPDB site, and a read-only MCP server. Written in Zig.</p><p>A release may carry a PostgreSQL dump of a database loaded with it (<code>zmine-pdb-*.tar</code>, <code>zmine-chem-*.dump</code>, <code>SHA256SUMS</code>); restoring it is described in <a href=\"https://github.com/N283T/zmine/blob/main/docs/DUMP.md\">docs/DUMP.md</a>. The PDB data in it are from the wwPDB archive (CC0).</p>",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Nagae, Tsubasa",
+      "affiliation": "Artificial Intelligence Research Center (AIRC), National Institute of Advanced Industrial Science and Technology (AIST); Graduate School of Medical Life Science, Yokohama City University",
+      "orcid": "0009-0003-2202-8741"
+    }
+  ],
+  "keywords": [
+    "structural-biology",
+    "bioinformatics",
+    "protein-data-bank",
+    "mmcif",
+    "postgresql",
+    "database",
+    "zig"
+  ]
+}
