@@ -59,20 +59,30 @@ merged into it in `zmine_import_run_file`). These paths are used by
   removes the entries whose file under the mirror is gone.
 
 Without a mirror those parts of the GUI say the file cannot be read, and
-the rest works. With a mirror of your own, tell zmine where it is once:
+the rest works. With a mirror of your own, tell zmine where it is once,
+for the entry files and for the validation reports, which the 2026-12-14
+dump read from a folder of their own:
 
 ```sh
-zmine relocate --from /Users/nagaet/pdb/data --to /data/pdb --schema pdb
+zmine relocate --schema pdb --from /Users/nagaet/pdb/data --to /data/pdb
+zmine relocate --schema pdb --from /Users/nagaet/pdb/validation_reports --to /data/validation_reports
 ```
 
-`--from` is the folder in the recorded paths (the release notes give it;
-`select source_path from zmine_block_source limit 1` shows it), `--to` the
+`--from` is the folder in the recorded paths (the release notes give both;
+`select source_path from zmine_block_source limit 1` and
+`select path from zmine_import_run_file limit 1` show them), `--to` the
 same folder on this machine. `--dry-run` only counts what would change.
 After that the mirror is the database's own:
 
 ```sh
-zmine sync /data/pdb --schema pdb --fetch pdbj
+zmine sync /data/pdb/structures/divided/mmCIF --schema pdb \
+    --validation /data/validation_reports --fetch pdbj
 ```
+
+Tried on 2026-12-14 with the dump restored into a second database and the
+mirror reached by another path: the two relocates rewrote 514,109 load
+records and 514,020 reports in 2 seconds, and the sync then found all
+264,050 entries unchanged and removed none.
 
 brings it up to date and loads only what changed. A mirror fetched from
 PDBj has the modification times the dump's mirror had, so most entries are
@@ -96,7 +106,7 @@ history. A `--to` folder that does not exist yet is allowed, with a
 warning, so the mirror can be fetched afterwards. It prints
 
 ```json
-{"from":"/a/pdb","to":"/data/pdb","dry_run":false,"runs":514020,"merged_files":514020}
+{"from":"/a/pdb","to":"/data/pdb","dry_run":false,"runs":514109,"merged_files":0}
 ```
 
 where `runs` counts load records (`zmine_import_run`; there is one for
