@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "zmine"
+abstract: "PDBx/mmCIF entries of the PDB archive into PostgreSQL with a Zig-native streaming pipeline, with user-chosen categories, coordinate-derived summaries, chemical component search, a browser front end, and sync. A renewal of PDB Mine."
+authors:
+  - family-names: "Nagae"
+    given-names: "Tsubasa"
+    orcid: "https://orcid.org/0009-0003-2202-8741"
+    affiliation: "Artificial Intelligence Research Center (AIRC), National Institute of Advanced Industrial Science and Technology (AIST); Graduate School of Medical Life Science, Yokohama City University"
+version: "0.1.0"
+license: MIT
+repository-code: "https://github.com/N283T/zmine"
+keywords:
+  - structural-biology
+  - bioinformatics
+  - protein-data-bank
+  - mmcif
+  - postgresql
+  - zig
