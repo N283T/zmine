@@ -1,6 +1,6 @@
 # Provisional PostgreSQL lifecycle contract
 
-Status: **schema version 28 implemented; schema changes are applied by rebuilding, auxiliary objects are replaced in place**.
+Status: **schema version 29 implemented; schema changes are applied by rebuilding, auxiliary objects are replaced in place**.
 
 ## Schema ownership and versioning
 
@@ -128,7 +128,10 @@ comments on the selected category tables
 ([`DICTIONARY_TABLES.md`](DICTIONARY_TABLES.md)). Version 28 adds
 `zmine_chem_descriptor` to the chem layout, the descriptors zchem computes
 from each component's molecule ([`CHEM_DOMAIN.md`](CHEM_DOMAIN.md)).
-Version 27 and earlier databases are rejected.
+Version 29 adds `compare`, `fetch_source`, `fetched_files`,
+`fetched_bytes`, and `fetch_deleted` to `zmine_sync_run`
+([`SYNC.md`](SYNC.md#the-record-of-what-changed)).
+Version 28 and earlier databases are rejected.
 
 ## Layouts
 

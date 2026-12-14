@@ -17,13 +17,14 @@ psql -c "grant select on all tables in schema pdb, chem to zmine_reader"
 # Entries in pdb, the chemistry reference data in chem, the mirror sync
 # allowed as a role that may write; open http://127.0.0.1:8080/.
 PGUSER=zmine_reader zmine serve --schema pdb --chem-schema chem \
-    --allow-sync /path/to/mirror --sync-user zmine_writer \
+    --allow-sync /path/to/mirror --sync-user zmine_writer --sync-fetch pdbj \
     --picture-cache /path/to/pictures
 ```
 
 `--listen 0.0.0.0:8080` serves the lab network. Without `--chem-schema` the
 compound pages are hidden, and without `--allow-sync` the operations page
-only reads. Without `--picture-cache` the entry pictures are drawn again
+only reads; with `--sync-fetch pdbj` its sync first brings the mirror up
+to date from PDBj with rsync (`SYNC.md#fetching`). Without `--picture-cache` the entry pictures are drawn again
 whenever a browser does not have them.
 
 This is goal 4 of the project. It waited until the database layer was
@@ -121,7 +122,8 @@ because the server is meant for a lab network.
   `PGPASSWORD` or the password file as usual). A child keeps a long load
   out of the server's address space, reuses the CLI's cancellation and exit
   codes unchanged, and its JSON output is already deterministic. Cancelling
-  from the page sends the child `SIGINT`, which stops at an input boundary
+  from the page sends `SIGINT` to the child's process group, which stops
+  the rsync of a fetch and ends the sync at an input boundary
   (`CLI_CONTRACT.md`).
 
 The vendored client (`src/pg/`) opens one connection per `Conn`. The server
@@ -687,7 +689,8 @@ is typed as SMILES or SMARTS.
   sizes, and the resolved profiles its runs used.
 
 With `--allow-sync DIR` the panel has a button that starts `zmine sync
-DIR`, and one that stops it with `SIGINT`, which ends it at an input
+DIR` (`zmine sync DIR --fetch SOURCE`, labelled "Fetch and sync", with
+`--sync-fetch SOURCE`), and one that stops it with `SIGINT`, which ends it at an input
 boundary (`CLI_CONTRACT.md`). The sync loads the schema's own category
 selection, which the server writes to a selection file at start; it uses
 no `--plus` or `--validation` folder, so a beta-archive mirror's reports
@@ -695,7 +698,9 @@ next to the entries are found and others are not. Its output goes to a log
 file the panel shows. Progress is read from the database rather than the
 child: the sync's `zmine_sync_run` row and the `zmine_sync_change` rows it
 has committed, against the files it found to load. The panel polls every
-two seconds while a sync runs.
+two seconds while a sync runs. While rsync fetches, the run has no row
+yet and the log shows the fetch; a sync's page says what it compared and,
+after a fetch, how many files and bytes were fetched and deleted.
 
 ## Structure files
 

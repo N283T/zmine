@@ -9,6 +9,8 @@ pub const Config = struct {
     exe_path: []const u8,
     /// The mirror folder, absolute; the only one a sync may read.
     root: []const u8,
+    /// What a sync fetches from first, as `sync --fetch`.
+    fetch: ?[]const u8 = null,
     /// The entry schema, or null for the connection's current schema.
     schema: ?[]const u8,
     /// A selection file naming exactly the schema's categories, which a
@@ -72,7 +74,7 @@ pub const Job = struct {
         defer self.mutex.unlock(self.io);
         if (self.state != .running) return false;
         self.cancel_requested = true;
-        if (self.pid) |pid| std.posix.kill(pid, .INT) catch {};
+        if (self.pid) |pid| interrupt(pid);
         return true;
     }
 
@@ -101,19 +103,23 @@ pub const Job = struct {
         defer argv.deinit(self.gpa);
         try argv.appendSlice(self.gpa, &.{ self.config.exe_path, "sync", self.config.root, "--categories", self.config.categories_path });
         if (self.config.schema) |schema| try argv.appendSlice(self.gpa, &.{ "--schema", schema });
+        if (self.config.fetch) |source| try argv.appendSlice(self.gpa, &.{ "--fetch", source });
         var child = try std.process.spawn(io, .{
             .argv = argv.items,
             .environ_map = self.config.environ,
             .stdin = .ignore,
             .stdout = .{ .file = log },
             .stderr = .{ .file = log },
+            // Its own process group, so that a stop reaches the rsync it
+            // runs as well.
+            .pgid = 0,
         });
         {
             self.mutex.lockUncancelable(io);
             defer self.mutex.unlock(io);
             self.pid = child.id;
             // A cancel that came before the child existed.
-            if (self.cancel_requested) std.posix.kill(child.id.?, .INT) catch {};
+            if (self.cancel_requested) interrupt(child.id.?);
         }
         return child.wait(io);
     }
@@ -133,6 +139,8 @@ pub const Job = struct {
         try json.write(@tagName(state));
         try json.objectField("root");
         try json.write(self.config.root);
+        try json.objectField("fetch");
+        try json.write(self.config.fetch);
         try json.objectField("started_at_ms");
         try json.write(started_ms);
         try json.objectField("finished_at_ms");
@@ -164,6 +172,11 @@ pub const Job = struct {
         return tail[newline + 1 ..];
     }
 };
+
+/// SIGINT to the sync and the processes it started.
+fn interrupt(pid: std.posix.pid_t) void {
+    std.posix.kill(-pid, .INT) catch std.posix.kill(pid, .INT) catch {};
+}
 
 fn nowMs(io: std.Io) i64 {
     return @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_ms));

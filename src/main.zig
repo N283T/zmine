@@ -11,6 +11,7 @@ const input = @import("input.zig");
 const survey = @import("survey.zig");
 const serve = @import("serve.zig");
 const sync = @import("sync.zig");
+const fetch = @import("fetch.zig");
 const profile = zmine.profile;
 const Selection = zmine.category.Selection;
 
@@ -31,9 +32,10 @@ const usage =
     \\  zmine survey --manifest FILE [--jobs N]
     \\  zmine sync DIR [--dry-run] [--json] [--jobs N] [--schema NAME]
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
-    \\      [--allow-many-removals]
+    \\      [--allow-many-removals] [--compare LIST | --reload-all]
+    \\      [--fetch SOURCE [--fetch-validation SOURCE] [--rsync PATH] [--rsync-arg ARG]...]
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
-    \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]]
+    \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]]
     \\      [--picture-cache DIR]
     \\
     \\commands:
@@ -62,13 +64,17 @@ const usage =
     \\  sync DIR         Make the database match the entry files under DIR, a local
     \\                   mirror of the current or the beta archive: add new entries,
     \\                   load changed files again, and remove entries whose file is
-    \\                   gone. --dry-run only reports what would change
+    \\                   gone. --dry-run only reports what would change;
+    \\                   --compare picks what tells a changed file (default
+    \\                   path,size,time,merged); --fetch first brings DIR up to
+    \\                   date with rsync from pdbj, rcsb, pdbe, or an rsync source
     \\  serve            Serve the browser front end and its JSON API over one entry
     \\                   schema, read only, on --listen (default 127.0.0.1:8080);
     \\                   --jobs requests at a time, each with its own connection;
     \\                   --max-rows caps a SQL console result (default 10000);
     \\                   --chem-schema adds compound search over a chem schema;
-    \\                   --allow-sync lets the operations page sync DIR, as ROLE;
+    \\                   --allow-sync lets the operations page sync DIR, as ROLE,
+    \\                   fetching it first from --sync-fetch SOURCE;
     \\                   --picture-cache keeps entry pictures in DIR
     \\
     \\input:
@@ -179,7 +185,7 @@ fn runServe(init: std.process.Init, request: cli.ServeRequest) !u8 {
         .auth = auth,
         .max_rows = request.max_rows,
         .chem_schema = request.chem_schema,
-        .sync = if (sync_root) |root| .{ .root = root, .user = request.sync_user, .environ = init.environ_map } else null,
+        .sync = if (sync_root) |root| .{ .root = root, .user = request.sync_user, .fetch = request.sync_fetch, .environ = init.environ_map } else null,
         .picture_cache = request.picture_cache,
     }, &stdout.interface) catch |err| {
         if (err == error.NotChemSchema) {
@@ -246,6 +252,15 @@ fn runSync(init: std.process.Init, request: cli.SyncRequest) !u8 {
         .allow_many_removals = request.allow_many_removals,
         .plus_directory = request.plus_directory,
         .validation_directory = request.validation_directory,
+        .compare = request.compare,
+        .reload_all = request.reload_all,
+        .fetch = if (request.fetch) |value| .{
+            .source = fetch.resolve(value).?,
+            .validation_source = request.fetch_validation,
+            .rsync = request.rsync orelse "rsync",
+            .rsync_args = request.rsyncArgs(),
+            .environ = init.environ_map,
+        } else null,
     }, &selection) catch |err| {
         try writeDatabaseFailure(init.io, request.root, err, &conn);
         return if (err == error.PG) Exit.database_error else Exit.internal;
@@ -1383,6 +1398,20 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
             .{failure.value.?},
         ),
         .sync_user_requires_allow_sync => "error: --sync-user requires --allow-sync DIR\n",
+        .sync_fetch_requires_allow_sync => "error: --sync-fetch requires --allow-sync DIR\n",
+        .invalid_fetch_source => try std.fmt.bufPrint(
+            &buffer,
+            "error: '{s}' is not a site (pdbj, rcsb, pdbe) an rsync source (rsync://HOST/MODULE/PATH or HOST::MODULE/PATH), or an absolute folder\n",
+            .{failure.value.?},
+        ),
+        .invalid_compare => try std.fmt.bufPrint(
+            &buffer,
+            "error: invalid --compare value '{s}' (expected a comma-separated list of path, size, time, merged)\n",
+            .{failure.value.?},
+        ),
+        .fetch_option_requires_fetch => try std.fmt.bufPrint(&buffer, "error: {s} requires --fetch SOURCE\n", .{failure.value.?}),
+        .too_many_rsync_args => "error: --rsync-arg may be given at most 16 times\n",
+        .compare_with_reload_all => "error: --reload-all loads every entry again; it cannot be used with --compare\n",
         .invalid_max_rows => try std.fmt.bufPrint(
             &buffer,
             "error: invalid --max-rows value '{s}' (expected 1..1000000)\n",

@@ -591,16 +591,18 @@ function renderOps() {
     } else {
       const running = job.state === "running";
       nodes.push(h("div", { class: "sql-bar" },
-        h("span", {}, "Mirror ", h("span", { class: "mono" }, job.root)),
+        h("span", {}, "Mirror ", h("span", { class: "mono" }, job.root),
+          job.fetch ? h("span", {}, ", fetched from ", h("span", { class: "mono" }, job.fetch), " first") : null),
         h("span", { class: "spacer" }),
         h("button", {
           class: "primary", disabled: running || data.database.lock_held,
           onclick: async () => {
-            if (!confirm(`Sync the database with ${job.root}? New and changed entries are loaded and removed ones deleted.`)) return;
+            const first = job.fetch ? `Fetch ${job.root} from ${job.fetch} with rsync, then sync the database with it?` : `Sync the database with ${job.root}?`;
+            if (!confirm(`${first} New and changed entries are loaded and removed ones deleted.`)) return;
             try { await api("/api/sync", {}); } catch (error) { alert(error.message); }
             loadSync();
           },
-        }, "Start sync"),
+        }, job.fetch ? "Fetch and sync" : "Start sync"),
         h("button", {
           disabled: !running || job.cancel_requested,
           onclick: async () => {
@@ -783,6 +785,10 @@ async function renderSyncDetail(id) {
       stat("Removed", s.removed ?? data.logged.removed ?? 0),
       stat("Failed", s.failed ?? data.logged.failed ?? 0),
       s.cancelled ? stat("Stopped", "yes") : null),
+    h("p", { class: "muted" }, s.compare === "all" ? "Every entry found was loaded again (--reload-all)."
+      : `Files were compared with the database by ${s.compare.split(",").join(", ")}.`),
+    s.fetch_source ? h("p", {}, "Fetched first from ", h("span", { class: "mono" }, s.fetch_source), ": ",
+      `${s.fetched_files.toLocaleString()} files (${formatBytes(s.fetched_bytes)}), ${s.fetch_deleted.toLocaleString()} deleted.`) : null,
     h("h2", {}, "Changes"),
     data.changes.length === 0 ? h("p", { class: "muted" }, "Nothing changed.") :
       table(data.changes, [["pdbid", "Entry"], ["action", "Action"], ["source_path", "File"], ["run_id", "Run", true], ["detail", "Detail"]],
