@@ -5,6 +5,7 @@
 //! `zmine_chem_descriptor`.
 
 const std = @import("std");
+const catalog = @import("zmine").catalog;
 
 pub const Mode = enum { text, substructure, smarts, similarity };
 
@@ -422,6 +423,71 @@ const test_schemas: Schemas = .{
     .entry_chem_comp = true,
     .entry_pdbx_molecule = true,
 };
+
+/// Every row of every loaded category of a compound's definition blocks,
+/// for reading the definition as the file: the compound's own block (a CCD
+/// component or a PRD) and the blocks of its `comp_ids`, in load order,
+/// each with its categories in catalog order, a category's rows as
+/// `row_to_json` objects in the stored column order. `categories` is the
+/// schema's comma-separated list from `zmine_schema_metadata`; `$1` is the
+/// compound ID in upper case. No row when the compound does not exist.
+pub fn definitionSqlAlloc(arena: std.mem.Allocator, chem: []const u8, categories: []const u8) ![]const u8 {
+    var sql: std.Io.Writer.Allocating = .init(arena);
+    const writer = &sql.writer;
+    try writer.print(
+        \\with c as (select compound_id, comp_ids from {0s}.zmine_compound where compound_id = $1::text),
+        \\bl as (
+        \\    select b.block_id, b.block_name, b.block_ordinal from {0s}.zmine_block b, c
+        \\    where b.block_name = c.compound_id
+        \\        or b.block_id in (select x.block_id from {0s}.chem_comp x where x.id = any(c.comp_ids))
+        \\)
+        \\select json_build_object('compound_id', c.compound_id, 'blocks', coalesce((select json_agg(json_build_object(
+        \\    'block', bl.block_name,
+        \\    'categories', (select coalesce(json_agg(json_build_object('category', k.name, 'items', k.items, 'rows', k.rows) order by k.ord), '[]'::json) from (
+    , .{chem});
+    var names = std.mem.splitScalar(u8, categories, ',');
+    var ordinal: usize = 0;
+    while (names.next()) |raw| {
+        const name = std.mem.trim(u8, raw, " ");
+        // Stored names are lower-case letters, digits, and underscores.
+        if (name.len == 0 or !storedName(name)) continue;
+        const category = catalog.findCategoryIndex(name) orelse continue;
+        try writer.print("\n        {s}select {d} as ord, '{s}' as name, '{{", .{ if (ordinal == 0) "" else "union all ", ordinal, name });
+        // Each stored column and the item it holds, spelled as in the
+        // dictionary (`model_Cartn_x`), for writing the rows back as mmCIF.
+        for (catalog.categories[category].items, 0..) |item, index| {
+            try writer.print("{s}\"{s}\":\"{s}\"", .{ if (index == 0) "" else ",", item.storedColumn(), item.name });
+        }
+        try writer.print("}}'::json as items, (select json_agg(row_to_json(x)) from {s}.\"{s}\" x where x.block_id = bl.block_id) as rows", .{ chem, name });
+        ordinal += 1;
+    }
+    if (ordinal == 0) try writer.writeAll("\n        select 0 as ord, null::text as name, null::json as items, null::json as rows");
+    try writer.writeAll(
+        \\
+        \\    ) k where k.rows is not null)
+        \\) order by bl.block_ordinal) from bl), '[]'::json))::text
+        \\from c
+    );
+    return sql.written();
+}
+
+fn storedName(name: []const u8) bool {
+    for (name) |char| switch (char) {
+        'a'...'z', '0'...'9', '_' => {},
+        else => return false,
+    };
+    return true;
+}
+
+test "the definition SQL reads every listed category of the blocks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const sql = try definitionSqlAlloc(arena.allocator(), "\"chem\"", "chem_comp,chem_comp_atom,Bad-Name");
+    try std.testing.expect(std.mem.indexOf(u8, sql, "\"chem\".\"chem_comp_atom\" x where x.block_id = bl.block_id") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "union all select 1 as ord, 'chem_comp_atom'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "\"model_cartn_x\":\"model_Cartn_x\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "Bad-Name") == null);
+}
 
 test "text search matches the ID or the name" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

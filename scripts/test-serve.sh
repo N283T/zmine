@@ -409,6 +409,11 @@ grep -q '^HETATM' "$work/body" || fail
 [[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/picture") == '200 image/png' ]] || fail
 [[ $(head -c 4 "$work/body" | od -An -c | tr -d ' ') == '211PNG' ]] || fail
 [[ $(get '/api/compounds/NOPE/picture') == 404 ]] || fail
+# Every loaded category of the definition, with the dictionary's item names.
+[[ $(get '/api/compounds/ALA/definition') == 200 ]] || fail
+grep -q '"category" : "chem_comp_atom"' "$work/body" || grep -q '"category":"chem_comp_atom"' "$work/body" || fail
+grep -q '"model_cartn_x" *: *"model_Cartn_x"' "$work/body" || fail
+[[ $(get '/api/compounds/NOPE/definition') == 404 ]] || fail
 [[ $(get /api/compounds/NOPE/structure) == 404 ]] || fail
 [[ $(curl -sS -o "$work/body" -w '%{http_code} %{content_type}' "$base/api/compounds/ALA/image.svg") == '200 image/svg+xml' ]] || fail
 grep -q '^<svg xmlns="http://www.w3.org/2000/svg"' "$work/body" || fail

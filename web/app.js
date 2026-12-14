@@ -430,42 +430,10 @@ function renderCompounds() {
   run();
 }
 
-// A structure file of the compound, written by the server from its first
-// definition: a format, a set of coordinates, and whether to keep the
-// hydrogens the definition lists (by default kept in 3D, left out in 2D).
-const structureChoice = { format: "sdf", coordinates: "ideal", hydrogens: "" };
+// ---- Compound page ----------------------------------------------------------
 
-function structureDownload(id) {
-  const choose = (key, options, label) => h("select", {
-    "aria-label": label, onchange: (e) => { structureChoice[key] = e.target.value; },
-  }, options.map(([value, text]) => h("option", { value, selected: structureChoice[key] === value }, text)));
-  const download = () => {
-    const params = new URLSearchParams({ format: structureChoice.format, coordinates: structureChoice.coordinates });
-    if (structureChoice.hydrogens) params.set("hydrogens", structureChoice.hydrogens);
-    const url = `/api/compounds/${encodeURIComponent(id)}/structure?${params}`;
-    fetch(url).then(async (response) => {
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error?.message || `HTTP ${response.status}`);
-      }
-      const name = (response.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${id}.${structureChoice.format}`;
-      const link = h("a", { href: URL.createObjectURL(await response.blob()), download: name });
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    }).catch((error) => toast(`No file: ${error.message}`));
-  };
-  return h("span", { class: "structure-download" },
-    choose("format", [["sdf", "SDF"], ["mol", "MOL"], ["mol2", "MOL2"], ["pdb", "PDB"], ["xyz", "XYZ"]], "File format"),
-    choose("coordinates", [["ideal", "Ideal 3D"], ["model", "Model 3D"], ["2d", "2D"]], "Coordinates"),
-    choose("hydrogens", [["", "Usual H"], ["true", "With H"], ["false", "No H"]], "Hydrogens"),
-    h("button", { type: "button", class: "tool-button", onclick: download,
-      title: "Written by zchem from the definition's atoms and bonds" }, icon("download", 16), "Download"));
-}
-
-// The descriptors of each definition of a compound, one column each, in
-// groups; a row's label explains itself on hover.
+// The descriptors of each definition of a compound, in groups, one card a
+// group; a row's label explains itself on hover.
 const compoundPropertyGroups = [
   ["Size", ["mol_weight", "exact_mass", "heavy_atoms", "heteroatoms", "formal_charge"]],
   ["Polarity", ["logp", "molar_refractivity", "tpsa", "h_bond_donors", "h_bond_acceptors", "lipinski_donors", "lipinski_acceptors"]],
@@ -473,87 +441,345 @@ const compoundPropertyGroups = [
   ["Drug-likeness", ["qed", "sa_score", "lipinski_violations"]],
 ];
 
-function compoundPropertyTable(rows) {
+function compoundPropertyCards(rows) {
   if (!rows || !rows.length) return null;
   const several = rows.length > 1;
   return [
-    h("div", { class: "scroll" }, h("table", { class: "entry-table prop-table" },
-      several ? h("thead", {}, h("tr", {}, h("th", {}, "Property"), rows.map((r) => h("th", { class: "num mono" }, r.comp_id)))) : null,
-      h("tbody", {}, compoundPropertyGroups.map(([group, names]) => [
-        h("tr", { class: "prop-group" }, h("th", { colspan: String(rows.length + 1) }, group)),
-        names.map((name) => h("tr", {},
-          h("td", { title: compoundProperty[name][6] }, compoundProperty[name][1]),
-          rows.map((r) => {
-            const v = propertyValue(name, r[name]);
-            return h("td", { class: "num" }, v ?? h("span", { class: "null" }, "—"));
-          }))),
-      ])))),
+    h("div", { class: "prop-groups" }, compoundPropertyGroups.map(([group, names]) =>
+      h("div", { class: "panel prop-card" },
+        h("h3", {}, group),
+        h("table", { class: "prop-table" },
+          several ? h("thead", {}, h("tr", {}, h("th", {}), rows.map((r) => h("th", { class: "num mono" }, r.comp_id)))) : null,
+          h("tbody", {}, names.map((name) => h("tr", {},
+            h("td", { title: compoundProperty[name][6] }, compoundProperty[name][1]),
+            rows.map((r) => {
+              const v = propertyValue(name, r[name]);
+              return h("td", { class: "num" }, v ?? h("span", { class: "null" }, "—"));
+            })))))))),
     h("p", { class: "muted small" }, "Computed by zchem from the atoms and bonds of the definition", several ? "s" : "",
-      ", as RDKit computes them; the formula is ", rows.map((r, i) => [i ? ", " : "", h("span", { class: "mono" }, r.formula)]), "."),
+      ", as RDKit computes them. Hover a name for what it means."),
   ];
 }
 
 // The release status codes of the Chemical Component Dictionary.
 const releaseStatus = { REL: "Released", OBS: "Obsolete", HOLD: "On hold", HPUB: "On hold until publication", REF_ONLY: "Reference only", WAIT: "Waiting" };
 
-async function renderCompound(id) {
-  show(h("p", { class: "muted" }, "Loading " + id + "…"));
+const compoundTabs = [
+  ["summary", "Summary"],
+  ["files", "Files"],
+  ["definition", "Definition"],
+  ["entries", "Entries"],
+];
+
+const compoundCache = { id: null, data: null, definition: null };
+
+async function loadCompound(id) {
+  const key = id.toUpperCase();
+  if (compoundCache.id !== key) {
+    compoundCache.data = await api("/api/compounds/" + encodeURIComponent(id));
+    compoundCache.definition = null;
+    compoundCache.id = key;
+  }
+  return compoundCache.data;
+}
+
+async function loadDefinition(id) {
+  await loadCompound(id);
+  if (!compoundCache.definition) {
+    const def = await api(`/api/compounds/${encodeURIComponent(id)}/definition`);
+    // Rows come in key order; a category with an ordinal keeps the file's.
+    for (const block of def.blocks) {
+      for (const k of block.categories) {
+        const key = ["pdbx_ordinal", "ordinal"].find((name) => k.rows.length && typeof k.rows[0][name] === "number");
+        if (key) k.rows.sort((a, b) => a[key] - b[key]);
+      }
+    }
+    compoundCache.definition = def;
+  }
+  return compoundCache.definition;
+}
+
+async function renderCompound(id, tab) {
+  const current = compoundTabs.some(([t]) => t === tab) ? tab : "summary";
+  if (compoundCache.id !== id.toUpperCase()) show(h("p", { class: "muted" }, "Loading " + id + "…"));
   let data;
   try {
-    data = await api("/api/compounds/" + encodeURIComponent(id));
+    data = await loadCompound(id);
   } catch (error) {
     return showError(error);
   }
   const c = data.compound;
-  const cc = data.chem_comp || {};
-  const entryAttribute = c.source === "prd" ? "pdbx_molecule.prd_id" : "chem_comp.id";
-  const smiles = c.canonical_smiles || (data.smiles.find((x) => x.canonical_smiles) || {}).canonical_smiles;
+  const body = current === "files" ? compoundFiles(c)
+    : current === "definition" ? compoundDefinition(c)
+      : current === "entries" ? compoundEntries(data, c, Infinity)
+        : compoundSummary(data, c);
   show(
-    h("header", { class: "entry-head compound-page" },
-      h("aside", { class: "compound-pictures" },
-        c.canonical_smiles ? h("figure", { class: "panel compound-picture" },
-          zoomable(() => structureImage(structureUrl(c.compound_id), `${c.compound_id} in 2D`, true), `${c.compound_id} in 2D`),
-          h("figcaption", { class: "muted small" }, "2D")) : null,
-        info.structure_files ? compoundPicture3d(c.compound_id) : null),
-      h("div", {},
+    compoundHeader(data),
+    h("nav", { class: "tabs" }, compoundTabs.map(([t, label]) =>
+      h("a", { href: `#/compound/${encodeURIComponent(c.compound_id)}${t === "summary" ? "" : "/" + t}`, class: t === current ? "active" : null },
+        t === "entries" && data.entries_known ? `${label} (${data.entry_count.toLocaleString()})` : label))),
+    body);
+  document.title = `${c.compound_id} · zmine`;
+}
+
+function compoundEntryAttribute(c) {
+  return c.source === "prd" ? "pdbx_molecule.prd_id" : "chem_comp.id";
+}
+
+function compoundHeader(data) {
+  const c = data.compound;
+  const cc = data.chem_comp || {};
+  const smiles = c.canonical_smiles || (data.smiles.find((x) => x.canonical_smiles) || {}).canonical_smiles;
+  const inchikey = (data.descriptors.find((d) => d.type === "InChIKey") || {}).descriptor;
+  const copyable = (label, value) => h("button", { type: "button", class: "copy-line", title: `Copy the ${label}`, onclick: () => copyText(value, `the ${label}`) },
+    h("span", { class: "copy-label" }, label), h("span", { class: "mono" }, value), icon("copy", 14));
+  return h("header", { class: "entry-head compound-page" },
+    h("aside", { class: "compound-pictures" },
+      c.canonical_smiles ? h("figure", { class: "panel compound-picture" },
+        zoomable(() => structureImage(structureUrl(c.compound_id), `${c.compound_id} in 2D`, true), `${c.compound_id} in 2D`),
+        h("figcaption", { class: "muted small" }, "2D")) : null,
+      info.structure_files ? compoundPicture3d(c.compound_id) : null),
+    h("div", { class: "compound-info" },
+      h("div", { class: "entry-id-row" },
         h("div", { class: "entry-id" }, h("span", { class: "mono" }, c.compound_id), h("span", { class: "tag" }, c.source.toUpperCase())),
-        h("h1", { class: "entry-title" }, c.name || ""),
-        facts([
-          ["Formula", present(c.formula) ? h("span", { class: "mono" }, c.formula) : null],
-          ["Formula Weight", present(cc.formula_weight) ? `${num(cc.formula_weight, 3)} g/mol` : null],
-          ["Type", term(cc.type)],
-          ["Status", releaseStatus[cc.pdbx_release_status] || cc.pdbx_release_status],
-          ["Released", cc.pdbx_initial_date],
-          ["Modified", cc.pdbx_modified_date],
-          ["Definitions", c.comp_ids.length > 1 || c.comp_ids[0] !== c.compound_id ? c.comp_ids.join(", ") : null],
-        ]),
         h("div", { class: "entry-actions" },
-          data.entries_known && data.entry_count
-            ? h("button", { type: "button", class: "tool-button", onclick: () => findEntriesWith(entryAttribute, c.compound_id) },
-              icon("search", 16), `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"}`)
-            : null,
-          smiles ? h("button", { type: "button", class: "tool-button", onclick: () => copyText(smiles, "the SMILES") }, icon("copy", 16), "SMILES") : null,
-          info.structure_files ? structureDownload(c.compound_id) : null,
+          info.structure_files ? h("a", { class: "tool-button", href: `#/compound/${encodeURIComponent(c.compound_id)}/files` }, icon("download", 16), "Files") : null,
           c.source === "prd" ? null : h("details", { class: "menu open-in" },
             h("summary", { title: "The compound at another PDB site" }, icon("open"), "Open in"),
             h("div", { class: "menu-panel" },
               external(`https://www.rcsb.org/ligand/${encodeURIComponent(c.compound_id)}`, "RCSB PDB"),
-              external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe")))))),
-    section("SMILES",
-      grid(data.smiles, [["Block", (r) => r.block_id], ["Canonical SMILES", (r) => present(r.canonical_smiles) ? h("span", { class: "mono" }, r.canonical_smiles) : null],
-        ["Warnings", (r) => r.warnings], ["Error", (r) => r.error]])),
-    section("Properties", compoundPropertyTable(data.properties)),
-    data.descriptors.length ? section("Descriptors",
-      grid(data.descriptors, [["Component", (r) => r.comp_id], ["Type", (r) => r.type], ["Program", (r) => r.program],
-        ["Descriptor", (r) => h("span", { class: "mono descriptor" }, r.descriptor)]])) : null,
-    section("Entries",
-      data.entries_known
-        ? [h("p", { class: "muted small" }, `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry contains" : "entries contain"} ${c.compound_id}` +
-            (data.entry_count > data.entries.length ? `; the first ${data.entries.length.toLocaleString()} are listed` : "")),
-          h("div", { class: "tags" }, data.entries.map((pdbid) => h("a", { class: "tag mono", href: "#/entry/" + pdbid }, pdbid.toUpperCase())))]
-        : h("p", { class: "muted" }, "The entry schema does not load chem_comp or pdbx_molecule.")),
-  );
-  document.title = `${c.compound_id} · zmine`;
+              external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe"))))),
+      h("h1", { class: "entry-title" }, c.name || ""),
+      facts([
+        ["Formula", present(c.formula) ? h("span", { class: "mono" }, c.formula) : null],
+        ["Formula Weight", present(cc.formula_weight) ? `${num(cc.formula_weight, 3)} g/mol` : null],
+        ["Type", term(cc.type)],
+        ["Status", releaseStatus[cc.pdbx_release_status] || cc.pdbx_release_status],
+        ["Released", cc.pdbx_initial_date],
+        ["Modified", cc.pdbx_modified_date],
+        ["Definitions", c.comp_ids.length > 1 || c.comp_ids[0] !== c.compound_id ? c.comp_ids.join(", ") : null],
+      ]),
+      h("div", { class: "copy-lines" },
+        smiles ? copyable("SMILES", smiles) : null,
+        present(inchikey) ? copyable("InChIKey", inchikey) : null),
+      data.entries_known && data.entry_count
+        ? h("button", { type: "button", class: "primary entries-button", onclick: () => findEntriesWith(compoundEntryAttribute(c), c.compound_id) },
+          icon("search", 16), `Find the ${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"} with ${c.compound_id}`)
+        : null));
+}
+
+function compoundSummary(data, c) {
+  return [
+    section("Properties", compoundPropertyCards(data.properties)),
+    info.structure_search && c.canonical_smiles ? similarCompounds(c) : null,
+    section("Identifiers",
+      grid(data.smiles, [["Block", (r) => r.block_id], ["Canonical SMILES (zchem)", (r) => present(r.canonical_smiles) ? h("span", { class: "mono" }, r.canonical_smiles) : null],
+        ["Warnings", (r) => r.warnings], ["Error", (r) => r.error]]),
+      data.descriptors.length ? grid(data.descriptors, [["Component", (r) => r.comp_id], ["Type", (r) => r.type], ["Program", (r) => [r.program, r.program_version ? ` ${r.program_version}` : ""]],
+        ["Descriptor", (r) => h("span", { class: "mono" }, r.descriptor)]]) : null),
+    compoundEntries(data, c, 24),
+  ];
+}
+
+// Compounds like this one: a similarity search with its own SMILES, best
+// first, itself left out, with a way into the full search.
+function similarCompounds(c) {
+  const box = h("div", { class: "cards similar-cards" }, h("p", { class: "muted" }, "Searching…"));
+  const more = h("p", { class: "muted small" });
+  const threshold = "0.5";
+  api("/api/compounds/search", { mode: "similarity", query: c.canonical_smiles, threshold, offset: 0, limit: 13 }).then((found) => {
+    const others = found.compounds.filter((x) => x.compound_id !== c.compound_id).slice(0, 12);
+    if (!others.length) {
+      box.replaceChildren(h("p", { class: "muted" }, "No other compound reaches a Tanimoto similarity of 0.5."));
+      return;
+    }
+    box.replaceChildren(...others.map((x) => h("a", { class: "card similar-card", href: "#/compound/" + encodeURIComponent(x.compound_id) },
+      x.canonical_smiles ? structureImage(structureUrl(x.compound_id), x.compound_id) : h("div", { class: "structure" }),
+      h("div", { class: "meta" }, h("span", { class: "mono" }, x.compound_id), h("span", { class: "similarity" }, x.similarity.toFixed(2))),
+      h("div", { class: "name", title: x.name || "" }, x.name || "—"))));
+    more.replaceChildren(`${(found.total - 1).toLocaleString()} other ${found.total === 2 ? "compound reaches" : "compounds reach"} a Tanimoto similarity of ${threshold} on Morgan fingerprints. `,
+      h("a", { href: "#/compounds", onclick: () => { Object.assign(compoundState, { mode: "similarity", query: c.canonical_smiles, threshold, offset: 0, sort: "" }); } },
+        "Search them all, or with another threshold"));
+  }).catch((error) => box.replaceChildren(h("p", { class: "error" }, error.message)));
+  return section("Similar Compounds", more, box);
+}
+
+function compoundEntries(data, c, limit) {
+  if (!data.entries_known) return section("Entries", h("p", { class: "muted" }, "The entry schema does not load chem_comp or pdbx_molecule."));
+  if (!data.entry_count) return section("Entries", h("p", { class: "muted" }, `No loaded entry contains ${c.compound_id}.`));
+  const shown = data.entries.slice(0, limit);
+  return section("Entries",
+    h("p", { class: "muted small" }, `${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry contains" : "entries contain"} ${c.compound_id}`,
+      shown.length < data.entry_count ? `; ${shown.length === data.entries.length ? "the first" : ""} ${shown.length.toLocaleString()} shown. ` : ". ",
+      h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith(compoundEntryAttribute(c), c.compound_id); } }, "Search them as entries"),
+      limit !== Infinity && data.entries.length > limit ? [" · ", h("a", { href: `#/compound/${encodeURIComponent(c.compound_id)}/entries` }, "List more")] : null),
+    h("div", { class: "tags" }, shown.map((pdbid) => h("a", { class: "tag mono", href: "#/entry/" + pdbid }, pdbid.toUpperCase()))));
+}
+
+// ---- Files: what can be downloaded, shown before it is --------------------
+
+const structureChoice = { format: "sdf", coordinates: "ideal", hydrogens: "" };
+
+const structureFormats = [
+  ["sdf", "SDF", "One record with ID and NAME fields. RDKit, Open Babel, most chemistry tools."],
+  ["mol", "MOL", "A single molfile (V2000)."],
+  ["mol2", "MOL2", "Tripos MOL2 with atom types, for docking programs."],
+  ["pdb", "PDB", "HETATM records, for structure viewers."],
+  ["xyz", "XYZ", "Elements and coordinates only."],
+  ["cif", "mmCIF", "The dictionary definition as stored: every category of the component, rebuilt from the database."],
+];
+
+function compoundFiles(c) {
+  const preview = h("pre", { class: "file-preview" }, "");
+  const nameLine = h("span", { class: "mono" });
+  const note = h("p", { class: "muted small" });
+  const options = h("div", { class: "file-options" });
+  let text = "";
+  let name = "";
+
+  const group = (label, key, choices, disabled) => h("div", { class: "file-option" },
+    h("span", { class: "setting-label" }, label),
+    h("div", { class: "view-toggle mode-toggle", role: "group", "aria-label": label },
+      choices.map(([value, text]) => h("button", {
+        type: "button", class: structureChoice[key] === value ? "on" : null, disabled,
+        onclick: () => { structureChoice[key] = value; draw(); },
+      }, text))));
+
+  async function load() {
+    nameLine.textContent = "";
+    preview.textContent = "Loading…";
+    try {
+      if (structureChoice.format === "cif") {
+        text = definitionCif(await loadDefinition(c.compound_id));
+        name = `${c.compound_id}.cif`;
+      } else {
+        const params = new URLSearchParams({ format: structureChoice.format, coordinates: structureChoice.coordinates });
+        if (structureChoice.hydrogens) params.set("hydrogens", structureChoice.hydrogens);
+        const response = await fetch(`/api/compounds/${encodeURIComponent(c.compound_id)}/structure?${params}`);
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          throw new Error(body?.error?.message || `HTTP ${response.status}`);
+        }
+        name = (response.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${c.compound_id}.${structureChoice.format}`;
+        text = await response.text();
+      }
+      nameLine.textContent = `${name} · ${text.split("\n").length.toLocaleString()} lines`;
+      preview.textContent = text;
+    } catch (error) {
+      text = "";
+      preview.textContent = `No file: ${error.message}`;
+    }
+  }
+
+  function draw() {
+    const cif = structureChoice.format === "cif";
+    options.replaceChildren(
+      group("Format", "format", structureFormats.map(([v, l]) => [v, l])),
+      group("Coordinates", "coordinates", [["ideal", "Ideal 3D"], ["model", "Model 3D"], ["2d", "2D layout"]], cif),
+      group("Hydrogens", "hydrogens", [["", "As usual"], ["true", "Keep"], ["false", "Leave out"]], cif));
+    note.textContent = structureFormats.find(([v]) => v === structureChoice.format)[2] +
+      (cif ? "" : " Written by zchem from the definition's atoms and bonds; hydrogens are kept in 3D and left out in 2D unless chosen.");
+    load();
+  }
+
+  const download = () => {
+    if (!text) return;
+    const link = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  draw();
+  return section("Files",
+    h("div", { class: "panel file-panel" },
+      options, note,
+      h("div", { class: "file-bar" }, nameLine, h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "tool-button", onclick: () => text && copyText(text, "the file") }, icon("copy", 16), "Copy"),
+        h("button", { type: "button", class: "primary", onclick: download }, icon("download", 16), "Download")),
+      preview));
+}
+
+// ---- Definition: the stored categories, as tables ---------------------------
+
+function compoundDefinition(c) {
+  const box = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  loadDefinition(c.compound_id).then((def) => {
+    box.replaceChildren(
+      h("p", { class: "muted small" }, "Every category of the definition as loaded into the database. ",
+        h("a", { href: `#/compound/${encodeURIComponent(c.compound_id)}/files`, onclick: () => { structureChoice.format = "cif"; } }, "See it as an mmCIF file")),
+      ...def.blocks.flatMap((block) => [
+        def.blocks.length > 1 ? h("h2", { class: "block-head mono" }, `data_${block.block}`) : null,
+        h("nav", { class: "category-jump" }, block.categories.map((k) =>
+          h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); document.getElementById(`def-${block.block}-${k.category}`)?.scrollIntoView({ behavior: "smooth" }); } },
+            k.category, h("span", { class: "muted" }, ` ${k.rows.length}`)))),
+        ...block.categories.map((k) => definitionCategory(block.block, k)),
+      ].filter(Boolean)));
+  }).catch((error) => box.replaceChildren(h("p", { class: "error" }, error.message)));
+  return box;
+}
+
+function definitionColumns(rows) {
+  return Object.keys(rows[0]).filter((key) => key !== "block_id" && rows.some((r) => r[key] !== null));
+}
+
+function definitionCategory(block, k) {
+  const columns = definitionColumns(k.rows);
+  const cell = (v) => v === null || v === undefined ? h("span", { class: "null" }, "?") : String(v);
+  const content = k.rows.length === 1
+    ? h("dl", { class: "facts wide def-facts" }, columns.map((col) => [h("dt", { class: "mono" }, col), h("dd", {}, cell(k.rows[0][col]))]))
+    : h("div", { class: "scroll def-table" }, h("table", { class: "entry-table" },
+      h("thead", {}, h("tr", {}, columns.map((col) => h("th", { class: "mono" }, col)))),
+      h("tbody", {}, k.rows.map((r) => h("tr", {}, columns.map((col) => h("td", { class: typeof r[col] === "number" ? "num" : null }, cell(r[col]))))))));
+  return h("section", { class: "entry-section", id: `def-${block}-${k.category}` },
+    h("h2", { class: "mono" }, k.category, h("span", { class: "muted small" }, ` ${k.rows.length.toLocaleString()} ${k.rows.length === 1 ? "row" : "rows"}`)),
+    content);
+}
+
+// The definition as mmCIF text: a category of one row as name-value pairs,
+// one of several as a loop. Items no row has are left out, as the
+// dictionary's files leave them out; a missing value is written `?`.
+function definitionCif(def) {
+  const out = [];
+  for (const block of def.blocks) {
+    out.push(`data_${block.block}`, "#");
+    for (const k of block.categories) {
+      const columns = definitionColumns(k.rows);
+      if (!columns.length) continue;
+      const item = (col) => (k.items && k.items[col]) || col;
+      if (k.rows.length === 1) {
+        const width = Math.max(...columns.map((col) => k.category.length + item(col).length + 2)) + 1;
+        for (const col of columns) {
+          const name = `_${k.category}.${item(col)}`;
+          const value = cifValue(k.rows[0][col]);
+          out.push(value.startsWith("\n") ? name + value : name.padEnd(width) + value);
+        }
+      } else {
+        out.push("loop_", ...columns.map((col) => `_${k.category}.${item(col)}`));
+        for (const r of k.rows) {
+          let line = "";
+          for (const col of columns) {
+            const value = cifValue(r[col]);
+            if (value.startsWith("\n")) { if (line) out.push(line); out.push(value.slice(1)); line = ""; } else line += (line ? " " : "") + value;
+          }
+          if (line) out.push(line);
+        }
+      }
+      out.push("#");
+    }
+  }
+  return out.join("\n") + "\n";
+}
+
+function cifValue(v) {
+  if (v === null || v === undefined) return "?";
+  const s = typeof v === "boolean" ? (v ? "Y" : "N") : String(v);
+  if (s.includes("\n")) return `\n;${s}\n;`;
+  if (s === "") return "''";
+  if (/^[^\s'"_#$;[\]][^\s]*$/.test(s) && !/^(data_|loop_|save_|global_|stop_)/i.test(s) && s !== "." && s !== "?") return s;
+  if (!/'\s/.test(s)) return `'${s}'`;
+  if (!/"\s/.test(s)) return `"${s}"`;
+  return `\n;${s}\n;`;
 }
 
 // ---- Operations -------------------------------------------------------------
@@ -869,7 +1095,7 @@ function route() {
   if (parts[0] === "run" && parts[1]) return renderRun(parts[1]);
   if (parts[0] === "sync" && parts[1]) return renderSyncDetail(parts[1]);
   if (parts[0] === "compounds" && info.chem_schema) return renderCompounds();
-  if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1]);
+  if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1], parts[2]);
   if (parts[0] === "file" && parts[1]) return renderFileWindow(parts[1], new URLSearchParams(query));
   if (parts[0] === "entry" && parts[1]) {
     if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
