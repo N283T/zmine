@@ -98,7 +98,8 @@ grep -q '"source":"tests/fixtures/pdb/5pti.cif.gz".*"profile":"core-summary-v6".
 # and its modification time to the second at least; zmine_block_source
 # shows it per block.
 single_size=$(wc -c <"$single_fixture" | tr -d ' ')
-single_mtime=$(stat -f %m "$single_fixture" 2>/dev/null || stat -c %Y "$single_fixture")
+# GNU stat first: its -f means the file system, and prints no error for %m.
+single_mtime=$(stat -c %Y "$single_fixture" 2>/dev/null || stat -f %m "$single_fixture")
 [[ $(psql -X -Atqc "select s.source_path || '|' || s.source_size || '|' || floor(extract(epoch from s.source_modified_at))::bigint || '|' || (loaded_at = r.recorded_at)::text || '|' || extended_pdbid from zmine_block_source s join zmine_import_run r using (run_id) where s.pdbid = '5pti'") == "$root/$single_fixture|$single_size|$single_mtime|true|pdb_00005pti" ]] || fail
 [[ $(psql -X -Atqc "select r.tool || '|' || r.tool_version || '|' || p.profile_name || '|' || jsonb_array_length(p.resolved_profile -> 'source_items') from zmine_import_run r join zmine_profile p using (profile_id) where r.run_id = $single_run") == 'zmine|0.1.0|core-summary-v6|36' ]] || fail
 # Six runs share one stored profile, identified by the SHA-256 of the JSON
