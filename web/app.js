@@ -544,11 +544,7 @@ function compoundHeader(data) {
         h("div", { class: "entry-id" }, h("span", { class: "mono" }, c.compound_id), h("span", { class: "tag" }, c.source.toUpperCase())),
         h("div", { class: "entry-actions" },
           info.structure_files ? h("a", { class: "tool-button", href: `#/compound/${encodeURIComponent(c.compound_id)}/files` }, icon("download", 16), "Files") : null,
-          c.source === "prd" ? null : h("details", { class: "menu open-in" },
-            h("summary", { title: "The compound at another PDB site" }, icon("open"), "Open in"),
-            h("div", { class: "menu-panel" },
-              external(`https://www.rcsb.org/ligand/${encodeURIComponent(c.compound_id)}`, "RCSB PDB"),
-              external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(c.compound_id)}`, "PDBe"))))),
+          compoundOpenIn(c))),
       h("h1", { class: "entry-title" }, c.name || ""),
       facts([
         ["Formula", present(c.formula) ? h("span", { class: "mono" }, c.formula) : null],
@@ -566,6 +562,34 @@ function compoundHeader(data) {
         ? h("button", { type: "button", class: "primary entries-button", onclick: () => findEntriesWith(compoundEntryAttribute(c), c.compound_id) },
           icon("search", 16), `Find the ${data.entry_count.toLocaleString()} ${data.entry_count === 1 ? "entry" : "entries"} with ${c.compound_id}`)
         : null));
+}
+
+// The compound's definition in the mmCIF viewer, the compound in zdepict's
+// viewer, and the component at the other PDB sites.
+function openCompoundFileWindow(id, category) {
+  const url = `${location.pathname}#/compound-file/${encodeURIComponent(id)}${category ? "?c=" + encodeURIComponent(category) : ""}`;
+  const opened = window.open(url, fileWindowName, "popup,width=1000,height=900");
+  if (opened) opened.focus();
+}
+
+function compoundViewerUrl(id) {
+  const file = `/api/compounds/${encodeURIComponent(id)}/structure?format=sdf&coordinates=ideal`;
+  return `${info.viewer}#url=${encodeURIComponent(file)}`;
+}
+
+function compoundOpenIn(c) {
+  const id = c.compound_id;
+  const sites = c.source === "prd" ? [] : [
+    external(`https://www.rcsb.org/ligand/${encodeURIComponent(id)}`, "RCSB PDB"),
+    external(`https://www.ebi.ac.uk/pdbe-srv/pdbechem/chemicalCompound/show/${encodeURIComponent(id)}`, "PDBe"),
+  ];
+  return h("details", { class: "menu open-in" },
+    h("summary", { title: "The compound in a viewer or at another PDB site" }, icon("open"), "Open in"),
+    h("div", { class: "menu-panel" },
+      h("button", { type: "button", onclick: (ev) => { ev.target.closest("details").open = false; openCompoundFileWindow(id); } }, "mmCIF viewer"),
+      info.structure_files && info.viewer ? h("a", { href: compoundViewerUrl(id), target: "_blank", rel: "noopener" }, "3D viewer (zdepict)") : null,
+      sites.length ? h("hr") : null,
+      ...sites));
 }
 
 function compoundSummary(data, c) {
@@ -695,6 +719,8 @@ function compoundFiles(c) {
     h("div", { class: "panel file-panel" },
       options, note,
       h("div", { class: "file-bar" }, nameLine, h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "tool-button", title: "The definition in the mmCIF viewer", onclick: () => openCompoundFileWindow(c.compound_id) }, icon("open", 16), "mmCIF viewer"),
+        info.viewer ? h("a", { class: "tool-button", href: compoundViewerUrl(c.compound_id), target: "_blank", rel: "noopener", title: "The ideal coordinates in zdepict's viewer" }, icon("open", 16), "3D viewer") : null,
         h("button", { type: "button", class: "tool-button", onclick: () => text && copyText(text, "the file") }, icon("copy", 16), "Copy"),
         h("button", { type: "button", class: "primary", onclick: download }, icon("download", 16), "Download")),
       preview));
@@ -707,7 +733,8 @@ function compoundDefinition(c) {
   loadDefinition(c.compound_id).then((def) => {
     box.replaceChildren(
       h("p", { class: "muted small" }, "Every category of the definition as loaded into the database. ",
-        h("a", { href: `#/compound/${encodeURIComponent(c.compound_id)}/files`, onclick: () => { structureChoice.format = "cif"; } }, "See it as an mmCIF file")),
+        h("a", { href: `#/compound/${encodeURIComponent(c.compound_id)}/files`, onclick: () => { structureChoice.format = "cif"; } }, "See it as an mmCIF file"), " · ",
+        h("button", { type: "button", class: "link", onclick: () => openCompoundFileWindow(c.compound_id) }, "Open in the mmCIF viewer")),
       ...def.blocks.flatMap((block) => [
         def.blocks.length > 1 ? h("h2", { class: "block-head mono" }, `data_${block.block}`) : null,
         h("nav", { class: "category-jump" }, block.categories.map((k) =>
@@ -1078,7 +1105,7 @@ function route() {
             : parts[0] === "library" ? "library"
               : parts[0] === "ids" ? "ids"
               : parts[0] === "settings" ? "settings" : "search";
-  document.body.classList.toggle("bare", parts[0] === "file");
+  document.body.classList.toggle("bare", parts[0] === "file" || parts[0] === "compound-file");
   // The selection of entries to compare belongs to the result pages.
   document.body.classList.toggle("results-page", ["search", "ids", "compare"].includes(section) || parts[0] === "compare" || parts[0] === "");
   for (const link of document.querySelectorAll("[data-nav]")) {
@@ -1097,6 +1124,7 @@ function route() {
   if (parts[0] === "compounds" && info.chem_schema) return renderCompounds();
   if (parts[0] === "compound" && parts[1] && info.chem_schema) return renderCompound(parts[1], parts[2]);
   if (parts[0] === "file" && parts[1]) return renderFileWindow(parts[1], new URLSearchParams(query));
+  if (parts[0] === "compound-file" && parts[1] && info.chem_schema) return renderFileWindow(parts[1], new URLSearchParams(query), "compound");
   if (parts[0] === "entry" && parts[1]) {
     if (parts[2] === "category" && parts[3]) return renderCategory(parts[1], parts[3]);
     return renderEntry(parts[1], parts[2]);

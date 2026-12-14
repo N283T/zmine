@@ -341,20 +341,45 @@ function cifLoopRow(block, map, index) {
   return out;
 }
 
-async function renderFileWindow(id, params) {
+// What the file window shows: an entry's file as it was loaded, or a
+// compound's definition written back as mmCIF from the database.
+async function fileWindowDocument(kind, id) {
+  if (kind === "compound") {
+    const [def] = await Promise.all([loadDefinition(id), loadDictionary()]);
+    const text = definitionCif(def);
+    const name = def.compound_id;
+    return {
+      ...splitCif(text), id: name, key: "compound-file", label: name,
+      title: (compoundCache.data && compoundCache.data.compound.name) || "",
+      home: `#/compound/${encodeURIComponent(name)}`,
+      // Every category of the definition is in the database.
+      table: () => `#/compound/${encodeURIComponent(name)}/definition`,
+      download: { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), name: `${name}.cif` },
+      path: null,
+    };
+  }
+  const [e] = await Promise.all([loadEntry(id), loadDictionary()]);
+  if (!e.source || !e.source.source_path) throw new Error("the file this entry was loaded from is not recorded");
+  const loaded = new Set((e.categories || []).map((x) => x.name));
+  return {
+    ...(await loadFile(e)), id: e.pdbid, key: "file", label: e.pdbid.toUpperCase(),
+    title: ((e.entry || {}).struct || {}).title || "",
+    home: `#/entry/${encodeURIComponent(e.pdbid)}`,
+    table: (name) => loaded.has(name) ? `#/entry/${encodeURIComponent(e.pdbid)}/category/${name}` : null,
+    download: { href: fileUrl(e), name: "" },
+    path: e.source.source_path,
+  };
+}
+
+async function renderFileWindow(id, params, kind = "entry") {
   show(h("p", { class: "muted file-window-note" }, "Reading " + id.toUpperCase() + "…"));
-  let e;
-  let file;
+  let doc;
   try {
-    [e] = await Promise.all([loadEntry(id), loadDictionary()]);
-    if (!e.source || !e.source.source_path) throw new Error("the file this entry was loaded from is not recorded");
-    file = await loadFile(e);
+    doc = await fileWindowDocument(kind, id);
   } catch (error) {
     return show(h("p", { class: "error file-window-note" }, `The file could not be read: ${error.message || error}`));
   }
-  const { lines, blocks } = file;
-  const loaded = new Set((e.categories || []).map((x) => x.name));
-  const title = ((e.entry || {}).struct || {}).title || "";
+  const { lines, blocks, title } = doc;
   let mode = params.get("v") === "text" ? "text" : "table";
   let current = null;
 
@@ -389,10 +414,10 @@ async function renderFileWindow(id, params) {
     if (!block || block === current) return;
     current = block;
     drawList(true);
-    const name = current.name.toLowerCase();
-    dbLink.replaceChildren(loaded.has(name) ? h("button", {
+    const target = current.name.startsWith("data_") ? null : doc.table(current.name.toLowerCase());
+    dbLink.replaceChildren(target ? h("button", {
       type: "button", class: "link", title: "Show this category as a table in the main window",
-      onclick: () => showInMain(`#/entry/${encodeURIComponent(e.pdbid)}/category/${name}`),
+      onclick: () => showInMain(target),
     }, `${current.name} in the database`) : "");
     remember();
   };
@@ -401,7 +426,7 @@ async function renderFileWindow(id, params) {
     const query = new URLSearchParams();
     if (current) query.set("c", current.name.toLowerCase());
     if (mode === "text") query.set("v", "text");
-    url.hash = `#/file/${encodeURIComponent(e.pdbid)}?${query}`;
+    url.hash = `#/${doc.key}/${encodeURIComponent(doc.id)}?${query}`;
     history.replaceState(null, "", url);
   };
   function drawList(follow) {
@@ -591,28 +616,28 @@ async function renderFileWindow(id, params) {
   show(h("div", { class: "file-window" },
     h("header", { class: "file-window-head" },
       h("button", {
-        type: "button", class: "link mono strong", title: "Show the entry in the main window",
-        onclick: () => showInMain(`#/entry/${encodeURIComponent(e.pdbid)}`),
-      }, e.pdbid.toUpperCase()),
+        type: "button", class: "link mono strong", title: `Show ${doc.label} in the main window`,
+        onclick: () => showInMain(doc.home),
+      }, doc.label),
       h("span", { class: "file-window-title", title }, title),
       h("span", { class: "muted small nowrap" }, `${lines.length.toLocaleString()} lines · ${blocks.length.toLocaleString()} categories`),
       h("span", { class: "spacer" }),
       dbLink, find, count, modeSwitch,
-      iconButton("copy", "Copy the file path", () => copyText(e.source.source_path, "the file path")),
-      h("a", { class: "icon-button", href: fileUrl(e), download: "", title: "Download the file", "aria-label": "Download the file" }, icon("download"))),
+      doc.path ? iconButton("copy", "Copy the file path", () => copyText(doc.path, "the file path")) : null,
+      h("a", { class: "icon-button", href: doc.download.href, download: doc.download.name, title: "Download the file", "aria-label": "Download the file" }, icon("download"))),
     sidePanel(h("div", { class: "file-window-body" },
       h("div", { class: "file-side" }, filter, list),
       h("div", { class: "file-window-main" }, table.box, text.box)), "file-window", {
       width: 260, label: "the categories", onToggle: () => (mode === "text" ? text : table).draw(),
     })));
-  document.title = `${e.pdbid.toUpperCase()} mmCIF · zmine`;
+  document.title = `${doc.label} mmCIF · zmine`;
   drawList(false);
   if (params.get("c")) goToCategory(params.get("c"));
   else (mode === "text" ? text : table).draw();
   if (fileChannel) {
     fileChannel.onmessage = (message) => {
       const data = message.data || {};
-      if (String(data.pdbid).toLowerCase() === e.pdbid.toLowerCase() && data.category) goToCategory(data.category);
+      if (String(data.pdbid).toLowerCase() === doc.id.toLowerCase() && data.category) goToCategory(data.category);
     };
   }
   (mode === "text" ? text : table).box.focus();
