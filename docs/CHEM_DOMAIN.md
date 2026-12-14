@@ -1,5 +1,9 @@
 # Chemistry reference data
 
+> [!NOTE]
+> The user guide is on the website: [Chemistry](https://n283t.github.io/zmine/docs/chem/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **direction decided with the owner on 2026-10-28; minimal version
 implemented**. On 2026-11-29 the owner moved the SMILES and the search from
 `ccd2rdmol`, RDKit, and the RDKit cartridge to zchem (decisions 7 and 8).

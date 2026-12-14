@@ -1,5 +1,9 @@
 # Keeping a database up to date: `zmine sync`
 
+> [!NOTE]
+> The user guide is on the website: [Keeping up to date](https://n283t.github.io/zmine/docs/sync/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **implemented** (schema version 24; fetching with rsync and the
 choice of what is compared added in version 29, on 2026-12-14). Written on 2026-11-09 from the
 owner's request for a sync that people who are not engineers can follow and

@@ -1,5 +1,9 @@
 # Database dumps
 
+> [!NOTE]
+> The user guide is on the website: [Database dumps](https://n283t.github.io/zmine/docs/dumps/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **first dump made on 2026-12-14** (schema version 29). The owner
 asked for a dump so that a lab can start from a loaded database without
 loading the whole PDB itself. It is attached to the GitHub release of the

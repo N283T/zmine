@@ -1,5 +1,9 @@
 # Validation reports
 
+> [!NOTE]
+> The user guide is on the website: [Validation reports](https://n283t.github.io/zmine/docs/validation/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **implemented** (schema version 25). Built on 2026-11-09 while the
 owner was away; the choices marked *decided* are open to review.
 

@@ -1,5 +1,9 @@
 # Category catalog
 
+> [!NOTE]
+> The user guide is on the website: [Categories](https://n283t.github.io/zmine/docs/categories/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **generated and tested. Selected categories are collected, typed,
 and loaded into one table each from it**.
 

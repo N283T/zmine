@@ -18,3 +18,7 @@ config.local.toml
 .vscode/
 *.swp
 __pycache__/
+
+# The website build (website/build.py) and its local preview
+website/dist/
+.cache/

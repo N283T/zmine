@@ -1,5 +1,9 @@
 # GUI
 
+> [!NOTE]
+> The user guide is on the website: [The browser GUI](https://n283t.github.io/zmine/docs/gui/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: designed with the owner on 2026-11-29, and all five phases are
 implemented: the server, entry search, entry pages, the SQL console,
 compound search, the operations page with its sync job, and the 3D view
