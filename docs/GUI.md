@@ -179,8 +179,8 @@ A header and six tabs, after RCSB PDB's structure page:
   enlarged over the page on a click; to its right the PDB ID, title, PDB DOI, classification, organisms,
   expression systems, whether any polymer has a mutation, deposition and
   release dates, deposition authors (the first twelve, the rest on a
-  click), and funding, one organization to a line; under them a row of
-  buttons to download the mmCIF file, copy its path, and an **Open in**
+  click), and funding, one organization to a line; on the ID's line, at the
+  right, buttons to download the mmCIF file, copy its path, and an **Open in**
   menu: the file in zmine's mmCIF viewer or in zdepict's 3D viewer, each in
   a window of its own, or the entry at RCSB PDB, PDBj, or PDBe. (Copying a
   command for an external viewer was dropped on 2026-12-14: a browser
@@ -201,7 +201,7 @@ A header and six tabs, after RCSB PDB's structure page:
   the sequence in a row of its own across the table, so the columns keep
   their widths) under
   RCSB's "macromolecule content" figures, oligosaccharides, ligands (water
-  left out; drawn when a chem schema is configured), modified residues,
+  left out; the ID, then its drawing when a chem schema is configured), modified residues,
   BIRD molecules, biological assemblies with their stoichiometry, and
   related entries.
 - **Experiment:** per method, refinement, crystal and crystallization, data
@@ -666,7 +666,7 @@ the rule of five (at most one violation), fragment-like (the rule of
 three), and lead-like. Changing a bound searches again after a pause; the
 sort is chosen above the cards. A compound page is laid out like an
 entry's: ID, name, and facts (formula, weight, type, release status in
-words) beside two pictures, the 2D drawing and the compound in 3D drawn by
+words) to the right of two large pictures, the 2D drawing and the compound in 3D drawn by
 zdepict from its ideal coordinates (`GET /api/compounds/{id}/picture`,
 from the SDF the download writes, model coordinates where the ideal ones
 are incomplete; either is enlarged on a click); under the facts, buttons
