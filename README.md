@@ -1,5 +1,7 @@
 # zmine
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25193265.svg)](https://doi.org/10.5281/zenodo.25193265)
+
 **zmine** loads the PDB archive into your own PostgreSQL and serves it to your lab in a browser. It renews [PDB Mine](https://doi.org/10.1093/database/baq021), is written in Zig, and is part of [ZBioKit](https://github.com/N283T/zbiokit-projects).
 
 **Documentation: <https://n283t.github.io/zmine/>** · **Release: [v0.1.0](https://github.com/N283T/zmine/releases/tag/v0.1.0)**, with a dump of the whole database

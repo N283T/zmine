@@ -11,6 +11,15 @@ authors:
 version: "0.1.0"
 license: MIT
 repository-code: "https://github.com/N283T/zmine"
+url: "https://n283t.github.io/zmine/"
+date-released: "2026-12-14"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25193265"
+    description: "Zenodo archive of all releases, with their database dumps; resolves to the latest one"
+  - type: doi
+    value: "10.5281/zenodo.25193266"
+    description: "Zenodo archive of version 0.1.0"
 keywords:
   - structural-biology
   - bioinformatics
