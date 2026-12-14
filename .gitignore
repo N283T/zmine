@@ -22,3 +22,7 @@ __pycache__/
 # The website build (website/build.py) and its local preview
 website/dist/
 .cache/
+
+# The demo recording, kept on the demo-recording prerelease (website/README.md)
+website/static/demo/r/
+website/static/demo/index.json

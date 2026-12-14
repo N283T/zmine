@@ -54,6 +54,10 @@ def target(url: str) -> Path:
 def main() -> int:
     pages = {}
     for file in sorted(DIST.rglob("*.html")):
+        # The demo's recording is answered by its service worker, not served
+        # at the paths its pages link to.
+        if file.is_relative_to(DIST / "demo" / "r"):
+            continue
         parser = Page()
         parser.feed(file.read_text())
         pages[file] = parser

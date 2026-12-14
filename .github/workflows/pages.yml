@@ -40,6 +40,11 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
 
+      - name: Fetch the demo recording
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: website/scripts/demo-fetch.sh
+
       - name: Build site
         run: uv run website/build.py
 
