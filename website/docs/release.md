@@ -9,7 +9,7 @@ The first release, 2026-12-14: [github.com/N283T/zmine/releases/tag/v0.1.0](http
 | Program | build from source ([Getting started](index.md#build)) |
 | Database dump | `zmine-pdb-v29-20261214.tar` (1.8 GiB), `zmine-chem-v29-20261214.dump` (117 MiB), `SHA256SUMS` ([Database dumps](dumps.md)) |
 | Schema version | 29 |
-| Archive | on Zenodo; the DOI is added to the [release notes](https://github.com/N283T/zmine/releases/tag/v0.1.0) |
+| Archive | [doi:10.5281/zenodo.25193266](https://doi.org/10.5281/zenodo.25193266) on Zenodo (all versions: [doi:10.5281/zenodo.25193265](https://doi.org/10.5281/zenodo.25193265)) |
 
 Each release, with its dump, is archived on [Zenodo](https://zenodo.org); one DOI names all versions and each version has its own.
 
