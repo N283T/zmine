@@ -258,8 +258,10 @@ function entryHeader(e, c) {
     h("div", { class: picture ? "entry-top" : "entry-top no-picture" },
       picture,
       h("div", { class: "entry-info" },
-        h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
-          present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
+        h("div", { class: "entry-id-row" },
+          h("div", { class: "entry-id" }, h("span", { class: "mono" }, id),
+            present(e.extended_pdbid) ? h("span", { class: "muted mono small" }, e.extended_pdbid) : null),
+          entryActions(e)),
         h("h1", { class: "entry-title" }, title),
         facts([
           ["PDB DOI", present(entry.doi) ? external("https://doi.org/" + entry.doi, entry.doi) : null],
@@ -273,8 +275,7 @@ function entryHeader(e, c) {
           ["Released", releaseDate(e)],
           ["Authors", shortList((entry.authors || []).map((a) => a.name), 12, ", ")],
           ["Funding", shortList(unique(funding), 2)],
-        ]),
-        entryActions(e))),
+        ]))),
     panels.length ? h("div", { class: "entry-panels" }, ...panels) : null);
 }
 
@@ -315,7 +316,7 @@ function shortList(items, limit, separator) {
   return box;
 }
 
-// What can be done with the entry, as one row of buttons under its facts.
+// What can be done with the entry, as one row of buttons beside its ID.
 function entryActions(e) {
   return h("div", { class: "entry-actions" },
     h("a", { class: "tool-button", href: fileUrl(e), download: "", title: "Download the mmCIF file" }, icon("download", 16), "mmCIF"),
@@ -866,9 +867,9 @@ function ligands(c) {
   return section("Small Molecules",
     h("h3", {}, `Ligands (${list.length} unique)`),
     grid(list, [
+      ["ID", (t) => h("div", { class: "ligand-id" }, compoundCell(t.comp_id),
+        h("div", {}, h("a", { href: "#/", onclick: (ev) => { ev.preventDefault(); findEntriesWith("pdbx_entity_nonpoly.comp_id", t.comp_id); } }, "Entries")))],
       ...imageColumn,
-      ["ID", (t) => h("div", {}, compoundCell(t.comp_id),
-        h("div", {}, h("a", { href: "#/", class: "small", onclick: (ev) => { ev.preventDefault(); findEntriesWith("pdbx_entity_nonpoly.comp_id", t.comp_id); } }, "Entries")))],
       ["Chains", chainList],
       ["Name / Formula / Weight", (t) => {
         const comp = c.components.get(t.comp_id) || {};
