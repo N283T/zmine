@@ -42,7 +42,11 @@ block, the way `--plus` adds a plus file's:
 
 The report's data block must have the entry's key: the current archive
 names it `data_1ABC`, the beta archive too (only its file name and some
-items carry the extended ID), and both give the key `1abc`. The report's
+items carry the extended ID), and both give the key `1abc`. A few reports
+the wwPDB published in 2026 (3zp9, 8dfx and others) name their block with
+the placeholder `data_BlockName` and carry no ID at all; since the report
+was found by the entry's key, such a block is taken as the entry's. Any
+other name that is not the entry's key fails the entry. The report's
 own `entry`, `entity`, and `struct_asym` are not taken, so they never
 clash with the entry's. An entry without a report simply has no rows in the
 `pdbx_vrpt_*` tables. A report that is there but cannot be read fails the
