@@ -6,6 +6,8 @@
 const std = @import("std");
 const zmine = @import("zmine");
 const batch = @import("batch.zig");
+const fetch = @import("fetch.zig");
+const sync = @import("sync.zig");
 const profile = zmine.profile;
 
 pub const Input = union(enum) {
@@ -68,6 +70,21 @@ pub const SyncRequest = struct {
     json: bool = false,
     keep_removed: bool = false,
     allow_many_removals: bool = false,
+    compare: sync.Compare = .{},
+    reload_all: bool = false,
+    /// `--fetch`: a site or rsync source, checked with `fetch.resolve`.
+    fetch: ?[]const u8 = null,
+    fetch_validation: ?[]const u8 = null,
+    rsync: ?[]const u8 = null,
+    /// `--rsync-arg`, in order.
+    rsync_arg_storage: [max_rsync_args][]const u8 = undefined,
+    rsync_arg_count: usize = 0,
+
+    pub const max_rsync_args = 16;
+
+    pub fn rsyncArgs(self: *const SyncRequest) []const []const u8 {
+        return self.rsync_arg_storage[0..self.rsync_arg_count];
+    }
 };
 
 /// `serve`.
@@ -83,6 +100,8 @@ pub const ServeRequest = struct {
     allow_sync: ?[]const u8 = null,
     /// The role that sync connects as.
     sync_user: ?[]const u8 = null,
+    /// What that sync fetches from first, as `sync --fetch`.
+    sync_fetch: ?[]const u8 = null,
     /// The folder entry pictures are kept in.
     picture_cache: ?[]const u8 = null,
 };
@@ -126,6 +145,12 @@ pub const ArgumentFailure = struct {
         invalid_listen_address,
         invalid_max_rows,
         sync_user_requires_allow_sync,
+        sync_fetch_requires_allow_sync,
+        invalid_fetch_source,
+        invalid_compare,
+        fetch_option_requires_fetch,
+        too_many_rsync_args,
+        compare_with_reload_all,
     },
     value: ?[]const u8 = null,
 };
@@ -447,7 +472,7 @@ fn makeInspectBlocks(
 fn parseSync(args: []const []const u8) ParseResult {
     var request: SyncRequest = .{ .root = undefined };
     var root: ?[]const u8 = null;
-    var flags: struct { jobs: bool = false, profile: bool = false } = .{};
+    var flags: struct { jobs: bool = false, profile: bool = false, compare: bool = false } = .{};
     var index: usize = 0;
     while (index < args.len) : (index += 1) {
         const argument = args[index];
@@ -461,6 +486,7 @@ fn parseSync(args: []const []const u8) ParseResult {
             .{ .name = "--json", .field = &request.json },
             .{ .name = "--keep-removed", .field = &request.keep_removed },
             .{ .name = "--allow-many-removals", .field = &request.allow_many_removals },
+            .{ .name = "--reload-all", .field = &request.reload_all },
         };
         const matched = for (switches) |known| {
             if (std.mem.eql(u8, argument, known.name)) {
@@ -473,7 +499,10 @@ fn parseSync(args: []const []const u8) ParseResult {
 
         const valued = std.mem.eql(u8, argument, "--jobs") or std.mem.eql(u8, argument, "--profile") or
             std.mem.eql(u8, argument, "--categories") or std.mem.eql(u8, argument, "--schema") or
-            std.mem.eql(u8, argument, "--plus") or std.mem.eql(u8, argument, "--validation");
+            std.mem.eql(u8, argument, "--plus") or std.mem.eql(u8, argument, "--validation") or
+            std.mem.eql(u8, argument, "--compare") or std.mem.eql(u8, argument, "--fetch") or
+            std.mem.eql(u8, argument, "--fetch-validation") or std.mem.eql(u8, argument, "--rsync") or
+            std.mem.eql(u8, argument, "--rsync-arg");
         if (!valued) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
         if (index + 1 == args.len) return .{ .failure = .{ .kind = .missing_option_value, .value = argument } };
         index += 1;
@@ -488,6 +517,14 @@ fn parseSync(args: []const []const u8) ParseResult {
             if (flags.profile) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
             flags.profile = true;
             request.profile_name = value;
+        } else if (std.mem.eql(u8, argument, "--compare")) {
+            if (flags.compare) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
+            flags.compare = true;
+            request.compare = sync.Compare.parse(value) orelse return .{ .failure = .{ .kind = .invalid_compare, .value = value } };
+        } else if (std.mem.eql(u8, argument, "--rsync-arg")) {
+            if (request.rsync_arg_count == SyncRequest.max_rsync_args) return .{ .failure = .{ .kind = .too_many_rsync_args } };
+            request.rsync_arg_storage[request.rsync_arg_count] = value;
+            request.rsync_arg_count += 1;
         } else {
             const field = if (std.mem.eql(u8, argument, "--categories"))
                 &request.categories_path
@@ -495,6 +532,12 @@ fn parseSync(args: []const []const u8) ParseResult {
                 &request.schema
             else if (std.mem.eql(u8, argument, "--plus"))
                 &request.plus_directory
+            else if (std.mem.eql(u8, argument, "--fetch"))
+                &request.fetch
+            else if (std.mem.eql(u8, argument, "--fetch-validation"))
+                &request.fetch_validation
+            else if (std.mem.eql(u8, argument, "--rsync"))
+                &request.rsync
             else
                 &request.validation_directory;
             if (field.* != null) return .{ .failure = .{ .kind = .duplicate_option, .value = argument } };
@@ -502,6 +545,23 @@ fn parseSync(args: []const []const u8) ParseResult {
         }
     }
     request.root = root orelse return .{ .failure = .{ .kind = .missing_path } };
+    if (request.fetch) |value| {
+        if (fetch.resolve(value) == null) return .{ .failure = .{ .kind = .invalid_fetch_source, .value = value } };
+    } else {
+        const given: ?[]const u8 = if (request.fetch_validation != null)
+            "--fetch-validation"
+        else if (request.rsync != null)
+            "--rsync"
+        else if (request.rsync_arg_count != 0)
+            "--rsync-arg"
+        else
+            null;
+        if (given) |name| return .{ .failure = .{ .kind = .fetch_option_requires_fetch, .value = name } };
+    }
+    if (request.fetch_validation) |value| {
+        if (!fetch.isRsyncSource(value)) return .{ .failure = .{ .kind = .invalid_fetch_source, .value = value } };
+    }
+    if (request.reload_all and flags.compare) return .{ .failure = .{ .kind = .compare_with_reload_all } };
     return .{ .command = .{ .sync = request } };
 }
 
@@ -527,7 +587,8 @@ fn parseServe(args: []const []const u8) ParseResult {
         const valued = std.mem.eql(u8, argument, "--listen") or std.mem.eql(u8, argument, "--jobs") or
             std.mem.eql(u8, argument, "--schema") or std.mem.eql(u8, argument, "--max-rows") or
             std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
-            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache");
+            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache") or
+            std.mem.eql(u8, argument, "--sync-fetch");
         if (!valued) {
             if (std.mem.startsWith(u8, argument, "-")) return .{ .failure = .{ .kind = .unknown_argument, .value = argument } };
             return .{ .failure = .{ .kind = .extra_argument, .value = argument } };
@@ -553,10 +614,13 @@ fn parseServe(args: []const []const u8) ParseResult {
             if (rows == 0 or rows > max_serve_rows) return .{ .failure = .{ .kind = .invalid_max_rows, .value = value } };
             request.max_rows = rows;
         } else if (std.mem.eql(u8, argument, "--chem-schema") or std.mem.eql(u8, argument, "--allow-sync") or
-            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache"))
+            std.mem.eql(u8, argument, "--sync-user") or std.mem.eql(u8, argument, "--picture-cache") or
+            std.mem.eql(u8, argument, "--sync-fetch"))
         {
             const field = if (std.mem.eql(u8, argument, "--chem-schema"))
                 &request.chem_schema
+            else if (std.mem.eql(u8, argument, "--sync-fetch"))
+                &request.sync_fetch
             else if (std.mem.eql(u8, argument, "--allow-sync"))
                 &request.allow_sync
             else if (std.mem.eql(u8, argument, "--picture-cache"))
@@ -572,6 +636,10 @@ fn parseServe(args: []const []const u8) ParseResult {
     }
     if (request.sync_user != null and request.allow_sync == null)
         return .{ .failure = .{ .kind = .sync_user_requires_allow_sync } };
+    if (request.sync_fetch) |value| {
+        if (request.allow_sync == null) return .{ .failure = .{ .kind = .sync_fetch_requires_allow_sync } };
+        if (fetch.resolve(value) == null) return .{ .failure = .{ .kind = .invalid_fetch_source, .value = value } };
+    }
     return .{ .command = .{ .serve = request } };
 }
 
@@ -597,11 +665,42 @@ test "argument parser accepts serve" {
     try std.testing.expectEqualStrings("/mirror", syncing.allow_sync.?);
     try std.testing.expectEqualStrings("writer", syncing.sync_user.?);
     try std.testing.expectEqual(.sync_user_requires_allow_sync, parse(&.{ "serve", "--sync-user", "writer" }).failure.kind);
+    try std.testing.expectEqualStrings("pdbj", parse(&.{ "serve", "--allow-sync", "/m", "--sync-fetch", "pdbj" }).command.serve.sync_fetch.?);
+    try std.testing.expectEqual(.sync_fetch_requires_allow_sync, parse(&.{ "serve", "--sync-fetch", "pdbj" }).failure.kind);
+    try std.testing.expectEqual(.invalid_fetch_source, parse(&.{ "serve", "--allow-sync", "/m", "--sync-fetch", "nowhere" }).failure.kind);
     try std.testing.expectEqual(@as(u32, 500), parse(&.{ "serve", "--max-rows", "500" }).command.serve.max_rows);
     try std.testing.expectEqualStrings("/cache", parse(&.{ "serve", "--picture-cache", "/cache" }).command.serve.picture_cache.?);
     try std.testing.expectEqual(.duplicate_option, parse(&.{ "serve", "--picture-cache", "a", "--picture-cache", "b" }).failure.kind);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "0" }).failure.kind);
     try std.testing.expectEqual(.invalid_max_rows, parse(&.{ "serve", "--max-rows", "1000001" }).failure.kind);
+}
+
+test "sync fetches with rsync and compares as told" {
+    const fetching = parse(&.{ "sync", "/m", "--fetch", "pdbj", "--rsync-arg", "--bwlimit=20m", "--rsync-arg", "-z", "--rsync", "/opt/rsync" }).command.sync;
+    try std.testing.expectEqualStrings("pdbj", fetching.fetch.?);
+    try std.testing.expectEqualStrings("/opt/rsync", fetching.rsync.?);
+    try std.testing.expectEqual(2, fetching.rsyncArgs().len);
+    try std.testing.expectEqualStrings("-z", fetching.rsyncArgs()[1]);
+    const given = parse(&.{ "sync", "/m", "--fetch", "rsync://mirror.example/pdb/", "--fetch-validation", "mirror::v/" }).command.sync;
+    try std.testing.expectEqualStrings("mirror::v/", given.fetch_validation.?);
+    try std.testing.expectEqual(.invalid_fetch_source, parse(&.{ "sync", "/m", "--fetch", "nowhere" }).failure.kind);
+    try std.testing.expectEqual(.invalid_fetch_source, parse(&.{ "sync", "/m", "--fetch", "pdbj", "--fetch-validation", "local" }).failure.kind);
+    try std.testing.expectEqual(.fetch_option_requires_fetch, parse(&.{ "sync", "/m", "--rsync-arg", "-z" }).failure.kind);
+    try std.testing.expectEqual(.fetch_option_requires_fetch, parse(&.{ "sync", "/m", "--fetch-validation", "h::v" }).failure.kind);
+    const compared = parse(&.{ "sync", "/m", "--compare", "size,time" }).command.sync;
+    try std.testing.expect(compared.compare.size and compared.compare.time and !compared.compare.path and !compared.compare.merged);
+    try std.testing.expect(parse(&.{ "sync", "/m" }).command.sync.compare.merged);
+    try std.testing.expectEqual(.invalid_compare, parse(&.{ "sync", "/m", "--compare", "checksum" }).failure.kind);
+    try std.testing.expect(parse(&.{ "sync", "/m", "--reload-all" }).command.sync.reload_all);
+    try std.testing.expectEqual(.compare_with_reload_all, parse(&.{ "sync", "/m", "--reload-all", "--compare", "size" }).failure.kind);
+    var many: [2 + 2 * (SyncRequest.max_rsync_args + 1)][]const u8 = undefined;
+    many[0] = "sync";
+    many[1] = "/m";
+    for (0..SyncRequest.max_rsync_args + 1) |i| {
+        many[2 + 2 * i] = "--rsync-arg";
+        many[3 + 2 * i] = "-z";
+    }
+    try std.testing.expectEqual(.too_many_rsync_args, parse(&many).failure.kind);
 }
 
 test "argument parser accepts sync" {

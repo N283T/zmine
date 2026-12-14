@@ -57,6 +57,9 @@ pub const SyncOptions = struct {
     root: []const u8,
     /// The role the sync connects as; null for the server's own.
     user: ?[]const u8,
+    /// The site or rsync source the sync fetches from first; null to sync
+    /// the folder as it is.
+    fetch: ?[]const u8 = null,
     /// The server's environment, which the sync inherits.
     environ: *const std.process.Environ.Map,
 };
@@ -300,6 +303,7 @@ fn syncConfig(
     return .{
         .exe_path = try std.process.executablePathAlloc(io, arena),
         .root = sync_options.root,
+        .fetch = sync_options.fetch,
         .schema = schema,
         .categories_path = categories_path,
         .log_path = try std.fmt.allocPrint(arena, "{s}/sync.log", .{folder}),

@@ -28,7 +28,7 @@ const dictionary_tables = @import("dictionary_tables.zig");
 
 /// The database layout is provisional, but every installation is explicitly
 /// tagged so newer binaries never guess how to write an unknown layout.
-pub const schema_version: i64 = 28;
+pub const schema_version: i64 = 29;
 
 /// Blocks are identified by their key (`ingest.BlockResult.key`). In an
 /// entry layout names that differ only in letter case are one block, as CIF
@@ -211,6 +211,12 @@ const summary_schema_sql =
     \\    updated bigint check (updated >= 0),
     \\    removed bigint check (removed >= 0),
     \\    failed bigint check (failed >= 0),
+    \\    compare text not null default 'path,size,time,merged',
+    \\    fetch_source text,
+    \\    fetched_files bigint check (fetched_files >= 0),
+    \\    fetched_bytes bigint check (fetched_bytes >= 0),
+    \\    fetch_deleted bigint check (fetch_deleted >= 0),
+    \\    check (num_nulls(fetch_source, fetched_files, fetched_bytes, fetch_deleted) in (0, 4)),
     \\    check ((finished_at is null) = (added is null)),
     \\    check (num_nulls(added, updated, removed, failed) in (0, 4))
     \\);
@@ -1520,11 +1526,36 @@ pub fn tryLockSync(conn: *pg.Conn) !bool {
 pub const sync_lock_key_sql = "hashtext('zmine sync'), hashtext(current_schema())";
 const sync_lock_sql = "select pg_try_advisory_lock(" ++ sync_lock_key_sql ++ ")";
 
-pub fn beginSync(conn: *pg.Conn, root: []const u8, file_count: usize, unchanged: usize) !i64 {
+/// How a sync compared and what it fetched first, for its record.
+pub const SyncSetup = struct {
+    /// The compared properties, or `all` for a reload of every entry.
+    compare: []const u8 = "path,size,time,merged",
+    /// The rsync site or source; null when the sync did not fetch.
+    fetch_source: ?[]const u8 = null,
+    fetched_files: ?u64 = null,
+    fetched_bytes: ?u64 = null,
+    fetch_deleted: ?u64 = null,
+};
+
+pub fn beginSync(conn: *pg.Conn, root: []const u8, file_count: usize, unchanged: usize, setup: SyncSetup) !i64 {
+    const optional = struct {
+        fn of(value: ?u64) !?i64 {
+            return if (value) |v| try toI64(v) else null;
+        }
+    };
     var result = try conn.query(
-        "insert into zmine_sync_run (root, file_count, unchanged) values ($1, $2, $3) returning sync_id",
-        .{ root, try toI64(file_count), try toI64(unchanged) },
-    );
+        \\insert into zmine_sync_run (root, file_count, unchanged, compare, fetch_source, fetched_files, fetched_bytes, fetch_deleted)
+        \\values ($1, $2, $3, $4, $5, $6, $7, $8) returning sync_id
+    , .{
+        root,
+        try toI64(file_count),
+        try toI64(unchanged),
+        setup.compare,
+        setup.fetch_source,
+        try optional.of(setup.fetched_files),
+        try optional.of(setup.fetched_bytes),
+        try optional.of(setup.fetch_deleted),
+    });
     defer result.deinit();
     const row = (try result.next()) orelse return error.MissingSyncId;
     const sync_id = try row.get(i64, 0);

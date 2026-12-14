@@ -18,8 +18,8 @@ zmine load --manifest FILE [--jobs N] [--progress] [--profile NAME] [--categorie
 zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
-zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--keep-removed] [--allow-many-removals]
-zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE]] [--picture-cache DIR]
+zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--validation DIR] [--keep-removed] [--allow-many-removals] [--compare LIST | --reload-all] [--fetch SOURCE [--fetch-validation SOURCE] [--rsync PATH] [--rsync-arg ARG]...]
+zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]] [--picture-cache DIR]
 ```
 
 `inspect` parses and transforms one PDBx/mmCIF input, then writes one compact
@@ -187,12 +187,16 @@ A failed import leaves the previous one in place.
 `sync DIR` makes an entry schema match the entry files under the local
 mirror folder `DIR`: it adds entries the database does not have, loads
 again those whose file changed, and removes those loaded from under `DIR`
-whose file is gone. Its default output is a text report written for people;
+whose file is gone. `--fetch SOURCE` first brings `DIR` up to date with
+`rsync` from a wwPDB site (`pdbj`, `rcsb`, `pdbe`), an rsync source, or a
+folder; `--compare LIST` and `--reload-all` choose what counts as a
+changed file. Its default output is a text report written for people;
 `--json` writes one JSON document. The behavior, the safety limits, the
 `zmine_sync_run` and `zmine_sync_change` record, and the JSON document are
 described in [`SYNC.md`](SYNC.md). The exit code is 0 when every file
 loaded, 2 when the removal limit stopped the run, 3 when `DIR` has no entry
-files or cannot be read, and otherwise that of the most severe failed file
+files or cannot be read or the fetch failed (rsync missing or exiting with
+a code other than 0 or 24; the database is then untouched), and otherwise that of the most severe failed file
 (the order is 1, 5, 4, 3), or 130/143 when it was cancelled. A sync holds
 an advisory lock on its schema while it runs; when another session holds
 it, the sync changes nothing and exits with code 2 (JSON code
@@ -213,7 +217,8 @@ resolved. Every connection's transactions are read only and stopped after
 of a SQL console result shown as JSON. `--chem-schema NAME` adds the
 compound pages over a chem schema, which must be a zmine chem layout of the
 current version. `--allow-sync DIR` lets the operations page start `zmine
-sync DIR` of the schema, as `--sync-user ROLE` when given.
+sync DIR` of the schema, as `--sync-user ROLE` when given, and with
+`--sync-fetch SOURCE` first fetching DIR from SOURCE as `sync --fetch` does.
 `--picture-cache DIR` keeps the entry pictures the server draws in `DIR`,
 creating it, so that each is drawn once; without it each is drawn when it
 is asked for. The pages and the API are described in [`GUI.md`](GUI.md).

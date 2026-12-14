@@ -68,7 +68,7 @@ mkdir -p "$mirror/entries/cr/pdb_00001crn/structures" "$mirror/entries/cr/pdb_00
 cp tests/fixtures/pdb-beta/pdb_00001crn.cif.gz "$mirror/entries/cr/pdb_00001crn/structures/"
 cp tests/fixtures/pdb-beta/pdb_00001crn_validation.cif.gz "$mirror/entries/cr/pdb_00001crn/validation_reports/"
 sync --json >"$work/beta.json"
-grep -q '^{"schema_version":1,"type":"sync_result","result":{"root":"'"$mirror"'","dry_run":false,"sync_id":4,"files":2,"duplicates":1,"new":0,"changed":1,"gone":0,"unchanged":1,"added":0,"updated":1,"removed":0,"failures":\[\],"cancelled":false}}$' "$work/beta.json"
+grep -q '^{"schema_version":1,"type":"sync_result","result":{"root":"'"$mirror"'","dry_run":false,"sync_id":4,"files":2,"duplicates":1,"new":0,"changed":1,"gone":0,"unchanged":1,"added":0,"updated":1,"removed":0,"failures":\[\],"cancelled":false,"compare":"path,size,time,merged","reload_all":false,"fetch":null}}$' "$work/beta.json"
 [[ $(q "select source_path from zmine_block_source where pdbid = '1crn'") == "$mirror/entries/cr/pdb_00001crn/structures/pdb_00001crn.cif.gz" ]] || fail
 [[ $(q "select block_name || '|' || extended_pdbid from zmine_block where pdbid = '1crn'") == 'pdb_00001crn|pdb_00001crn' ]] || fail
 [[ $(q "select pdbid || '|' || entry_id from pdbx_vrpt_summary") == '1crn|1CRN' ]] || fail
@@ -140,6 +140,51 @@ sync --dry-run >/dev/null
 kill "$holder" 2>/dev/null || true
 wait "$holder" 2>/dev/null || true
 q "select pg_terminate_backend(pid) from pg_stat_activity where query like '%pg_sleep(30)%' and pid <> pg_backend_pid()" >/dev/null
+
+# --fetch brings the folder up to date with rsync first and records what it
+# fetched; a local folder stands in for a site.
+fetched=$work/fetched
+upstream=$work/upstream
+mkdir -p "$upstream/cr" "$upstream/ub"
+cp tests/fixtures/pdb/1crn.cif.gz "$upstream/cr/"
+cp tests/fixtures/pdb/1ubq.cif.gz "$upstream/ub/"
+fsync() { "$zmine" sync "$fetched" --schema zmine_fetch_test "$@"; }
+export PGOPTIONS="-c search_path=zmine_fetch_test"
+fsync --fetch "$upstream" --json >"$work/fetch.json"
+grep -q '"added":2,' "$work/fetch.json"
+grep -q '"fetch":{"source":"'"$upstream"'","entries":{"files":2,"created":2,"deleted":0,"bytes":[0-9]*},"validation":null}' "$work/fetch.json"
+[[ $(q "select fetch_source || '|' || fetched_files || '|' || fetch_deleted || '|' || (fetched_bytes > 0) || '|' || compare from zmine_sync_run") == "$upstream|2|0|true|path,size,time,merged" ]] || fail
+# The times rsync keeps make the next sync see nothing new.
+fsync --fetch "$upstream" >"$work/fetch-again.txt"
+grep -q '^  0 new and 0 changed files fetched' "$work/fetch-again.txt"
+grep -q '^  unchanged:               2$' "$work/fetch-again.txt"
+# A dry run fetches nothing.
+cp tests/fixtures/pdb-beta/pdb_00001crn.cif.gz "$upstream/cr/"
+fsync --fetch "$upstream" --dry-run >"$work/fetch-dry.txt"
+grep -q '^  1 new and 0 changed files would be fetched' "$work/fetch-dry.txt"
+grep -q '^This was a dry run, so nothing was fetched' "$work/fetch-dry.txt"
+[[ ! -e $fetched/cr/pdb_00001crn.cif.gz ]] || fail
+rm "$upstream/cr/pdb_00001crn.cif.gz"
+# A file gone upstream is deleted and its entry removed.
+rm "$upstream/ub/1ubq.cif.gz"
+fsync --fetch "$upstream" >"$work/fetch-gone.txt"
+grep -q ', 1 deleted, in' "$work/fetch-gone.txt"
+grep -q '^  removed:   1$' "$work/fetch-gone.txt"
+# Without rsync nothing is fetched and nothing recorded.
+runs=$(q 'select count(*) from zmine_sync_run')
+set +e
+fsync --fetch "$upstream" --rsync /nonexistent/rsync >"$work/no-rsync.txt"
+status=$?
+set -e
+[[ $status -eq 3 ]] || fail
+grep -q '^rsync could not be started' "$work/no-rsync.txt"
+[[ $(q 'select count(*) from zmine_sync_run') == "$runs" ]] || fail
+# --reload-all loads every entry again, and is recorded so.
+fsync --reload-all >"$work/reload.txt"
+grep -q '^  updated:   1$' "$work/reload.txt"
+[[ $(q 'select compare from zmine_sync_run order by sync_id desc limit 1') == all ]] || fail
+export PGOPTIONS="-c search_path=$schema"
+q "drop schema zmine_fetch_test cascade" >/dev/null
 
 # load --validation finds a report in a tree laid out as the current
 # archive's validation reports.

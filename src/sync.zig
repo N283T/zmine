@@ -16,6 +16,7 @@ const zmine = @import("zmine");
 const batch = @import("batch.zig");
 const input = @import("input.zig");
 const cancel = @import("cancel.zig");
+const fetch = @import("fetch.zig");
 const pdb_id = zmine.pdb_id;
 const Selection = zmine.category.Selection;
 
@@ -130,6 +131,73 @@ fn chooseCandidates(allocator: std.mem.Allocator, found: []Candidate) !Chosen {
 
 pub const Change = enum { add, update, unchanged };
 
+/// What tells a stored entry from its file (`--compare`). An entry whose
+/// file differs in none of the compared properties is unchanged.
+pub const Compare = struct {
+    /// The file is at the path the entry was loaded from.
+    path: bool = true,
+    size: bool = true,
+    /// The modification time, to the microsecond.
+    time: bool = true,
+    /// The files merged into the entry (validation report, plus file),
+    /// compared by the same properties.
+    merged: bool = true,
+
+    pub const names = [_][]const u8{ "path", "size", "time", "merged" };
+
+    /// A comma-separated list of `names`; null for anything else or an
+    /// empty list.
+    pub fn parse(text: []const u8) ?Compare {
+        var result: Compare = .{ .path = false, .size = false, .time = false, .merged = false };
+        var any = false;
+        var parts = std.mem.splitScalar(u8, text, ',');
+        while (parts.next()) |raw| {
+            const part = std.mem.trim(u8, raw, " ");
+            inline for (names) |name| {
+                if (std.mem.eql(u8, part, name)) {
+                    @field(result, name) = true;
+                    any = true;
+                    break;
+                }
+            } else return null;
+        }
+        return if (any) result else null;
+    }
+
+    /// The list `parse` reads, as the record keeps it.
+    pub fn list(self: Compare, buffer: []u8) []const u8 {
+        var writer: std.Io.Writer = .fixed(buffer);
+        var first = true;
+        inline for (names) |name| {
+            if (@field(self, name)) {
+                if (!first) writer.writeByte(',') catch unreachable;
+                writer.writeAll(name) catch unreachable;
+                first = false;
+            }
+        }
+        return writer.buffered();
+    }
+
+    fn same(self: Compare, known: zmine.postgres.StoredSource, candidate: Candidate) bool {
+        if (self.path and !(known.path != null and std.mem.eql(u8, known.path.?, candidate.path))) return false;
+        if (self.size and !(known.size != null and known.size.? == @as(i64, @intCast(candidate.size)))) return false;
+        if (self.time and !(known.modified_us != null and known.modified_us.? == candidate.modified_us)) return false;
+        if (self.merged and !self.sameExtras(known.extras, candidate.extras)) return false;
+        return true;
+    }
+
+    fn sameExtras(self: Compare, a: []const zmine.postgres.StoredExtra, b: []const zmine.postgres.StoredExtra) bool {
+        if (a.len != b.len) return false;
+        for (a, b) |left, right| {
+            if (!std.mem.eql(u8, left.role, right.role)) return false;
+            if (self.path and !std.mem.eql(u8, left.path, right.path)) return false;
+            if (self.size and left.size != right.size) return false;
+            if (self.time and left.modified_us != right.modified_us) return false;
+        }
+        return true;
+    }
+};
+
 pub const Plan = struct {
     /// Parallel to `Scan.candidates`.
     changes: []Change,
@@ -150,11 +218,15 @@ pub fn isUnder(root: []const u8, path: []const u8) bool {
 }
 
 /// Compare the scan with the stored blocks; both are ordered by key.
+/// With `reload_all` every entry that is found is loaded again, whatever
+/// `compare` says.
 pub fn plan(
     allocator: std.mem.Allocator,
     root: []const u8,
     candidates: []const Candidate,
     stored: []const zmine.postgres.StoredSource,
+    compare: Compare,
+    reload_all: bool,
 ) !Plan {
     const changes = try allocator.alloc(Change, candidates.len);
     var removals: std.ArrayListUnmanaged(zmine.postgres.StoredSource) = .empty;
@@ -169,11 +241,7 @@ pub fn plan(
             if (known.path) |path| {
                 if (isUnder(root, path)) result.under_root += 1;
             }
-            const same = known.path != null and std.mem.eql(u8, known.path.?, candidate.path) and
-                known.size != null and known.size.? == @as(i64, @intCast(candidate.size)) and
-                known.modified_us != null and known.modified_us.? == candidate.modified_us and
-                sameExtras(known.extras, candidate.extras);
-            change.* = if (same) .unchanged else .update;
+            change.* = if (!reload_all and compare.same(known, candidate)) .unchanged else .update;
             s += 1;
         } else {
             change.* = .add;
@@ -187,12 +255,6 @@ pub fn plan(
     while (s < stored.len) : (s += 1) try noteStoredOnly(allocator, root, stored[s], &removals, &result);
     result.removals = try removals.toOwnedSlice(allocator);
     return result;
-}
-
-fn sameExtras(a: []const zmine.postgres.StoredExtra, b: []const zmine.postgres.StoredExtra) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| if (!left.eql(right)) return false;
-    return true;
 }
 
 /// The files a load of `candidate` would merge into its entry, found the
@@ -263,6 +325,26 @@ pub const Request = struct {
     allow_many_removals: bool,
     plus_directory: ?[]const u8,
     validation_directory: ?[]const u8,
+    compare: Compare = .{},
+    reload_all: bool = false,
+    /// Bring the folder up to date with rsync first.
+    fetch: ?Fetch = null,
+};
+
+pub const Fetch = struct {
+    source: fetch.Source,
+    /// The reports' source, in place of the site's.
+    validation_source: ?[]const u8 = null,
+    rsync: []const u8 = "rsync",
+    rsync_args: []const []const u8 = &.{},
+    /// The environment rsync runs in; null for this process's.
+    environ: ?*const std.process.Environ.Map = null,
+};
+
+const Fetched = struct {
+    source: []const u8,
+    entries: fetch.Stats,
+    validation: ?fetch.Stats,
 };
 
 pub const Exit = struct {
@@ -354,13 +436,37 @@ pub fn run(
         return Exit.usage_error;
     }
 
-    try report.say("Looking for entry files in {s} ...\n", .{root});
+    // Ctrl-C, or the operations page's Stop, from here on stops at the next
+    // safe point; rsync, in the same process group, stops by itself.
+    var guard = cancel.Guard.install();
+    defer guard.deinit();
+
+    var fetched: ?Fetched = null;
+    if (request.fetch) |given| {
+        fetched = (try fetchMirror(gpa, io, arena, report, request, given, root, selection)) orelse {
+            if (cancel.poll()) |requested| {
+                try report.say("\nStopped ({s}) while fetching. The database was not changed.\n", .{requested.signal_name});
+                if (request.json) try writeJsonError(gpa, io, root, "cancelled", requested.signal_name);
+                return requested.exit_code;
+            }
+            if (request.json) try writeJsonError(gpa, io, root, "fetch_failed", null);
+            return Exit.input_error;
+        };
+        if (request.dry_run) try report.say("\nThis was a dry run, so nothing was fetched: what follows compares the folder as it is now.\n", .{});
+    }
+
+    try report.say("{s}Looking for entry files in {s} ...\n", .{ if (fetched != null) "\n" else "", root });
     var found = scan(gpa, io, root) catch |err| {
         try report.say("Could not read the folder {s} ({s}).\n", .{ root, @errorName(err) });
         if (request.json) try writeJsonError(gpa, io, root, "cannot_read_folder", @errorName(err));
         return Exit.input_error;
     };
     defer found.deinit();
+    if (cancel.poll()) |requested| {
+        try report.say("Stopped ({s}) before changing anything.\n", .{requested.signal_name});
+        if (request.json) try writeJsonError(gpa, io, root, "cancelled", requested.signal_name);
+        return requested.exit_code;
+    }
     if (found.candidates.len == 0) {
         try report.say(
             "No entry files (such as 1abc.cif.gz or pdb_00001abc.cif.gz) were found in {s}.\n" ++
@@ -378,7 +484,7 @@ pub fn run(
         }
     }
     const stored = try zmine.postgres.storedSourcesAlloc(arena, conn);
-    const the_plan = try plan(arena, root, found.candidates, stored);
+    const the_plan = try plan(arena, root, found.candidates, stored, request.compare, request.reload_all);
     const removal_count = if (request.keep_removed) 0 else the_plan.removals.len;
 
     try report.say("Found {f} entry files", .{count(found.candidates.len)});
@@ -394,6 +500,13 @@ pub fn run(
         try report.say("  entries to remove:       {f}\n", .{count(removal_count)});
     }
     try report.say("  unchanged:               {f}\n", .{count(the_plan.unchanged_count)});
+    var compare_buffer: [64]u8 = undefined;
+    const compare_text = request.compare.list(&compare_buffer);
+    if (request.reload_all) {
+        try report.say("  (--reload-all: every entry found is loaded again)\n", .{});
+    } else if (!std.mem.eql(u8, compare_text, "path,size,time,merged")) {
+        try report.say("  (compared by {s})\n", .{compare_text});
+    }
 
     if (removal_count > removalLimit(the_plan.under_root) and !request.allow_many_removals) {
         try report.say(
@@ -430,14 +543,26 @@ pub fn run(
             .removed = 0,
             .failures = &[_]JsonFailure{},
             .cancelled = false,
+            .compare = compare_text,
+            .reload_all = request.reload_all,
+            .fetch = jsonFetch(fetched),
         });
         return Exit.success;
     }
 
-    var guard = cancel.Guard.install();
-    defer guard.deinit();
+    if (cancel.poll()) |requested| {
+        try report.say("\nStopped ({s}) before changing anything.\n", .{requested.signal_name});
+        if (request.json) try writeJsonError(gpa, io, root, "cancelled", requested.signal_name);
+        return requested.exit_code;
+    }
 
-    const sync_id = try zmine.postgres.beginSync(conn, root, found.candidates.len, the_plan.unchanged_count);
+    const sync_id = try zmine.postgres.beginSync(conn, root, found.candidates.len, the_plan.unchanged_count, .{
+        .compare = if (request.reload_all) "all" else compare_text,
+        .fetch_source = if (fetched) |value| value.source else null,
+        .fetched_files = if (fetched) |value| value.entries.files + if (value.validation) |v| v.files else 0 else null,
+        .fetched_bytes = if (fetched) |value| value.entries.bytes + if (value.validation) |v| v.bytes else 0 else null,
+        .fetch_deleted = if (fetched) |value| value.entries.deleted + if (value.validation) |v| v.deleted else 0 else null,
+    });
     var counts: zmine.postgres.SyncCounts = .{};
     var failures: std.ArrayListUnmanaged(Failure) = .empty;
     var cancelled: ?cancel.Request = null;
@@ -561,6 +686,9 @@ pub fn run(
             .removed = counts.removed,
             .failures = json_failures,
             .cancelled = cancelled != null,
+            .compare = compare_text,
+            .reload_all = request.reload_all,
+            .fetch = jsonFetch(fetched),
         });
     }
     if (cancelled) |requested| return requested.exit_code;
@@ -701,6 +829,109 @@ const JsonResult = struct {
     removed: usize,
     failures: []const JsonFailure,
     cancelled: bool,
+    compare: []const u8,
+    reload_all: bool,
+    fetch: ?JsonFetch,
+};
+
+const JsonFetch = struct {
+    source: []const u8,
+    entries: fetch.Stats,
+    validation: ?fetch.Stats,
+};
+
+fn jsonFetch(fetched: ?Fetched) ?JsonFetch {
+    const value = fetched orelse return null;
+    return .{ .source = value.source, .entries = value.entries, .validation = value.validation };
+}
+
+/// Bring the folder, and the validation reports' folder where the schema
+/// has them, up to date with rsync. Null when it failed or was stopped,
+/// which has been said; the database is not touched then.
+fn fetchMirror(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    arena: std.mem.Allocator,
+    report: Report,
+    request: Request,
+    given: Fetch,
+    root: []const u8,
+    selection: *const Selection,
+) !?Fetched {
+    const entries = (try fetchOne(gpa, io, report, given, given.source.entries, root, .all, request.dry_run, "entry files")) orelse return null;
+    var validation: ?fetch.Stats = null;
+    if (request.validation_directory) |folder| {
+        if (!selection.hasValidation()) {
+            // Nothing of the reports is loaded: nothing to fetch.
+        } else if (given.validation_source orelse given.source.validation) |source| {
+            const absolute = try input.absolutePath(arena, io, folder);
+            validation = (try fetchOne(gpa, io, report, given, source, absolute, .validation_cif, request.dry_run, "validation reports")) orelse return null;
+        } else {
+            try report.say("The validation reports are not fetched: {s} is not a site zmine knows; give --fetch-validation SOURCE for them.\n", .{given.source.label});
+        }
+    }
+    return .{ .source = given.source.label, .entries = entries, .validation = validation };
+}
+
+fn fetchOne(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    report: Report,
+    given: Fetch,
+    source: []const u8,
+    destination: []const u8,
+    filter: fetch.Filter,
+    dry_run: bool,
+    what: []const u8,
+) !?fetch.Stats {
+    try report.say("Fetching {s} from {s}\n  into {s} ...\n", .{ what, source, destination });
+    const started = std.Io.Timestamp.now(io, .awake);
+    if (!dry_run) std.Io.Dir.cwd().createDirPath(io, destination) catch |err| {
+        try report.say("Could not create the folder {s} ({s}). Nothing was changed.\n", .{ destination, @errorName(err) });
+        return null;
+    };
+    const outcome = try fetch.run(gpa, io, .{
+        .rsync = given.rsync,
+        .source = source,
+        .destination = destination,
+        .filter = filter,
+        .dry_run = dry_run,
+        .extra = given.rsync_args,
+    }, given.environ);
+    const elapsed: Duration = .{ .ns = std.Io.Timestamp.now(io, .awake).nanoseconds - started.nanoseconds };
+    switch (outcome) {
+        .done => |stats| {
+            const would = if (dry_run) "would be " else "";
+            try report.say("  {f} new and {f} changed files {s}fetched ({f}), {f} {s}deleted, in {f}.\n", .{
+                count(stats.created),
+                count(stats.files -| stats.created),
+                would,
+                Bytes{ .value = stats.bytes },
+                count(stats.deleted),
+                would,
+                elapsed,
+            });
+            return stats;
+        },
+        .not_found => try report.say("rsync could not be started ({s}). Install rsync, or give its path with --rsync. The database was not changed.\n", .{given.rsync}),
+        .failed => |code| try report.say("rsync stopped with code {d} ({s}). What it fetched is kept; the database was not changed. Run the sync again to carry on.\n", .{ code, fetch.describe(code) }),
+        .interrupted => {},
+    }
+    return null;
+}
+
+/// A size in bytes, as `19.8 GB`.
+const Bytes = struct {
+    value: u64,
+
+    pub fn format(self: Bytes, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        const units = [_][]const u8{ "bytes", "kB", "MB", "GB", "TB" };
+        var size: f64 = @floatFromInt(self.value);
+        var unit: usize = 0;
+        while (size >= 1000 and unit + 1 < units.len) : (unit += 1) size /= 1000;
+        if (unit == 0) return writer.print("{d} bytes", .{self.value});
+        return writer.print("{d:.1} {s}", .{ size, units[unit] });
+    }
 };
 
 fn writeJson(gpa: std.mem.Allocator, io: std.Io, result: JsonResult) !void {
@@ -784,7 +1015,7 @@ test "the plan adds, reloads, keeps, and removes" {
         .{ .key = "9zzz", .path = "/other/9zzz.cif.gz", .size = 1, .modified_us = 1 },
         .{ .key = "9zzy", .path = null, .size = null, .modified_us = null },
     };
-    const result = try plan(arena.allocator(), "/m", &candidates, &stored);
+    const result = try plan(arena.allocator(), "/m", &candidates, &stored, .{}, false);
     try std.testing.expectEqualSlices(Change, &.{ .add, .update, .unchanged, .update }, result.changes);
     try std.testing.expectEqual(1, result.removals.len);
     try std.testing.expectEqualStrings("1a00", result.removals[0].key);
@@ -792,6 +1023,47 @@ test "the plan adds, reloads, keeps, and removes" {
     try std.testing.expectEqual(2, result.update_count);
     try std.testing.expectEqual(1, result.unchanged_count);
     try std.testing.expectEqual(4, result.under_root);
+}
+
+test "what is compared decides what is reloaded" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const candidates = [_]Candidate{
+        // Moved, same size and time.
+        .{ .key = "1aaa", .path = "/n/1aaa.cif.gz", .size = 10, .modified_us = 5, .extended_name = false },
+        // Same path and size, a new time (copied without times).
+        .{ .key = "1bbb", .path = "/n/1bbb.cif.gz", .size = 10, .modified_us = 9, .extended_name = false },
+    };
+    const stored = [_]zmine.postgres.StoredSource{
+        .{ .key = "1aaa", .path = "/m/1aaa.cif.gz", .size = 10, .modified_us = 5 },
+        .{ .key = "1bbb", .path = "/n/1bbb.cif.gz", .size = 10, .modified_us = 5 },
+    };
+    const all = try plan(arena.allocator(), "/n", &candidates, &stored, .{}, false);
+    try std.testing.expectEqualSlices(Change, &.{ .update, .update }, all.changes);
+    const by_stat = try plan(arena.allocator(), "/n", &candidates, &stored, Compare.parse("size,time").?, false);
+    try std.testing.expectEqualSlices(Change, &.{ .unchanged, .update }, by_stat.changes);
+    const by_size = try plan(arena.allocator(), "/n", &candidates, &stored, Compare.parse("path, size").?, false);
+    try std.testing.expectEqualSlices(Change, &.{ .update, .unchanged }, by_size.changes);
+    const forced = try plan(arena.allocator(), "/n", &candidates, &stored, Compare.parse("size").?, true);
+    try std.testing.expectEqualSlices(Change, &.{ .update, .update }, forced.changes);
+}
+
+test "the compared properties read and write as a list" {
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("path,size,time,merged", (Compare{}).list(&buffer));
+    try std.testing.expectEqualStrings("size,time", Compare.parse("time,size").?.list(&buffer));
+    try std.testing.expectEqual(@as(?Compare, null), Compare.parse(""));
+    try std.testing.expectEqual(@as(?Compare, null), Compare.parse("size,mtime"));
+}
+
+test "sizes print in decimal units" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("19.8 GB", try std.fmt.bufPrint(&buffer, "{f}", .{Bytes{ .value = 19_805_086_709 }}));
+    try std.testing.expectEqualStrings("512 bytes", try std.fmt.bufPrint(&buffer, "{f}", .{Bytes{ .value = 512 }}));
+}
+
+test {
+    _ = fetch;
 }
 
 test "the removal guard allows a twentieth of the entries, and at least 100" {

@@ -44,14 +44,16 @@ for name in "$schema" "$chem"; do
     q "grant select on all tables in schema $name to zmine_reader"
 done
 
-# A mirror for the sync job: two of the loaded entries, at new paths.
+# A mirror for the sync job, empty until the job fetches two of the loaded
+# entries into it from a local folder standing in for a site.
 mirror=$work/mirror
-mkdir -p "$mirror/cr" "$mirror/ub"
-cp tests/fixtures/pdb/1crn.cif.gz "$mirror/cr/"
-cp tests/fixtures/pdb/1ubq.cif.gz "$mirror/ub/"
+upstream=$work/upstream
+mkdir -p "$mirror" "$upstream/cr" "$upstream/ub"
+cp tests/fixtures/pdb/1crn.cif.gz "$upstream/cr/"
+cp tests/fixtures/pdb/1ubq.cif.gz "$upstream/ub/"
 
 PGUSER=zmine_reader "$zmine" serve --listen 127.0.0.1:0 --schema "$schema" --jobs 2 --max-rows 3 --chem-schema "$chem" \
-    --allow-sync "$mirror" --sync-user "$PGUSER" --picture-cache "$work/pictures" \
+    --allow-sync "$mirror" --sync-user "$PGUSER" --sync-fetch "$upstream" --picture-cache "$work/pictures" \
     >"$work/stdout.txt" 2>"$work/stderr.txt" &
 server_pid=$!
 for _ in $(seq 100); do
@@ -439,7 +441,7 @@ has '{"name":"zmine_block","view":false,'
 [[ $(get /api/sync) == 200 ]] || fail
 has '"allowed":true'
 has '"lock_held":false,"latest":null'
-has "\"job\":{\"state\":\"idle\",\"root\":\"$mirror\""
+has "\"job\":{\"state\":\"idle\",\"root\":\"$mirror\",\"fetch\":\"$upstream\""
 [[ $(curl -sS -o "$work/body" -w '%{http_code}' -X DELETE "$base/api/sync") == 409 ]] || fail
 [[ $(post /api/sync '{}') == 202 ]] || fail
 for _ in $(seq 300); do
@@ -450,10 +452,13 @@ done
 has '"state":"finished"'
 has '"exit_code":0'
 has 'This sync is recorded as sync 1.'
-has '"logged":2,"removed":0,"sync_id":1,'
+has '2 new and 0 changed files fetched'
+has '"logged":2,'
+has '"sync_id":1,"updated":2,'
 [[ $(get /api/syncs) == 200 ]] || fail
 has '"total":1'
 has "\"root\":\"$mirror\""
+has "\"fetch_source\":\"$upstream\",\"fetched_files\":2,"
 [[ $(get /api/syncs/1) == 200 ]] || fail
 has '"logged":{"updated":2}'
 has "\"source_path\":\"$mirror/cr/1crn.cif.gz\""
