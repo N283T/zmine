@@ -11,8 +11,11 @@ pub const File = struct {
     immutable: bool = false,
 };
 
-/// The vendored Mol* (`vendor/molstar/README.md`).
-pub const molstar_version = "5.13.1";
+const build_options = @import("build_options");
+
+/// zdepict's viewer page, written at build time by the zdepict that
+/// `build.zig.zon` pins, under a path that names that commit.
+pub const zdepict_viewer_path = "/vendor/zdepict-" ++ build_options.zdepict_commit ++ "/viewer.html";
 
 /// The vendored CodeMirror (`vendor/codemirror/README.md`).
 pub const codemirror_version = "6.0.2";
@@ -48,15 +51,9 @@ pub const files = [_]File{
     .{ .path = "/cifview.js", .content_type = "text/javascript; charset=utf-8", .body = @embedFile("cifview.js") },
     .{ .path = "/style.css", .content_type = "text/css; charset=utf-8", .body = @embedFile("style.css") },
     .{
-        .path = "/vendor/molstar-" ++ molstar_version ++ "/molstar.js",
-        .content_type = "text/javascript; charset=utf-8",
-        .body = @embedFile("vendor/molstar/molstar.js"),
-        .immutable = true,
-    },
-    .{
-        .path = "/vendor/molstar-" ++ molstar_version ++ "/molstar.css",
-        .content_type = "text/css; charset=utf-8",
-        .body = @embedFile("vendor/molstar/molstar.css"),
+        .path = zdepict_viewer_path,
+        .content_type = "text/html; charset=utf-8",
+        .body = @embedFile("zdepict-viewer.html"),
         .immutable = true,
     },
     .{

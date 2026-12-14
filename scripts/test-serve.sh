@@ -496,10 +496,16 @@ rm "$mirror/cr/1crn.cif.gz"
 has '"code":"file_gone"'
 [[ $(get /api/entries/1crn/picture) == 404 ]] || fail
 has '"code":"file_gone"'
-# The vendored Mol*, which a browser may keep.
-[[ $(curl -sS -o "$work/molstar.js" -D "$work/headers" -w '%{http_code}' "$base/vendor/molstar-5.13.1/molstar.js") == 200 ]] || fail
+# zdepict's viewer page, written at build time, under a path that names the
+# pinned commit, which a browser may keep.
+[[ $(get /api/info) == 200 ]] || fail
+viewer=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["viewer"])' "$work/body")
+commit=$(sed -n 's|.*github.com/N283T/zdepict#\([0-9a-f]\{7\}\).*|\1|p' build.zig.zon)
+[[ $viewer == "/vendor/zdepict-$commit/viewer.html" ]] || fail
+[[ $(curl -sS -o "$work/viewer.html" -D "$work/headers" -w '%{http_code} %{content_type}' "$base$viewer") == '200 text/html; charset=utf-8' ]] || fail
 grep -qi '^cache-control: public, max-age=31536000, immutable' "$work/headers" || fail
-cmp -s "$work/molstar.js" web/vendor/molstar/molstar.js || fail
+grep -q 'function fetchUrl' "$work/viewer.html" || fail
+[[ $(get /vendor/molstar-5.13.1/molstar.js) == 404 ]] || fail
 
 # Requests in parallel, more than there are workers.
 for i in $(seq 8); do

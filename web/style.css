@@ -196,7 +196,8 @@ td.id { font-family: var(--mono); white-space: nowrap; }
 .badge { display: inline-block; padding: 1px 9px; font-size: 0.8125rem; background: var(--accent-soft); }
 .badge.bad { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
 details > summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
-.viewer { position: relative; width: 100%; height: 520px; border: 1px solid var(--line); overflow: hidden; }
+.viewer { position: relative; width: 100%; height: 520px; border: 1px solid var(--line); overflow: hidden; display: block; }
+.viewer-foot { margin-top: 6px; }
 @media (max-width: 640px) { .viewer { height: 380px; } }
 /* Entry pages, after the layout of RCSB PDB structure pages. */
 .small { font-size: 0.875rem; }

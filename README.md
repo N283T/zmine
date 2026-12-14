@@ -17,7 +17,8 @@ is a standalone-first member of the
 > (CCD, BIRD, component models) loads into its own schema with canonical
 > SMILES from zchem (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
 > files load into tables of their own (`docs/SIFTS.md`). `zmine serve` is
-> the GUI: entry search, entry pages with Mol*, a SQL console, compound
+> the GUI: entry search, entry pages with pictures and a 3D view drawn by
+> [zdepict](https://github.com/N283T/zdepict), a SQL console, compound
 > search, and an operations page with sync, in a browser (`docs/GUI.md`). The CLI, database schema, and HTTP API are not a stable
 > release surface.
 
