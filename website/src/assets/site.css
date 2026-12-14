@@ -1773,3 +1773,531 @@ code .nw {
   width: 14px;
   height: 14px;
 }
+
+/* ---------- Hero: one entry lifted out of the archive ---------- */
+
+/* The figure is a stage: a floor of entries seen at a slant, and the one the
+   query found, drawn larger and floating over it. */
+.hero__grid > div:first-child {
+  position: relative;
+  z-index: 2;
+}
+
+.hero__db {
+  aspect-ratio: 1 / 1.02;
+  max-width: 660px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 0;
+  isolation: isolate;
+}
+
+.hero__db::before {
+  inset: 4% 8% 30%;
+  z-index: 1;
+}
+
+.floor {
+  position: absolute;
+  inset: 30% -40% -46% -10%;
+  perspective: 1000px;
+  perspective-origin: 50% 0%;
+  -webkit-mask-image: radial-gradient(ellipse 58% 62% at 42% 30%, #000 42%, transparent 78%);
+  mask-image: radial-gradient(ellipse 58% 62% at 42% 30%, #000 42%, transparent 78%);
+  pointer-events: none;
+}
+
+.floor__plane {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  transform: rotateX(58deg) rotateZ(-34deg) translateY(-10%);
+  transform-origin: 50% 0%;
+  animation: floor-drift 26s linear infinite alternate;
+}
+
+@keyframes floor-drift {
+  from {
+    transform: rotateX(58deg) rotateZ(-34deg) translate(-4%, -10%);
+  }
+
+  to {
+    transform: rotateX(58deg) rotateZ(-34deg) translate(4%, -2%);
+  }
+}
+
+.tile {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--bg-2) 82%, transparent);
+  transition:
+    border-color 0.5s,
+    box-shadow 0.5s,
+    background 0.5s;
+}
+
+.tile img {
+  position: absolute;
+  inset: 12% 10% 20%;
+  width: 80%;
+  height: 68%;
+  object-fit: contain;
+  opacity: 0.9;
+  transition:
+    filter 0.5s,
+    opacity 0.5s;
+}
+
+.tile__id,
+.tile__m {
+  position: absolute;
+  left: 7%;
+  font: 500 9px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.tile__id {
+  top: 6%;
+  color: var(--ink-2);
+}
+
+.tile__m {
+  bottom: 6%;
+  font-size: 7px;
+}
+
+/* A tile the query is reading: lit in the accent. */
+.tile.is-hit {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-2));
+  box-shadow: 0 0 26px var(--glow);
+}
+
+.tile.is-hit img {
+  opacity: 1;
+  filter: sepia(1) saturate(5) hue-rotate(-12deg) brightness(1.05);
+}
+
+.tile.is-hit .tile__id {
+  color: var(--accent-ink);
+}
+
+.hero__lift {
+  position: absolute;
+  inset: 0 15% 36%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+}
+
+/* A shadow on the floor under the lifted entry. */
+.hero__lift::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -11%;
+  height: 12%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+  filter: blur(6px);
+  animation: lift-shadow 7s ease-in-out infinite;
+}
+
+.hero__db .hero__feature {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.55));
+  animation: lift 7s ease-in-out infinite;
+}
+
+@keyframes lift {
+  50% {
+    transform: translateY(-10px) rotate(-1.2deg);
+  }
+}
+
+@keyframes lift-shadow {
+  50% {
+    transform: scale(0.88);
+    opacity: 0.7;
+  }
+}
+
+/* The query and the row it returned, under the picture. */
+.hero__row {
+  position: absolute;
+  left: 50%;
+  bottom: 7%;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  width: min(92%, 470px);
+  transform: translateX(-50%);
+  padding: 10px 14px 11px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.hero__sql {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+}
+
+.hero__sql::before {
+  content: "zmine=# ";
+  color: var(--accent-ink);
+}
+
+.hero__hit {
+  display: flex;
+  gap: 14px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.hero__hit b {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.hero__hit i {
+  flex: 1;
+  font-style: normal;
+  color: var(--ink-2);
+}
+
+.hero__db .readout {
+  z-index: 3;
+}
+
+:root[data-theme="light"] .tile {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+:root[data-theme="light"] .hero__db .hero__feature {
+  filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.18));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floor__plane,
+  .hero__db .hero__feature,
+  .hero__lift::after {
+    animation: none;
+  }
+}
+
+/* ---------- 01 · Concept: local files in, one database out ---------- */
+
+.concept__head {
+  max-width: 52rem;
+}
+
+.concept__head h2 {
+  margin: 14px 0 0;
+  font: 700 clamp(1.9rem, 3.6vw, 3.2rem) / 1.02 var(--display);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.concept__head .hl {
+  padding: 0 0.18em;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.concept__head p {
+  margin: 18px 0 0;
+  max-width: 40em;
+  color: var(--ink-2);
+}
+
+.flow {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) 44px minmax(0, 6fr) 44px minmax(0, 3fr);
+  align-items: stretch;
+  margin-top: clamp(36px, 5vw, 64px);
+}
+
+.flow__side,
+.flow__mid {
+  display: flex;
+  flex-direction: column;
+}
+
+.flow__list {
+  display: grid;
+  flex: 1;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow__list li {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+}
+
+.flow__list b {
+  display: block;
+  font: 700 15px/1.15 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.flow__list small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.flow__list--use {
+  gap: 0;
+  padding-left: 2px;
+  border-left: 3px solid var(--accent);
+}
+
+.flow__list--use li {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.flow__list--use li:last-child {
+  border-bottom: 0;
+}
+
+.ico {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ico .f {
+  fill: var(--accent);
+  stroke: none;
+}
+
+.flow__list .ico path:last-child,
+.flow__list .ico circle + path {
+  stroke: var(--accent);
+}
+
+.flow__arrow {
+  position: relative;
+}
+
+.flow__arrow i {
+  position: absolute;
+  top: calc(50% + 14px);
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent));
+  background-size: 200% 100%;
+  animation: flow-run 1.6s linear infinite;
+}
+
+.flow__arrow i::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  top: -5px;
+  border: 6px solid transparent;
+  border-left: 9px solid var(--accent);
+  border-right: 0;
+}
+
+@keyframes flow-run {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.flow__db {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+  background: var(--bg-2);
+  box-shadow: 10px 10px 0 color-mix(in srgb, var(--accent) 85%, transparent);
+}
+
+.flow__dbhead {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 18px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.flow__dbhead .ico {
+  width: 30px;
+  height: 30px;
+  stroke: var(--on-accent);
+}
+
+.flow__word {
+  font: 700 30px/1 var(--display);
+  letter-spacing: -0.01em;
+}
+
+.flow__dbhead .label {
+  margin-left: auto;
+  color: var(--on-accent);
+  text-align: right;
+}
+
+.flow__import {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 18px 20px 4px;
+}
+
+.flow__import b {
+  font: 700 18px/1 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.flow__import .ico path {
+  stroke: var(--accent);
+}
+
+.flow__import .label {
+  margin-left: auto;
+}
+
+.flow__tables {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px 20px;
+}
+
+.dbt {
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid var(--ink-2);
+  background: var(--bg);
+}
+
+.dbt b {
+  padding: 8px 10px;
+  border-bottom: 1.5px solid var(--ink-2);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
+  font: 700 13px/1.1 var(--display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dbt.is-hot b {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Rows of the table, drawn as bars. */
+.dbt i {
+  display: block;
+  height: 28px;
+  margin: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background:
+    linear-gradient(var(--ink-3), var(--ink-3)) 0 50% / 34% 4px no-repeat,
+    linear-gradient(var(--line-2), var(--line-2)) 48% 50% / 52% 4px no-repeat;
+}
+
+.dbt small {
+  margin-top: auto;
+  padding: 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.flow__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 18px;
+}
+
+.flow__chips span {
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow__arrow i {
+    animation: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .flow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .flow__mid {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .flow__arrow {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow__tables {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow__dbhead .label {
+    display: none;
+  }
+
+  .hero__db {
+    aspect-ratio: 1 / 1.1;
+  }
+}
