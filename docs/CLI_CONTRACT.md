@@ -19,6 +19,7 @@ zmine import-sifts DIR [--schema NAME]
 zmine profile show [NAME] [--categories FILE]
 zmine survey --manifest FILE [--jobs N]
 zmine sync DIR [--dry-run] [--json] [--jobs N] [--profile NAME] [--categories FILE] [--schema NAME] [--plus DIR] [--validation DIR] [--keep-removed] [--allow-many-removals] [--compare LIST | --reload-all] [--fetch SOURCE [--fetch-validation SOURCE] [--rsync PATH] [--rsync-arg ARG]...]
+zmine relocate --from DIR --to DIR [--schema NAME] [--dry-run]
 zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N] [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]] [--picture-cache DIR]
 zmine mcp [--schema NAME] [--chem-schema NAME] [--max-rows N] [--max-output-bytes N]
 ```
@@ -182,6 +183,17 @@ read or decompressed, exits 3; a wrong comment or header line, a row with
 the wrong number of fields, or a value that does not fit its column exits 4
 with `error: sifts: PATH:LINE: REASON[ COLUMN]`; database failures exit 5.
 A failed import leaves the previous one in place.
+
+## Relocate
+
+`relocate --from DIR --to DIR` rewrites the recorded source paths under
+`DIR` (the entry files and the files merged into them) to lie under the
+other folder, after a mirror moved or a dump was restored on another
+machine; see [`DUMP.md`](DUMP.md#zmine-relocate). `--schema` works as for
+`load` but never creates the schema. `--dry-run` only counts. Success
+prints `{"from":F,"to":T,"dry_run":B,"runs":N,"merged_files":M}`; a
+relative folder or `/` exits 2, and a schema without zmine tables, a sync
+in progress, or a database failure exits 5.
 
 ## Sync
 

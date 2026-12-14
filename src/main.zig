@@ -35,6 +35,7 @@ const usage =
     \\      [--categories FILE] [--plus DIR] [--validation DIR] [--keep-removed]
     \\      [--allow-many-removals] [--compare LIST | --reload-all]
     \\      [--fetch SOURCE [--fetch-validation SOURCE] [--rsync PATH] [--rsync-arg ARG]...]
+    \\  zmine relocate --from DIR --to DIR [--schema NAME] [--dry-run]
     \\  zmine serve [--listen ADDRESS:PORT] [--jobs N] [--schema NAME] [--max-rows N]
     \\      [--chem-schema NAME] [--allow-sync DIR [--sync-user ROLE] [--sync-fetch SOURCE]]
     \\      [--picture-cache DIR]
@@ -70,6 +71,9 @@ const usage =
     \\                   --compare picks what tells a changed file (default
     \\                   path,size,time,merged); --fetch first brings DIR up to
     \\                   date with rsync from pdbj, rcsb, pdbe, or an rsync source
+    \\  relocate         Rewrite the recorded entry file paths under --from to start
+    \\                   with --to instead, after the mirror moved or a database dump
+    \\                   was restored on another machine; --dry-run only counts them
     \\  serve            Serve the browser front end and its JSON API over one entry
     \\                   schema, read only, on --listen (default 127.0.0.1:8080);
     \\                   --jobs requests at a time, each with its own connection;
@@ -157,6 +161,7 @@ pub fn main(init: std.process.Init) !u8 {
         .import_sifts => |request| runImportSifts(init, request),
         .survey => |request| runSurvey(init, request.manifest, request.jobs),
         .sync => |request| runSync(init, request),
+        .relocate => |request| runRelocate(init, request),
         .serve => |request| runServe(init, request),
         .mcp => |request| runMcp(init, request),
     };
@@ -539,6 +544,89 @@ fn runImportSifts(init: std.process.Init, request: cli.ImportRequest) !u8 {
     try writeStdout(init.io, json.written());
     return Exit.success;
 }
+
+/// Rewrite the recorded source paths of the entries (and of the files merged
+/// into them) that lie under `from` to lie under `to`, in one statement.
+/// Past sync records keep the paths they had. Prints one JSON object.
+fn runRelocate(init: std.process.Init, request: cli.RelocateRequest) !u8 {
+    const label = request.from;
+    const connection = connectionOptions(init, label) catch |err| {
+        try writeDatabaseFailure(init.io, label, err, null);
+        return Exit.database_error;
+    };
+    defer if (connection.allocated_host) |host| init.gpa.free(host);
+    var conn = pg.Conn.openAndAuth(init.gpa, connection.connect, connection.auth) catch |err| {
+        try writeDatabaseFailure(init.io, label, err, null);
+        return Exit.database_error;
+    };
+    defer conn.deinit();
+    const counts = relocatePaths(&conn, request) catch |err| switch (err) {
+        error.NotZmineSchema => {
+            try writeStderr(init.io, "error: relocate: the schema holds no zmine entries (no zmine_import_run table)\n");
+            return Exit.database_error;
+        },
+        error.SyncRunning => {
+            try writeStderr(init.io, "error: relocate: a sync of this schema is running; try again when it has finished\n");
+            return Exit.database_error;
+        },
+        else => {
+            try writeDatabaseFailure(init.io, label, err, &conn);
+            return Exit.database_error;
+        },
+    };
+    std.Io.Dir.cwd().access(init.io, request.to, .{}) catch {
+        const message = try init.gpa.print("warning: relocate: {s} does not exist here (yet)\n", .{request.to});
+        defer init.gpa.free(message);
+        try writeStderr(init.io, message);
+    };
+    const out = try init.gpa.print("{{\"from\":{f},\"to\":{f},\"dry_run\":{},\"runs\":{d},\"merged_files\":{d}}}\n", .{
+        std.json.fmt(request.from, .{}), std.json.fmt(request.to, .{}), request.dry_run, counts.runs, counts.files,
+    });
+    defer init.gpa.free(out);
+    try writeStdout(init.io, out);
+    return Exit.success;
+}
+
+const RelocateCounts = struct { runs: i64, files: i64 };
+
+fn relocatePaths(conn: *pg.Conn, request: cli.RelocateRequest) !RelocateCounts {
+    if (request.schema) |name| {
+        var set = (try conn.row("select set_config('search_path', pg_catalog.format('%I', $1::text), false)", .{name})) orelse return error.UnexpectedDBMessage;
+        set.deinit() catch {};
+    }
+    {
+        var found = (try conn.row("select to_regclass('zmine_import_run') is not null", .{})) orelse return error.UnexpectedDBMessage;
+        defer found.deinit() catch {};
+        if (!try found.get(bool, 0)) return error.NotZmineSchema;
+    }
+    // Held for the session, as a sync holds it, so neither runs during the
+    // other; the connection's end releases it.
+    if (!try zmine.postgres.tryLockSync(conn)) return error.SyncRunning;
+    var row = (try conn.row(if (request.dry_run) relocate_count_sql else relocate_sql, .{ request.from, request.to })) orelse return error.UnexpectedDBMessage;
+    defer row.deinit() catch {};
+    return .{ .runs = try row.get(i64, 0), .files = try row.get(i64, 1) };
+}
+
+// A path is under the folder `$1` when it is `$1` or starts with `$1/`;
+// it then becomes `$2` followed by the rest.
+const relocate_sql =
+    \\with runs as (
+    \\    update zmine_import_run set source_path = $2::text || substr(source_path, length($1::text) + 1)
+    \\    where source_path = $1::text or starts_with(source_path, $1::text || '/')
+    \\    returning 1
+    \\), files as (
+    \\    update zmine_import_run_file set path = $2::text || substr(path, length($1::text) + 1)
+    \\    where path = $1::text or starts_with(path, $1::text || '/')
+    \\    returning 1
+    \\)
+    \\select (select count(*) from runs), (select count(*) from files), $2::text
+;
+const relocate_count_sql =
+    \\select
+    \\    (select count(*) from zmine_import_run where source_path = $1::text or starts_with(source_path, $1::text || '/')),
+    \\    (select count(*) from zmine_import_run_file where path = $1::text or starts_with(path, $1::text || '/')),
+    \\    $2::text
+;
 
 const SiftsOutcome = union(enum) {
     rows: u64,
@@ -1479,6 +1567,8 @@ fn writeArgumentFailure(io: std.Io, failure: cli.ArgumentFailure) !void {
         .fetch_option_requires_fetch => try std.fmt.bufPrint(&buffer, "error: {s} requires --fetch SOURCE\n", .{failure.value.?}),
         .too_many_rsync_args => "error: --rsync-arg may be given at most 16 times\n",
         .compare_with_reload_all => "error: --reload-all loads every entry again; it cannot be used with --compare\n",
+        .relocate_requires_folders => "error: relocate requires --from DIR and --to DIR\n",
+        .invalid_relocate_folder => try std.fmt.bufPrint(&buffer, "error: '{s}' is not an absolute folder other than /\n", .{failure.value.?}),
         .invalid_max_rows => try std.fmt.bufPrint(
             &buffer,
             "error: invalid --max-rows value '{s}' (expected 1..1000000, or 1..100000 for mcp)\n",
