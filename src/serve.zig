@@ -104,6 +104,8 @@ const Chem = struct {
     /// The atoms and bonds of a compound's first definition, for structure
     /// files; null unless `chem_comp_atom` and `chem_comp_bond` are loaded.
     structure_sql: ?[]const u8,
+    /// Every loaded category of a compound's definition blocks; `$1` as above.
+    definition_sql: []const u8,
 };
 
 pub const StartError = error{
@@ -339,7 +341,7 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
     const meta = (try metadata.next()) orelse return error.InvalidSchemaMetadata;
     const version = try meta.get(i64, 0);
     const layout_is_chem = std.mem.eql(u8, try meta.get([]const u8, 1), "chem");
-    const chem_categories = try meta.get([]const u8, 2);
+    const chem_categories = try arena.dupe(u8, try meta.get([]const u8, 2));
     const has_descriptors = listsCategory(chem_categories, "pdbx_chem_comp_descriptor");
     const has_structures = listsCategory(chem_categories, "chem_comp_atom") and listsCategory(chem_categories, "chem_comp_bond");
     try metadata.drain();
@@ -357,6 +359,7 @@ fn readChem(arena: std.mem.Allocator, conn: *pg.Conn, name: []const u8, entry: *
         .detail_sql = try compound.detailSqlAlloc(arena, schemas, has_descriptors),
         .smiles_sql = try std.fmt.allocPrint(arena, "select canonical_smiles from {s}.zmine_compound where compound_id = $1::text", .{quoted}),
         .structure_sql = if (has_structures) try structure.sqlAlloc(arena, quoted) else null,
+        .definition_sql = try compound.definitionSqlAlloc(arena, quoted, chem_categories),
     };
 }
 
@@ -1350,6 +1353,10 @@ fn route(
                 },
                 .missing => |message| errorResponse(arena, .not_found, "no_structure", message, id),
             };
+        }
+        if (parts.len == 3 and std.mem.eql(u8, parts[2], "definition")) {
+            return queryJson(state, arena, conn, chem.definition_sql, &.{id}) orelse
+                errorResponse(arena, .not_found, "not_found", "no such compound", id);
         }
         if (parts.len == 3 and std.mem.eql(u8, parts[2], "picture")) {
             const sql = chem.structure_sql orelse

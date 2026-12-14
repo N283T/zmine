@@ -664,17 +664,42 @@ maximum for each descriptor (the common ones first, the rest under
 "More", each explained on hover) and three presets that replace them:
 the rule of five (at most one violation), fragment-like (the rule of
 three), and lead-like. Changing a bound searches again after a pause; the
-sort is chosen above the cards. A compound page is laid out like an
-entry's: ID, name, and facts (formula, weight, type, release status in
-words) to the right of two large pictures, the 2D drawing and the compound in 3D drawn by
-zdepict from its ideal coordinates (`GET /api/compounds/{id}/picture`,
-from the SDF the download writes, model coordinates where the ideal ones
-are incomplete; either is enlarged on a click); under the facts, buttons
-to search the entries that contain it and copy its SMILES, the structure
-download, and an Open in menu with the component at RCSB PDB and PDBe; then
-the SMILES, the zchem descriptors grouped as size, polarity, shape, and
-drug-likeness (one column per definition when there are several), the
-dictionary's descriptors, and the entries. Its entry search is
+sort is chosen above the cards.
+
+A compound page (`#/compound/{id}`, reworked with the owner on
+2026-12-14) leads with two large pictures on the left, the 2D drawing and
+the compound in 3D drawn by zdepict from its ideal coordinates (`GET
+/api/compounds/{id}/picture`, from the SDF the download writes, model
+coordinates where the ideal ones are incomplete; either is enlarged on a
+click). To their right are the ID with a Files button and an Open in menu
+(the component at RCSB PDB and PDBe), the name, the facts (formula,
+weight, type, release status in words), the SMILES and InChIKey, each
+copied on a click, and a button that finds the entries containing it.
+Four tabs follow:
+
+- **Summary:** the zchem descriptors as four cards (size, polarity,
+  shape, drug-likeness; one column per definition when there are
+  several); **similar compounds**, a similarity search with the compound's
+  own SMILES (Tanimoto at least 0.5 on Morgan fingerprints, itself left
+  out, the best twelve as cards, with a link that opens the full search
+  with that query); the identifiers (zchem's canonical SMILES and the
+  dictionary's descriptors); and the first entries.
+- **Files:** a file chosen by format (SDF, MOL, MOL2, PDB, XYZ, or the
+  mmCIF definition), coordinates, and hydrogens as buttons, each format
+  explained in a line, the file shown in full before it is downloaded or
+  copied.
+- **Definition:** every loaded category of the definition's blocks (a
+  PRD's own and its PRDCC's), from `GET /api/compounds/{id}/definition`:
+  a one-row category as names and values, the rest as tables, rows with a
+  `pdbx_ordinal` in its order. The same JSON gives each column's item as
+  the dictionary spells it, and the page writes it back as mmCIF for the
+  Files tab: items no row has are left out, a missing value is `?`, and
+  numbers are as PostgreSQL stores them, so the text is the definition
+  rebuilt, not the file's bytes. zdepict reads it as a component.
+- **Entries:** the entries that contain it, up to the first 1,000, and a
+  search for all of them.
+
+Its entry search is
 for `chem_comp.id` or `pdbx_molecule.prd_id`, two attributes added to the
 entry search for it, and category pages link component and PRD IDs to
 their compound pages. A structure editor is not in this version; the query
@@ -795,6 +820,7 @@ later phase are not implemented.
 | `GET /api/compounds/{id}` | one compound, its definitions, their properties and descriptors, and entries |
 | `GET /api/compounds/{id}/image.svg` | a drawing, optionally with `highlight` and `kind` |
 | `GET /api/compounds/{id}/picture` | the compound in 3D as a PNG, drawn by zdepict |
+| `GET /api/compounds/{id}/definition` | every loaded category of the compound's definition blocks, with the dictionary's item names |
 | `GET /api/compounds/{id}/structure` | a structure file: `format`, `coordinates`, `hydrogens` |
 | `GET /api/depict.svg?smiles=...` | a drawing of any SMILES |
 | `GET /api/runs?offset=&limit=`, `GET /api/runs/{id}` | load runs, newest first, and one run |
