@@ -124,12 +124,33 @@ dump jobs, default 8). The dump reads a consistent snapshot, so the server
 may keep serving; a sync during it is not in it. The 2026-12-14 dump took
 under a minute.
 
-Publishing is by hand. The same three files go to both places, and the
-`SHA256SUMS` lets anyone check they agree:
+The same three files go to two places, and `SHA256SUMS` lets anyone check
+they agree:
 
-1. A new version of the Zenodo record, which gives the version its DOI.
-2. The GitHub release of the zmine version, whose notes give the DOI, the
-   `--from` folder, the entry count, and the date.
+1. **Zenodo**, as a dataset record of its own, apart from the software
+   record that Zenodo's GitHub integration makes from each release (that
+   archives the source only). One dump is one version of the record, so a
+   citation keeps naming the data it used:
+
+   ```sh
+   ZENODO_TOKEN=... scripts/zenodo-dump.sh /path/to/OUT
+   ZENODO_TOKEN=... ZENODO_RECORD=123456 scripts/zenodo-dump.sh /path/to/OUT
+   ```
+
+   The first makes the record, the second a new version of the published
+   record `123456` (the id of its latest version). The script checks the
+   checksums, uploads the files, writes the description (with the entry
+   count when the `PG*` variables reach the database), and leaves a
+   **draft**: it prints the draft's address, where a person reads it and
+   presses Publish, because a published DOI cannot be withdrawn. The token
+   is a Zenodo personal access token with `deposit:write` (Zenodo, Account,
+   Applications); `ZENODO_URL=https://sandbox.zenodo.org` tries it on the
+   sandbox, and `ZENODO_CREATOR` sets the creator (`Family, Given`; git's
+   `user.name` otherwise).
+2. **The GitHub release** of the zmine version: `gh release upload TAG`
+   with the three files. Its notes give the dump's DOI, the folders the
+   recorded paths start with (for `zmine relocate`), the entry count, and
+   the date.
 
 The tar of the entry schema must stay under 2 GiB for GitHub; past that,
 split it by table files into several tars.
