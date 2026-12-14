@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{head}}
+</head>
+<body>
+{{nav}}
+<main id="main" class="home">
+
+  <section class="hero">
+    <div class="wrap hero__grid">
+      <div>
+        <span class="tag">// The PDB in PostgreSQL · Zig · v{{version}}</span>
+        <h1><span>Every entry.</span><span class="y">Your own</span><span class="o">database.</span></h1>
+        <p class="hero__lede">
+          zmine loads the whole PDB archive into PostgreSQL, one table per mmCIF category, in about
+          twenty minutes, and keeps it in step with wwPDB. Your lab searches it in a browser, the way
+          RCSB PDB works, writes SQL against it, or asks Claude.
+        </p>
+        <div class="hero__cta">
+          <a class="cut" href="{{doc:index}}">Get started <span class="arrow">→</span></a>
+          <a class="cut cut--ghost" href="{{doc:dumps}}">Start from a dump</a>
+        </div>
+        <span class="sub label hero__cmdlabel">Fetch the archive from PDBj and load it</span>
+<!--code:bash-->
+zmine sync /data/pdb/mmCIF --schema pdb --fetch pdbj
+zmine serve --schema pdb
+<!--/code-->
+      </div>
+      <figure class="hero__fig">
+        <img src="{{root}}docs/img/gui-entry.webp" width="1440" height="900" alt="The zmine entry page of 4HHB: a picture of the structure, its facts, the experimental snapshot and the wwPDB validation percentiles.">
+        <i class="bk bk--tl"></i><i class="bk bk--tr"></i><i class="bk bk--bl"></i><i class="bk bk--br"></i>
+        <figcaption class="readout readout--br label">zmine serve · Entry <b>4HHB</b></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <div class="strip label">
+    <div class="wrap">
+      <span>264,050 entries</span>
+      <span>249 categories by default</span>
+      <span>CCD and BIRD with structure search</span>
+      <span>Validation reports and SIFTS</span>
+      <span>One binary, no other runtime</span>
+    </div>
+  </div>
+
+  <section class="sec">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 01 · Load</span>
+        <h2>You choose the tables.</h2>
+        <p>
+          Every mmCIF category can be a table, typed from the PDBx/mmCIF dictionary, its columns
+          named after the items. The default set leaves out the per-atom and per-residue listings;
+          a selection file adds or removes any category. The coordinates are read for chain, entity,
+          assembly and element summaries without storing a row per atom.
+        </p>
+        <a class="more" href="{{doc:categories}}">Categories →</a>
+      </header>
+      <div>
+        <span class="sub label">selection.txt</span>
+<!--code:text-->
++pdbx_poly_seq_scheme
++pdbx_sifts_unp_segments
+-atom_type
+<!--/code-->
+        <span class="sub label">Load and query</span>
+<!--code:bash-->
+zmine load --manifest entries.txt --schema pdb --categories selection.txt --jobs 8
+psql -c "select pdbid, ls_d_res_high from refine where ls_d_res_high < 0.8"
+<!--/code-->
+        <p class="figcap">
+          The full archive, 250,059 entries with their validation reports, loaded in 947&nbsp;s with
+          <code>--jobs 10</code> on one Apple-silicon Mac (December 2026).
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 02 · Browser</span>
+        <h2>Search it like RCSB.</h2>
+        <p>
+          <code>zmine serve</code> is a web front end for the whole lab: free-text search with
+          refinements, conditions on any item, entry pages after RCSB's, compound search by
+          substructure and similarity, statistics, and a SQL workbench. It runs read only, from
+          one binary.
+        </p>
+        <a class="more" href="{{doc:gui}}">The browser GUI →</a>
+      </header>
+      <div class="uses">
+        <article class="use">
+          <a class="use__fig" href="{{doc:gui#search}}"><img src="{{root}}docs/img/gui-search.webp" width="1440" height="900" loading="lazy" alt="Search results for kinase Homo sapiens, as cards with pictures, refinements on the left."></a>
+          <span class="tag">Search</span>
+          <h3>Words, refinements, any item</h3>
+          <p>"kinase Homo sapiens" finds 10,408 entries in 10&nbsp;ms; every refinement is counted over the hits.</p>
+        </article>
+        <article class="use">
+          <a class="use__fig" href="{{doc:gui#search}}"><img src="{{root}}docs/img/gui-stats.webp" width="1440" height="900" loading="lazy" alt="A chart of entries by release year, stacked by experimental method."></a>
+          <span class="tag">Statistics</span>
+          <h3>The archive at a glance</h3>
+          <p>Group any search by one or two attributes, as a chart and a table, and open it as SQL.</p>
+        </article>
+        <article class="use">
+          <a class="use__fig" href="{{doc:gui#compounds}}"><img src="{{root}}docs/img/gui-compound.webp" width="1440" height="900" loading="lazy" alt="The compound page of HEM: 2D and 3D pictures, formula, descriptors."></a>
+          <span class="tag">Compounds</span>
+          <h3>The CCD and BIRD</h3>
+          <p>Substructure and similarity search, descriptors, structure files, and the entries that contain each compound.</p>
+        </article>
+        <article class="use">
+          <a class="use__fig" href="{{doc:gui#entries}}"><img src="{{root}}docs/img/gui-entry.webp" width="1440" height="900" loading="lazy" alt="The entry page of 4HHB."></a>
+          <span class="tag">Entries</span>
+          <h3>Pages that read like RCSB's</h3>
+          <p>Validation sliders, macromolecules, ligands, assemblies, the 3D view and the mmCIF file, all from your own copy.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 03 · Sync</span>
+        <h2>Up to date, in one line.</h2>
+        <p>
+          <code>zmine sync</code> fetches the archive with rsync from PDBj, RCSB or PDBe, then adds new
+          entries, reloads changed ones and removes withdrawn ones. Every change is recorded, and a
+          run with nothing to do takes seconds.
+        </p>
+        <a class="more" href="{{doc:sync}}">Keeping up to date →</a>
+      </header>
+      <div>
+<!--code:bash-->
+zmine sync /data/pdb/mmCIF --schema pdb --fetch pdbj --dry-run
+zmine sync /data/pdb/mmCIF --schema pdb --fetch pdbj
+psql -c "select action, count(*) from zmine_sync_change where sync_id = 7 group by 1"
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="dump">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 04 · Dump</span>
+        <h2>Or start from a dump.</h2>
+        <p>
+          The v0.1.0 release carries the whole database: 264,050 entries and the chemistry reference
+          data in 1.9&nbsp;GiB, restored in about seven minutes. Point it at your own mirror once, and
+          sync from there.
+        </p>
+        <a class="more" href="{{doc:dumps}}">Database dumps →</a>
+      </header>
+      <div>
+<!--code:bash-->
+tar -xf zmine-pdb-v29-20261214.tar
+createdb zmine
+pg_restore -d zmine -j 8 --no-owner zmine-pdb-v29-20261214
+psql -d zmine -c "create extension zchem"
+pg_restore -d zmine -j 8 --no-owner zmine-chem-v29-20261214.dump
+<!--/code-->
+        <a class="more" href="https://github.com/N283T/zmine/releases/tag/v0.1.0" style="margin-top:12px">The v0.1.0 release →</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 05 · MCP</span>
+        <h2>Ask Claude.</h2>
+        <p>
+          <code>zmine mcp</code> gives Claude and other MCP clients read-only tools over the same
+          database: search entries and compounds, read categories, and run SQL. Answers are kept
+          small, and nothing can write.
+        </p>
+        <a class="more" href="{{doc:mcp}}">AI assistants →</a>
+      </header>
+      <div>
+<!--code:bash-->
+claude mcp add zmine -e PGDATABASE=zmine -e PGUSER=zmine_reader \
+  -- /path/to/zmine mcp --schema pdb --chem-schema chem
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="install">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 06 · Build</span>
+        <h2>One binary.</h2>
+        <p>
+          Build with Zig 0.17.1, or let Pixi bring Zig and PostgreSQL 18. The GUI, its pictures and
+          the chemistry are inside the one program. macOS (Apple silicon) and Linux (x86_64).
+        </p>
+        <a class="more" href="{{doc:index}}">Getting started →</a>
+      </header>
+      <div>
+<!--code:bash-->
+git clone https://github.com/N283T/zmine
+cd zmine
+pixi run zig build -Doptimize=ReleaseFast
+zig-out/bin/zmine --help
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+</main>
+{{footer}}
+</body>
+</html>

@@ -6,23 +6,20 @@ PDBx/mmCIF entries into PostgreSQL with a Zig-native, streaming pipeline. It
 is a standalone-first member of the
 [ZBioKit](https://github.com/N283T/zbiokit-projects) family.
 
-> [!NOTE]
-> zmine is in early implementation. The native path runs from plain/gzip
-> PDBx/mmCIF through streaming transforms and PostgreSQL COPY. General
-> category loading with user selection, the second goal below, works end to
-> end: the categories named in a selection file are read and typed from a
-> dictionary-derived catalog and loaded into one table each, and without such
-> a file a default set of 249 categories is loaded. A full PDB mirror loads
-> with that default set in about 23 minutes. The chemistry reference data
-> (CCD, BIRD, component models) loads into its own schema with canonical
-> SMILES from zchem (`docs/CHEM_DOMAIN.md`), and PDBe's SIFTS flat
-> files load into tables of their own (`docs/SIFTS.md`). `zmine serve` is
-> the GUI: entry search, entry pages with pictures and a 3D view drawn by
-> [zdepict](https://github.com/N283T/zdepict), a SQL console, compound
-> search, and an operations page with sync, in a browser (`docs/GUI.md`).
-> `zmine mcp` lets Claude and other MCP clients query the same database,
-> read only (`docs/MCP.md`). The CLI, database schema, HTTP API, and MCP
-> tools are not a stable release surface.
+**Website and documentation: <https://n283t.github.io/zmine/>**
+
+| | |
+| --- | --- |
+| [Getting started](https://n283t.github.io/zmine/docs/) | build, load, serve |
+| [Loading entries](https://n283t.github.io/zmine/docs/load/), [Categories](https://n283t.github.io/zmine/docs/categories/) | `zmine load`, choosing the mmCIF categories |
+| [Keeping up to date](https://n283t.github.io/zmine/docs/sync/) | `zmine sync`, fetching from a wwPDB site |
+| [Database dumps](https://n283t.github.io/zmine/docs/dumps/) | restoring the release's dump, `zmine relocate` |
+| [The browser GUI](https://n283t.github.io/zmine/docs/gui/) | `zmine serve` |
+| [AI assistants (MCP)](https://n283t.github.io/zmine/docs/mcp/) | `zmine mcp` |
+| [Chemistry](https://n283t.github.io/zmine/docs/chem/), [SIFTS](https://n283t.github.io/zmine/docs/sifts/), [Validation reports](https://n283t.github.io/zmine/docs/validation/) | the data beside the entries |
+| [Command line](https://n283t.github.io/zmine/docs/cli/), [HTTP API](https://n283t.github.io/zmine/docs/http-api/) | reference |
+
+The first release, [v0.1.0](https://github.com/N283T/zmine/releases/tag/v0.1.0), carries a dump of the whole database. The CLI, database schema, HTTP API, and MCP tools are not yet a stable interface.
 
 ## Goals
 
@@ -84,29 +81,15 @@ load every category.
 - Building the GUI before the ingestion core and schema stabilize
 - Tightly coupling sibling ZBioKit repositories as implementation libraries
 
-## Documentation
+## Design documents
 
-- [Project plan](docs/PROJECT_PLAN.md)
-- [Category catalog](docs/CATALOG.md)
-- [The dictionary in the database](docs/DICTIONARY_TABLES.md)
-- [M0 correctness contract](docs/M0_CONTRACT.md)
-- [Structure summary contract](docs/STRUCTURE_SUMMARY_CONTRACT.md)
-- [Internal parser contract](docs/PARSER_CONTRACT.md)
-- [Provisional CLI contract](docs/CLI_CONTRACT.md)
-- [Provisional profile semantics](docs/PROFILE_CONTRACT.md)
-- [Provisional PostgreSQL lifecycle](docs/POSTGRES_LIFECYCLE.md)
-- [Optional local PDB mirror smoke workflow](docs/MIRROR_SMOKE.md)
-- [Single-file ingest profile](docs/INGEST_PROFILE.md)
-- [Chemistry reference data](docs/CHEM_DOMAIN.md)
-- [SIFTS](docs/SIFTS.md)
-- [Keeping a database up to date (`zmine sync`)](docs/SYNC.md)
-- [Database dumps: restoring one, `zmine relocate`, making one](docs/DUMP.md)
-- [The browser front end (`zmine serve`)](docs/GUI.md)
-- [The MCP server (`zmine mcp`)](docs/MCP.md)
-- [Validation reports](docs/VALIDATION_REPORTS.md)
-- [Architecture outline](docs/ARCHITECTURE.md)
-- [Open design decisions](docs/DESIGN_DECISIONS.md)
-- [Session handoff](docs/SESSION_HANDOFF.md)
+The user documentation is on the [website](https://n283t.github.io/zmine/) (source in [`website/`](website/)). `docs/` keeps the design records and contracts behind it:
+
+- [Project plan](docs/PROJECT_PLAN.md), [architecture outline](docs/ARCHITECTURE.md), [open design decisions](docs/DESIGN_DECISIONS.md), [session handoff](docs/SESSION_HANDOFF.md)
+- Contracts: [M0 correctness](docs/M0_CONTRACT.md), [structure summaries](docs/STRUCTURE_SUMMARY_CONTRACT.md), [parser](docs/PARSER_CONTRACT.md), [CLI](docs/CLI_CONTRACT.md), [profiles](docs/PROFILE_CONTRACT.md), [PostgreSQL lifecycle](docs/POSTGRES_LIFECYCLE.md)
+- Data: [category catalog](docs/CATALOG.md), [the dictionary in the database](docs/DICTIONARY_TABLES.md), [chemistry](docs/CHEM_DOMAIN.md), [SIFTS](docs/SIFTS.md), [validation reports](docs/VALIDATION_REPORTS.md)
+- Features: [sync](docs/SYNC.md), [dumps](docs/DUMP.md), [GUI and HTTP API](docs/GUI.md), [MCP](docs/MCP.md)
+- Measurements: [mirror smoke workflow](docs/MIRROR_SMOKE.md), [single-file ingest profile](docs/INGEST_PROFILE.md)
 
 ## Related local projects
 

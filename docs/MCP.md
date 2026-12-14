@@ -1,5 +1,9 @@
 # MCP server
 
+> [!NOTE]
+> The user guide is on the website: [AI assistants (MCP)](https://n283t.github.io/zmine/docs/mcp/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: designed with the owner on 2026-12-14 and implemented. The tools
 and their answers are not a stable public interface.
 

@@ -1,5 +1,9 @@
 # Provisional CLI contract
 
+> [!NOTE]
+> The user guide is on the website: [Command line](https://n283t.github.io/zmine/docs/cli/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 Status: **operational, but not a stable public interface**.
 
 The provisional CLI exposes single-file and bounded manifest commands for

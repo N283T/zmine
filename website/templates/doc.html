@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{head}}
+</head>
+<body>
+{{nav}}
+<div class="wrap doc">
+  <aside class="side" aria-label="Documentation">
+{{sidebar}}
+  </aside>
+  <main class="article" id="main">
+    <p class="crumbs label">{{crumbs}}</p>
+    <article class="prose">
+{{content}}
+    </article>
+    <a class="edit ext" href="{{edit}}">Edit this page</a>
+    <nav class="pager" aria-label="Pagination">{{pager}}</nav>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <span class="label">On this page</span>
+    <ul>
+{{toc}}
+    </ul>
+  </aside>
+</div>
+<dialog class="zoom" id="zoom" aria-label="Picture">
+  <button class="piece__close iconbtn" type="button" data-zoom-close aria-label="Close">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+  </button>
+  <figure>
+    <img data-zoom-img alt="">
+    <figcaption><span data-zoom-cap></span></figcaption>
+  </figure>
+</dialog>
+{{footer}}
+</body>
+</html>

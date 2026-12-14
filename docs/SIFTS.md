@@ -1,5 +1,9 @@
 # SIFTS
 
+> [!NOTE]
+> The user guide is on the website: [SIFTS](https://n283t.github.io/zmine/docs/sifts/). This file is
+> the design record behind it: decisions, details, and measurements.
+
 SIFTS (Structure Integration with Function, Taxonomy and Sequences) maps
 PDB chains and residues to UniProt and to other resources: Pfam, InterPro,
 CATH, SCOP, SCOP2, GO, EC, Ensembl, NCBI taxonomy, and PubMed. PDBe and
