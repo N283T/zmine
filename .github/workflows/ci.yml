@@ -4,10 +4,20 @@
 # throwaway PostgreSQL from Pixi's.
 name: CI
 
+# A change to documentation only (Markdown, docs/, LICENSE) runs no CI:
+# no file of it is built or read by the tests.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
