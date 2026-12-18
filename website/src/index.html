@@ -57,7 +57,8 @@ zmine serve --schema pdb
           </div>
         </div>
         <div class="hero__lift">
-          <img class="hero__feature" src="{{root}}img/hero/4hhb.webp" width="1100" height="1100" alt="Deoxyhaemoglobin, entry 4HHB, drawn by zdepict: two chains in orange, two in grey, the haems between them.">
+          <zdepict-spin class="hero__feature" src="{{root}}img/hero/4hhb/4hhb-##.webp" count="72" swing="32" period="10" alt="Deoxyhaemoglobin, entry 4HHB, drawn by zdepict and turning: two chains in orange, two in grey, the haems between them."></zdepict-spin>
+          <script src="{{root}}assets/zdepict-spin.js" defer></script>
         </div>
         <div class="hero__row label" aria-hidden="true">
           <span class="hero__sql">select pdbid, method, ls_d_res_high from exptl join refine using (pdbid)</span>

@@ -337,29 +337,16 @@
   border-radius: 50%;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
   filter: blur(6px);
-  animation: lift-shadow 7s ease-in-out infinite;
 }
 
+/* The entry turns (zdepict-spin.js): it rocks, looks toward the pointer
+   and turns when dragged. Its frames hold the whole turn, so it is drawn a
+   little larger than its box to fill it at the front. */
 .hero__db .hero__feature {
   width: 100%;
-  max-width: none;
   height: 100%;
-  object-fit: contain;
+  transform: scale(1.04);
   filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.55));
-  animation: lift 7s ease-in-out infinite;
-}
-
-@keyframes lift {
-  50% {
-    transform: translateY(-10px) rotate(-1.2deg);
-  }
-}
-
-@keyframes lift-shadow {
-  50% {
-    transform: scale(0.88);
-    opacity: 0.7;
-  }
 }
 
 /* The query and the row it returned, under the picture. */
@@ -425,9 +412,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .floor__plane,
-  .hero__db .hero__feature,
-  .hero__lift::after {
+  .floor__plane {
     animation: none;
   }
 }

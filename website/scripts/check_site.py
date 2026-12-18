@@ -34,6 +34,17 @@ class Page(HTMLParser):
         self.ids: set[str] = set()
 
     def handle_starttag(self, tag, attrs):
+        if tag == "zdepict-spin":
+            # Its frames: src numbers them with a run of #, from 1 to count.
+            given = dict(attrs)
+            src, count = given.get("src") or "", int(given.get("count") or 0)
+            run = re.search(r"#+", src)
+            if run:
+                self.urls += [
+                    src[: run.start()] + str(i).zfill(len(run.group())) + src[run.end() :]
+                    for i in range(1, count + 1)
+                ]
+            attrs = [(n, v) for n, v in attrs if n != "src"]
         for name, value in attrs:
             if value is None:
                 continue
