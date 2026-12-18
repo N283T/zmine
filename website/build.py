@@ -430,10 +430,9 @@ class Site:
             lambda m: render_code(m.group(2), m.group(1), wrap=True), page
         )
         page = self.fill(page, values, root)
-        # A <zdepict-spin> numbers its frames with a run of #: check frame 1.
-        checked = SPIN_SRC.sub(
-            lambda m: m.group(1) + "1".zfill(len(m.group(2))), page
-        )
+        # A <zdepict-spin> names its frames by angle with a run of #:
+        # check frame 0.
+        checked = SPIN_SRC.sub(lambda m: m.group(1) + "0" * len(m.group(2)), page)
         for url in re.findall(
             r'\b(?:src|href|poster)="(?!https?:|#|mailto:)([^"#]*)', checked
         ):
