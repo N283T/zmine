@@ -4,19 +4,22 @@
 # throwaway PostgreSQL from Pixi's.
 name: CI
 
-# A change to documentation only (Markdown, docs/, LICENSE) runs no CI:
-# no file of it is built or read by the tests.
+# A change to documentation only (Markdown, docs/, LICENSE) or to the website
+# runs no CI: no file of it is built or read by the tests. pages.yml builds
+# and checks the website.
 on:
   push:
     branches: [main]
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'website/**'
       - 'LICENSE'
   pull_request:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'website/**'
       - 'LICENSE'
   workflow_dispatch:
 
