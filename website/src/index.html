@@ -95,18 +95,18 @@ zmine serve --schema pdb
         <div class="flow__side">
           <span class="sub label">// Local files</span>
           <ul class="flow__list">
-            <li class="flow__card"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg><span><b>Structures</b><small>mmCIF mirror</small></span></li>
-            <li class="flow__card"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="19.5" cy="18.5" r="1.6" class="f"/></svg><span><b>Compounds</b><small>CCD and BIRD</small></span></li>
-            <li class="flow__card"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14l-3-3M20 16H6l3 3"/></svg><span><b>Sequences</b><small>SIFTS</small></span></li>
-            <li class="flow__card"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.7 2.7L16.2 9.4"/></svg><span><b>Quality</b><small>validation reports</small></span></li>
+            <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-structure"/></svg><span><b>Structures</b><small>mmCIF mirror</small></span></li>
+            <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-molecule"/></svg><span><b>Compounds</b><small>CCD and BIRD</small></span></li>
+            <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-sequence"/></svg><span><b>Sequences</b><small>SIFTS</small></span></li>
+            <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-validated"/></svg><span><b>Quality</b><small>validation reports</small></span></li>
           </ul>
         </div>
         <div class="flow__arrow" aria-hidden="true"><i></i></div>
         <div class="flow__mid">
           <span class="sub label">// Local database</span>
           <div class="flow__db">
-            <div class="flow__dbhead"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg><b class="flow__word">zmine</b><span class="label">// one relational database</span></div>
-            <div class="flow__import"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg><b>Fast import</b><span class="label">Zig · streaming · the archive in 16 min</span></div>
+            <div class="flow__dbhead"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-database"/></svg><b class="flow__word">zmine</b><span class="label">// one relational database</span></div>
+            <div class="flow__import"><svg class="zb-icon zb-icon--accent" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-speed"/></svg><b>Fast import</b><span class="label">Zig · streaming · the archive in 16 min</span></div>
             <div class="flow__tables">
               <div class="dbt"><b>Metadata</b><i></i><i></i><i></i><small>names, methods, citations</small></div>
               <div class="dbt is-hot"><b>Coordinates</b><i></i><i></i><i></i><small>summaries computed from atoms</small></div>
@@ -119,11 +119,11 @@ zmine serve --schema pdb
         <div class="flow__side flow__side--use">
           <span class="sub label">// Use</span>
           <ul class="flow__list flow__list--use">
-            <li class="flow__use"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg><span><b>Search</b><small>words, refinements, any item</small></span></li>
-            <li class="flow__use"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 20v-6M11 20V6M15 20v-9M19 20v-4"/></svg><span><b>Statistics</b><small>charts and tables</small></span></li>
-            <li class="flow__use"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg><span><b>SQL</b><small>psql or the workbench</small></span></li>
-            <li class="flow__use"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/></svg><span><b>Claude</b><small>read-only MCP tools</small></span></li>
-            <li class="flow__use"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15"/><path d="M3.5 9h17M7 13h6M7 16h4"/></svg><span><b>Browser GUI</b><small>for the whole lab</small></span></li>
+            <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-search"/></svg><span><b>Search</b><small>words, refinements, any item</small></span></li>
+            <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-chart"/></svg><span><b>Statistics</b><small>charts and tables</small></span></li>
+            <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-code"/></svg><span><b>SQL</b><small>psql or the workbench</small></span></li>
+            <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-assistant"/></svg><span><b>Claude</b><small>read-only MCP tools</small></span></li>
+            <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-window"/></svg><span><b>Browser GUI</b><small>for the whole lab</small></span></li>
           </ul>
         </div>
       </div>
