@@ -54,6 +54,13 @@ NAV: list[tuple[str, list[str]]] = [
     ("Data", ["categories", "chem", "sifts", "validation"]),
     ("Reference", ["cli", "http-api"]),
 ]
+# Line icon of each sidebar group, from the ZBioKit sprite (img/zbiokit/icons.svg).
+NAV_ICONS = {
+    "Start": "book",
+    "Guides": "terminal",
+    "Data": "database",
+    "Reference": "code",
+}
 # Pages with an entry of their own in the top navigation; every other page
 # is under Docs.
 TOP_NAV = ("docs", "cli", "gui", "mcp")
@@ -315,8 +322,12 @@ class Site:
             root = current.root
         out = []
         for group, items in NAV:
+            icon = (
+                f'<svg class="zb-icon" aria-hidden="true">'
+                f'<use href="{root}img/zbiokit/icons.svg#zb-{NAV_ICONS[group]}"/></svg>'
+            )
             out.append(
-                f'<div class="side__group"><span class="label">{group}</span><ul>'
+                f'<div class="side__group"><span class="label">{icon}{group}</span><ul>'
             )
             for doc_id in items:
                 page = self.pages[doc_id]
@@ -446,9 +457,7 @@ class Site:
         page = self.fill((SRC / "404.html").read_text(), values, BASE_PATH)
         (DIST / "404.html").write_text(page)
 
-        urls = [SITE_URL] + [
-            SITE_URL + page.path for page in self.pages.values()
-        ]
+        urls = [SITE_URL] + [SITE_URL + page.path for page in self.pages.values()]
         entries = "".join(f"<url><loc>{html.escape(url)}</loc></url>" for url in urls)
         (DIST / "sitemap.xml").write_text(
             '<?xml version="1.0" encoding="UTF-8"?>'

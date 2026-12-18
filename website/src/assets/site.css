@@ -520,25 +520,10 @@
   border-bottom: 0;
 }
 
-.ico {
-  flex: none;
+/* Sprite icons in the concept flow: line style, beside each card's label. */
+.flow .zb-icon {
   width: 26px;
   height: 26px;
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.ico .f {
-  fill: var(--accent);
-  stroke: none;
-}
-
-.flow__list .ico path:last-child,
-.flow__list .ico circle + path {
-  stroke: var(--accent);
 }
 
 .flow__arrow {
@@ -594,10 +579,9 @@
   color: var(--on-accent);
 }
 
-.flow__dbhead .ico {
+.flow__dbhead .zb-icon {
   width: 30px;
   height: 30px;
-  stroke: var(--on-accent);
 }
 
 .flow__word {
@@ -623,10 +607,6 @@
   font: 700 18px/1 var(--display);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.flow__import .ico path {
-  stroke: var(--accent);
 }
 
 .flow__import .label {
@@ -732,4 +712,18 @@
   .hero__db {
     aspect-ratio: 1 / 1.1;
   }
+}
+
+/* ---------- Docs sidebar ---------- */
+
+.side__group > .label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* The labels are small; 16 px is the smallest size the icons are drawn for. */
+.side__group > .label .zb-icon {
+  width: 16px;
+  height: 16px;
 }
