@@ -320,7 +320,7 @@
 
 .hero__lift {
   position: absolute;
-  inset: 0 15% 36%;
+  inset: 8% 10% 27% 18%;
   z-index: 2;
   display: grid;
   place-items: center;
@@ -337,29 +337,108 @@
   border-radius: 50%;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
   filter: blur(6px);
-  animation: lift-shadow 7s ease-in-out infinite;
 }
 
-.hero__db .hero__feature {
+/* The entry's card: it leans, and turns about its own upright axis (site.js
+   drives .card__turn), with the next entry on its back each time. */
+.card {
+  width: min(60%, 285px);
+  aspect-ratio: 5 / 7;
+  container-type: inline-size; /* its type is sized by its width */
+  perspective: 1100px;
+}
+
+.card__turn {
+  position: relative;
   width: 100%;
-  max-width: none;
   height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateZ(11deg) rotateX(10deg) rotateY(var(--turn, -24deg));
+}
+
+.card__face,
+.card__edge {
+  position: absolute;
+  inset: 0;
+}
+
+/* Its thickness: slabs between the two faces, seen when it is edge on. */
+.card__edge {
+  background: var(--accent);
+}
+
+.card__edge:nth-of-type(1) {
+  transform: translateZ(-2px);
+}
+
+.card__edge:nth-of-type(3) {
+  transform: translateZ(2px);
+}
+
+.card__face {
+  display: none;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  padding: 5.6cqw 6.3cqw;
+  border: 1px solid var(--accent);
+  background:
+    radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 22px 22px,
+    var(--bg-2);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.card__face.is-front {
+  display: grid;
+  transform: translateZ(3px);
+}
+
+.card__face.is-back {
+  display: grid;
+  transform: rotateY(180deg) translateZ(3px);
+}
+
+.card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.card__top b {
+  font: 700 12cqw/1 var(--display);
+  color: var(--accent-ink);
+}
+
+.card__top i {
+  font: 500 max(8px, 4.6cqw)/1 var(--mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.hero__db .card__face img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 2.8cqw 0;
   object-fit: contain;
-  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.55));
-  animation: lift 7s ease-in-out infinite;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
 }
 
-@keyframes lift {
-  50% {
-    transform: translateY(-10px) rotate(-1.2deg);
-  }
+.card__name {
+  padding-top: 3.5cqw;
+  border-top: 1px solid var(--line-2);
+  font: 600 max(9px, 5.6cqw)/1.2 var(--display);
+  white-space: nowrap;
+  color: var(--ink);
 }
 
-@keyframes lift-shadow {
-  50% {
-    transform: scale(0.88);
-    opacity: 0.7;
-  }
+.card__m {
+  margin-top: 1.8cqw;
+  font: 500 max(7px, 3.5cqw)/1 var(--mono);
+  white-space: nowrap;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
 }
 
 /* The query and the row it returned, under the picture. */
@@ -412,22 +491,25 @@
   color: var(--ink-2);
 }
 
+/* The one at the top is behind the card, which can pass over it. */
 .hero__db .readout {
   z-index: 3;
+}
+
+.hero__db .readout--tl {
+  z-index: 1;
 }
 
 :root[data-theme="light"] .tile {
   background: color-mix(in srgb, var(--bg) 70%, transparent);
 }
 
-:root[data-theme="light"] .hero__db .hero__feature {
-  filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.18));
+:root[data-theme="light"] .hero__db .card__face img {
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.18));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .floor__plane,
-  .hero__db .hero__feature,
-  .hero__lift::after {
+  .floor__plane {
     animation: none;
   }
 }
