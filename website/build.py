@@ -89,7 +89,6 @@ CODE_INCLUDE = re.compile(r"<!--code:([\w-]+)-->\n(.*?)<!--/code-->", re.DOTALL)
 PLACEHOLDER = re.compile(r"\{\{([\w:/.#-]+)\}\}")
 URL_ATTR = re.compile(r'\b(src|href)="([^"]*)"')
 IMG_TAG = re.compile(r"<img\b(?![^>]*\bloading=)")
-SPIN_SRC = re.compile(r'(<zdepict-spin\b[^>]*?\bsrc="[^"#]*)(#+)')
 
 
 @dataclass
@@ -430,11 +429,8 @@ class Site:
             lambda m: render_code(m.group(2), m.group(1), wrap=True), page
         )
         page = self.fill(page, values, root)
-        # A <zdepict-spin> names its frames by angle with a run of #:
-        # check frame 0.
-        checked = SPIN_SRC.sub(lambda m: m.group(1) + "0" * len(m.group(2)), page)
         for url in re.findall(
-            r'\b(?:src|href|poster)="(?!https?:|#|mailto:)([^"#]*)', checked
+            r'\b(?:src|href|poster)="(?!https?:|#|mailto:)([^"#]*)', page
         ):
             if (
                 url

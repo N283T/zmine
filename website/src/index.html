@@ -30,43 +30,81 @@ zmine serve --schema pdb
       <figure class="hero__fig hero__db">
         <div class="floor" aria-hidden="true">
           <div class="floor__plane" data-floor>
-          <div class="tile"><img src="{{root}}img/hero/1ubq.webp" width="360" height="360" alt=""><span class="tile__id">1UBQ</span><span class="tile__m">X-RAY · 1.80 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1aon.webp" width="360" height="360" alt=""><span class="tile__id">1AON</span><span class="tile__m">X-RAY · 3.00 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1gfl.webp" width="360" height="360" alt=""><span class="tile__id">1GFL</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1bna.webp" width="360" height="360" alt=""><span class="tile__id">1BNA</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1kx5.webp" width="360" height="360" alt=""><span class="tile__id">1KX5</span><span class="tile__m">X-RAY · 1.94 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/6vxx.webp" width="360" height="360" alt=""><span class="tile__id">6VXX</span><span class="tile__m">EM · 2.80 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/4ins.webp" width="360" height="360" alt=""><span class="tile__id">4INS</span><span class="tile__m">X-RAY · 1.50 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1bl8.webp" width="360" height="360" alt=""><span class="tile__id">1BL8</span><span class="tile__m">X-RAY · 3.20 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1tim.webp" width="360" height="360" alt=""><span class="tile__id">1TIM</span><span class="tile__m">X-RAY · 2.50 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1crn.webp" width="360" height="360" alt=""><span class="tile__id">1CRN</span><span class="tile__m">X-RAY · 1.50 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1mbn.webp" width="360" height="360" alt=""><span class="tile__id">1MBN</span><span class="tile__m">X-RAY · 2.00 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/2ptc.webp" width="360" height="360" alt=""><span class="tile__id">2PTC</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1pma.webp" width="360" height="360" alt=""><span class="tile__id">1PMA</span><span class="tile__m">X-RAY · 3.40 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1jb0.webp" width="360" height="360" alt=""><span class="tile__id">1JB0</span><span class="tile__m">X-RAY · 2.50 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1fha.webp" width="360" height="360" alt=""><span class="tile__id">1FHA</span><span class="tile__m">X-RAY · 2.40 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1stp.webp" width="360" height="360" alt=""><span class="tile__id">1STP</span><span class="tile__m">X-RAY · 2.60 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/4ake.webp" width="360" height="360" alt=""><span class="tile__id">4AKE</span><span class="tile__m">X-RAY · 2.20 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1d66.webp" width="360" height="360" alt=""><span class="tile__id">1D66</span><span class="tile__m">X-RAY · 2.70 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1hrc.webp" width="360" height="360" alt=""><span class="tile__id">1HRC</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/6lu7.webp" width="360" height="360" alt=""><span class="tile__id">6LU7</span><span class="tile__m">X-RAY · 2.16 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/2rh1.webp" width="360" height="360" alt=""><span class="tile__id">2RH1</span><span class="tile__m">X-RAY · 2.40 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/1lyz.webp" width="360" height="360" alt=""><span class="tile__id">1LYZ</span><span class="tile__m">X-RAY · 2.00 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/4v6x.webp" width="360" height="360" alt=""><span class="tile__id">4V6X</span><span class="tile__m">EM · 5.00 Å</span></div>
-          <div class="tile"><img src="{{root}}img/hero/5xnl.webp" width="360" height="360" alt=""><span class="tile__id">5XNL</span><span class="tile__m">EM · 2.70 Å</span></div>
+          <div class="tile" data-id="1ubq"><img src="{{root}}img/hero/1ubq.webp" width="360" height="360" alt=""><span class="tile__id">1UBQ</span><span class="tile__m">X-RAY · 1.80 Å</span></div>
+          <div class="tile" data-id="1aon"><img src="{{root}}img/hero/1aon.webp" width="360" height="360" alt=""><span class="tile__id">1AON</span><span class="tile__m">X-RAY · 3.00 Å</span></div>
+          <div class="tile" data-id="1gfl"><img src="{{root}}img/hero/1gfl.webp" width="360" height="360" alt=""><span class="tile__id">1GFL</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
+          <div class="tile" data-id="1bna"><img src="{{root}}img/hero/1bna.webp" width="360" height="360" alt=""><span class="tile__id">1BNA</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
+          <div class="tile" data-id="1kx5"><img src="{{root}}img/hero/1kx5.webp" width="360" height="360" alt=""><span class="tile__id">1KX5</span><span class="tile__m">X-RAY · 1.94 Å</span></div>
+          <div class="tile" data-id="6vxx"><img src="{{root}}img/hero/6vxx.webp" width="360" height="360" alt=""><span class="tile__id">6VXX</span><span class="tile__m">EM · 2.80 Å</span></div>
+          <div class="tile" data-id="4ins"><img src="{{root}}img/hero/4ins.webp" width="360" height="360" alt=""><span class="tile__id">4INS</span><span class="tile__m">X-RAY · 1.50 Å</span></div>
+          <div class="tile" data-id="1bl8"><img src="{{root}}img/hero/1bl8.webp" width="360" height="360" alt=""><span class="tile__id">1BL8</span><span class="tile__m">X-RAY · 3.20 Å</span></div>
+          <div class="tile" data-id="1tim"><img src="{{root}}img/hero/1tim.webp" width="360" height="360" alt=""><span class="tile__id">1TIM</span><span class="tile__m">X-RAY · 2.50 Å</span></div>
+          <div class="tile" data-id="1crn"><img src="{{root}}img/hero/1crn.webp" width="360" height="360" alt=""><span class="tile__id">1CRN</span><span class="tile__m">X-RAY · 1.50 Å</span></div>
+          <div class="tile" data-id="1mbn"><img src="{{root}}img/hero/1mbn.webp" width="360" height="360" alt=""><span class="tile__id">1MBN</span><span class="tile__m">X-RAY · 2.00 Å</span></div>
+          <div class="tile" data-id="2ptc"><img src="{{root}}img/hero/2ptc.webp" width="360" height="360" alt=""><span class="tile__id">2PTC</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
+          <div class="tile" data-id="1pma"><img src="{{root}}img/hero/1pma.webp" width="360" height="360" alt=""><span class="tile__id">1PMA</span><span class="tile__m">X-RAY · 3.40 Å</span></div>
+          <div class="tile" data-id="1jb0"><img src="{{root}}img/hero/1jb0.webp" width="360" height="360" alt=""><span class="tile__id">1JB0</span><span class="tile__m">X-RAY · 2.50 Å</span></div>
+          <div class="tile" data-id="1fha"><img src="{{root}}img/hero/1fha.webp" width="360" height="360" alt=""><span class="tile__id">1FHA</span><span class="tile__m">X-RAY · 2.40 Å</span></div>
+          <div class="tile" data-id="1stp"><img src="{{root}}img/hero/1stp.webp" width="360" height="360" alt=""><span class="tile__id">1STP</span><span class="tile__m">X-RAY · 2.60 Å</span></div>
+          <div class="tile" data-id="4ake"><img src="{{root}}img/hero/4ake.webp" width="360" height="360" alt=""><span class="tile__id">4AKE</span><span class="tile__m">X-RAY · 2.20 Å</span></div>
+          <div class="tile" data-id="1d66"><img src="{{root}}img/hero/1d66.webp" width="360" height="360" alt=""><span class="tile__id">1D66</span><span class="tile__m">X-RAY · 2.70 Å</span></div>
+          <div class="tile" data-id="1hrc"><img src="{{root}}img/hero/1hrc.webp" width="360" height="360" alt=""><span class="tile__id">1HRC</span><span class="tile__m">X-RAY · 1.90 Å</span></div>
+          <div class="tile" data-id="6lu7"><img src="{{root}}img/hero/6lu7.webp" width="360" height="360" alt=""><span class="tile__id">6LU7</span><span class="tile__m">X-RAY · 2.16 Å</span></div>
+          <div class="tile" data-id="2rh1"><img src="{{root}}img/hero/2rh1.webp" width="360" height="360" alt=""><span class="tile__id">2RH1</span><span class="tile__m">X-RAY · 2.40 Å</span></div>
+          <div class="tile" data-id="4hhb"><img src="{{root}}img/hero/4hhb.webp" width="360" height="360" alt=""><span class="tile__id">4HHB</span><span class="tile__m">X-RAY · 1.74 Å</span></div>
+          <div class="tile" data-id="4v6x"><img src="{{root}}img/hero/4v6x.webp" width="360" height="360" alt=""><span class="tile__id">4V6X</span><span class="tile__m">EM · 5.00 Å</span></div>
+          <div class="tile" data-id="5xnl"><img src="{{root}}img/hero/5xnl.webp" width="360" height="360" alt=""><span class="tile__id">5XNL</span><span class="tile__m">EM · 2.70 Å</span></div>
           </div>
         </div>
-        <div class="hero__lift">
-          <zdepict-spin class="hero__feature" src="{{root}}img/hero/4hhb/4hhb-###.webp" step="5" fine="45" swing="32" period="10" alt="Deoxyhaemoglobin, entry 4HHB, drawn by zdepict and turning: two chains in orange, two in grey, the haems between them."></zdepict-spin>
-          <script src="{{root}}assets/zdepict-spin.js" defer></script>
+        <div class="hero__lift" role="img" aria-label="A card turning over the archive, an entry on each side: haemoglobin 4HHB, the GroEL–GroES chaperonin 1AON, DNA 1BNA and others, drawn by zdepict.">
+          <div class="card" data-card aria-hidden="true">
+            <div class="card__turn">
+              <i class="card__edge"></i><i class="card__edge"></i><i class="card__edge"></i>
+              <div class="card__face is-front" data-id="4hhb" data-method="X-RAY DIFFRACTION" data-res="1.74 Å">
+                <span class="card__top"><b>4HHB</b><i>1.74 Å</i></span>
+                <img src="{{root}}img/hero/card/4hhb.webp" width="720" height="720" alt="">
+                <span class="card__name">Deoxyhaemoglobin</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+              <div class="card__face" data-id="1aon" data-method="X-RAY DIFFRACTION" data-res="3.00 Å">
+                <span class="card__top"><b>1AON</b><i>3.00 Å</i></span>
+                <img src="{{root}}img/hero/card/1aon.webp" width="720" height="720" alt="">
+                <span class="card__name">GroEL–GroES chaperonin</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+              <div class="card__face" data-id="1bna" data-method="X-RAY DIFFRACTION" data-res="1.90 Å">
+                <span class="card__top"><b>1BNA</b><i>1.90 Å</i></span>
+                <img src="{{root}}img/hero/card/1bna.webp" width="720" height="720" alt="">
+                <span class="card__name">B-DNA dodecamer</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+              <div class="card__face" data-id="6vxx" data-method="ELECTRON MICROSCOPY" data-res="2.80 Å">
+                <span class="card__top"><b>6VXX</b><i>2.80 Å</i></span>
+                <img src="{{root}}img/hero/card/6vxx.webp" width="720" height="720" alt="">
+                <span class="card__name">SARS-CoV-2 spike, closed</span><span class="card__m">ELECTRON MICROSCOPY</span>
+              </div>
+              <div class="card__face" data-id="1kx5" data-method="X-RAY DIFFRACTION" data-res="1.94 Å">
+                <span class="card__top"><b>1KX5</b><i>1.94 Å</i></span>
+                <img src="{{root}}img/hero/card/1kx5.webp" width="720" height="720" alt="">
+                <span class="card__name">Nucleosome core particle</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+              <div class="card__face" data-id="1bl8" data-method="X-RAY DIFFRACTION" data-res="3.20 Å">
+                <span class="card__top"><b>1BL8</b><i>3.20 Å</i></span>
+                <img src="{{root}}img/hero/card/1bl8.webp" width="720" height="720" alt="">
+                <span class="card__name">KcsA potassium channel</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+              <div class="card__face" data-id="1d66" data-method="X-RAY DIFFRACTION" data-res="2.70 Å">
+                <span class="card__top"><b>1D66</b><i>2.70 Å</i></span>
+                <img src="{{root}}img/hero/card/1d66.webp" width="720" height="720" alt="">
+                <span class="card__name">GAL4 bound to DNA</span><span class="card__m">X-RAY DIFFRACTION</span>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="hero__row label" aria-hidden="true">
           <span class="hero__sql">select pdbid, method, ls_d_res_high from exptl join refine using (pdbid)</span>
-          <span class="hero__hit"><b>4HHB</b><i>X-RAY DIFFRACTION</i><b>1.74 Å</b></span>
+          <span class="hero__hit"><b data-hit="id">4HHB</b><i data-hit="method">X-RAY DIFFRACTION</i><b data-hit="res">1.74 Å</b></span>
         </div>
         <i class="bk bk--tl"></i><i class="bk bk--tr"></i><i class="bk bk--bl"></i><i class="bk bk--br"></i>
         <div class="readout readout--tl label" aria-hidden="true">pdb · <b>264,050</b> entries · <b>264</b> tables</div>
-        <figcaption class="readout readout--br label">Drawn by <a class="hero__open" href="https://n283t.github.io/zdepict/">zdepict</a> · <b>4HHB</b></figcaption>
+        <figcaption class="readout readout--br label">Drawn by <a class="hero__open" href="https://n283t.github.io/zdepict/">zdepict</a></figcaption>
       </figure>
     </div>
   </section>
