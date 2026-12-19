@@ -46,6 +46,8 @@ SITE_URL = "https://n283t.github.io/zmine/"
 BASE_PATH = "/zmine/"  # prefix the deployed site lives under (the 404 page uses it)
 GITHUB = "https://github.com/N283T/zmine"
 
+DOWNLOAD = "download/"  # where src/download.html goes
+
 # Sidebar: (group label, [doc id, ...]). A doc id names website/docs/<id>.md;
 # "index" is the docs landing page.
 NAV: list[tuple[str, list[str]]] = [
@@ -63,7 +65,7 @@ NAV_ICONS = {
 }
 # Pages with an entry of their own in the top navigation; every other page
 # is under Docs.
-TOP_NAV = ("docs", "cli", "gui", "mcp")
+TOP_NAV = ("docs", "cli", "gui", "mcp", "download")
 
 LABELS = {
     "index": "Getting started",
@@ -412,19 +414,22 @@ class Site:
             self.fill((TEMPLATES / "doc.html").read_text(), values, page.root)
         )
 
-    def write_landing(self) -> None:
-        root = "./"
+    def write_page(
+        self, src: str, path: str, title: str, desc: str, current: str = ""
+    ) -> None:
+        """A hand-written page of src/, written to `path` under the site's root."""
+        root = "../" * path.count("/") or "./"
+        out_dir = DIST / path
+        out_dir.mkdir(parents=True, exist_ok=True)
         values = {
             "root": root,
             "version": self.version,
-            "title": "zmine: the PDB archive in your own PostgreSQL",
-            "desc": "zmine loads every PDBx/mmCIF entry of the PDB into PostgreSQL with a "
-            "Zig-native streaming pipeline, with a browser GUI, sync from a wwPDB site, "
-            "database dumps, and a read-only MCP server.",
+            "title": title,
+            "desc": desc,
             "menu_panel": self.menu_panel(root),
-        } | self.nav_values("")
+        } | self.nav_values(current)
         values |= self.chrome(values, root)
-        page = (SRC / "index.html").read_text()
+        page = (SRC / src).read_text()
         page = CODE_INCLUDE.sub(
             lambda m: render_code(m.group(2), m.group(1), wrap=True), page
         )
@@ -432,17 +437,9 @@ class Site:
         for url in re.findall(
             r'\b(?:src|href|poster)="(?!https?:|#|mailto:)([^"#]*)', page
         ):
-            if (
-                url
-                and not (DIST / url).exists()
-                and url.rstrip("/") + "/"
-                not in (
-                    "./",
-                    *(p.path for p in self.pages.values()),
-                )
-            ):
-                self.errors.append(f"landing page: missing {url}")
-        (DIST / "index.html").write_text(page)
+            if url and not (out_dir / url).exists():
+                self.errors.append(f"{src}: missing {url}")
+        (out_dir / "index.html").write_text(page)
 
     def write_extras(self) -> None:
         """404 page (absolute paths: it is served from any depth) and sitemap."""
@@ -457,7 +454,8 @@ class Site:
         page = self.fill((SRC / "404.html").read_text(), values, BASE_PATH)
         (DIST / "404.html").write_text(page)
 
-        urls = [SITE_URL] + [SITE_URL + page.path for page in self.pages.values()]
+        urls = [SITE_URL, SITE_URL + DOWNLOAD]
+        urls += [SITE_URL + page.path for page in self.pages.values()]
         entries = "".join(f"<url><loc>{html.escape(url)}</loc></url>" for url in urls)
         (DIST / "sitemap.xml").write_text(
             '<?xml version="1.0" encoding="UTF-8"?>'
@@ -487,12 +485,27 @@ class Site:
             shutil.copyfile(WEB / path, dest)
         for page in self.pages.values():
             self.write_doc(page)
-        self.write_landing()
+        self.write_page(
+            "download.html",
+            DOWNLOAD,
+            "Download · zmine",
+            "Download zmine: the program, built from source, and a dump of the "
+            "whole loaded database for PostgreSQL 18.",
+            "download",
+        )
+        self.write_page(
+            "index.html",
+            "",
+            "zmine: the PDB archive in your own PostgreSQL",
+            "zmine loads every PDBx/mmCIF entry of the PDB into PostgreSQL with a "
+            "Zig-native streaming pipeline, with a browser GUI, sync from a wwPDB site, "
+            "database dumps, and a read-only MCP server.",
+        )
         if self.errors:
-            raise SystemExit("landing page:\n  " + "\n  ".join(self.errors))
+            raise SystemExit("broken pages:\n  " + "\n  ".join(self.errors))
         self.write_extras()
         print(
-            f"built {1 + len(self.pages)} pages, "
+            f"built {2 + len(self.pages)} pages, "
             f"{len(self.media)} pictures -> {DIST.relative_to(REPO)}"
         )
 
