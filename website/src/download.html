@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{head}}
+</head>
+<body>
+{{nav}}
+<main id="main" class="home">
+
+  <section class="sec">
+    <div class="wrap">
+      <span class="tag">// Download · v0.1.0 · 2026-12-14</span>
+      <h1 class="dl__title">Get zmine.</h1>
+      <p class="lede dl__lede">
+        The program is built from source with Zig. The database can come ready loaded: a dump of
+        the whole archive, 264,050 entries, restored in about seven minutes.
+      </p>
+      <ul class="dl">
+        <li>
+          <span class="tag">Entries</span>
+          <h2>The PDB archive</h2>
+          <p>Schema <code>pdb</code>: 264,050 entries synced from PDBj on 2026-12-14.</p>
+          <a class="cut" href="https://github.com/N283T/zmine/releases/download/v0.1.0/zmine-pdb-v29-20261214.tar">Download · 1.8 GiB</a>
+          <code class="dl__file">zmine-pdb-v29-20261214.tar</code>
+        </li>
+        <li>
+          <span class="tag">Chemistry</span>
+          <h2>CCD and BIRD</h2>
+          <p>Schema <code>chem</code>: the chemical dictionaries and component models. Needs the <a href="{{doc:chem#structure-search}}">zchem extension</a>.</p>
+          <a class="cut" href="https://github.com/N283T/zmine/releases/download/v0.1.0/zmine-chem-v29-20261214.dump">Download · 117 MiB</a>
+          <code class="dl__file">zmine-chem-v29-20261214.dump</code>
+        </li>
+        <li>
+          <span class="tag">Checksums</span>
+          <h2>SHA256SUMS</h2>
+          <p>To check both files with <code>shasum -a 256 -c SHA256SUMS</code>.</p>
+          <a class="cut cut--ghost" href="https://github.com/N283T/zmine/releases/download/v0.1.0/SHA256SUMS">Download · 188 bytes</a>
+          <code class="dl__file">SHA256SUMS</code>
+        </li>
+      </ul>
+      <p class="figcap">
+        Also archived on Zenodo: <a href="https://doi.org/10.5281/zenodo.25193266">doi:10.5281/zenodo.25193266</a>.
+        Release notes and older versions are <a href="https://github.com/N283T/zmine/releases">on GitHub</a>.
+      </p>
+    </div>
+  </section>
+
+  <section class="sec" id="program">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 01 · Program</span>
+        <h2>Build it.</h2>
+        <p>
+          Pixi brings Zig and PostgreSQL 18; without it, use Zig 0.17.1. macOS (Apple silicon) and
+          Linux (x86_64).
+        </p>
+        <a class="more" href="{{doc:index}}">Getting started →</a>
+      </header>
+      <div>
+<!--code:bash-->
+git clone https://github.com/N283T/zmine
+cd zmine
+pixi run zig build -Doptimize=ReleaseFast
+zig-out/bin/zmine --help
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="restore">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 02 · Database</span>
+        <h2>Restore the dump.</h2>
+        <p>
+          It needs <code>pg_restore</code> from PostgreSQL 18 or later and takes about 41 GB in the
+          database. Leave out the last two lines if you do not need the chemistry.
+        </p>
+        <a class="more" href="{{doc:dumps}}">Database dumps →</a>
+      </header>
+      <div>
+<!--code:bash-->
+shasum -a 256 -c SHA256SUMS
+tar -xf zmine-pdb-v29-20261214.tar
+createdb zmine
+pg_restore -d zmine -j 8 --no-owner zmine-pdb-v29-20261214
+psql -d zmine -c "create extension zchem"
+pg_restore -d zmine -j 8 --no-owner zmine-chem-v29-20261214.dump
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="serve">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 03 · Serve</span>
+        <h2>Open it.</h2>
+        <p>
+          Search, entry and compound pages and SQL work at once. The 3D view, the mmCIF files and
+          <code>zmine sync</code> need a mirror of the entry files.
+        </p>
+        <a class="more" href="{{doc:dumps#your-own-mirror-zmine-relocate}}">Point it at your mirror →</a>
+      </header>
+      <div>
+<!--code:bash-->
+PGDATABASE=zmine zig-out/bin/zmine serve --schema pdb --chem-schema chem
+# open http://127.0.0.1:8080/
+<!--/code-->
+      </div>
+    </div>
+  </section>
+
+</main>
+{{footer}}
+</body>
+</html>

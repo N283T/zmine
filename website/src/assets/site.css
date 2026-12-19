@@ -796,6 +796,59 @@
   }
 }
 
+/* ---------- Download page ---------- */
+
+.dl__title {
+  margin: 14px 0 0;
+  font: 700 clamp(2.3rem, 4.6vw, 4.2rem) / 1 var(--display);
+  text-transform: uppercase;
+}
+
+.dl__lede {
+  margin-top: 18px;
+}
+
+.dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 18px;
+  margin: 36px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dl li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+}
+
+.dl h2 {
+  margin: 10px 0 0;
+  font: 600 1.5rem/1.1 var(--display);
+  text-transform: uppercase;
+}
+
+.dl p {
+  margin: 10px 0 20px;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+
+.dl .cut {
+  margin-top: auto;
+}
+
+.dl__file {
+  margin-top: 14px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Docs sidebar ---------- */
 
 .side__group > .label {

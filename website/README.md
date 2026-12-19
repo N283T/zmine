@@ -6,7 +6,7 @@ The site at <https://n283t.github.io/zmine/> is built from this directory by a s
 | --- | --- |
 | `docs/*.md` | The documentation pages, in Markdown |
 | `docs/img/` | Screenshots of the GUI the pages show (WebP) |
-| `src/index.html`, `src/404.html` | Hand-written landing and error pages |
+| `src/index.html`, `src/download.html`, `src/404.html` | Hand-written landing, download and error pages; `download.html` names the files of the latest release, so update it with each one |
 | `src/assets/` | Stylesheet and script (`site.css`, `site.js`), taken from the zdepict site |
 | `templates/` | Shared page chrome and the docs page template |
 | `static/` | Files copied to the site root as they are; `static/img/` has the zmine logos of the ZBioKit brand (`zbiokit-projects/brand/logos/zmine`, commit 7204083), unchanged |
