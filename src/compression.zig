@@ -10,18 +10,30 @@ const flate = std.compress.flate;
 /// rather than returning it by value.
 pub const GzipReader = struct {
     window: [flate.max_window_len]u8,
+    stream_buf: [4096]u8,
     decompressor: flate.Decompress,
     input: *std.Io.Reader,
+    crc: std.hash.Crc32,
+    bytes_read: u32,
+    interface: std.Io.Reader,
 
     pub fn init(self: *GzipReader, input: *std.Io.Reader) void {
         self.input = input;
         self.decompressor = .init(input, .gzip, &self.window);
+        self.crc = std.hash.Crc32.init();
+        self.bytes_read = 0;
+        self.interface = .{
+            .vtable = &.{ .stream = streamImpl },
+            .buffer = &self.stream_buf,
+            .seek = 0,
+            .end = 0,
+        };
     }
 
     /// Returns the uncompressed byte stream. Reads are performed lazily and
     /// do not materialize the complete decompressed input.
     pub fn reader(self: *GzipReader) *std.Io.Reader {
-        return &self.decompressor.reader;
+        return &self.interface;
     }
 
     /// `std.Io.Reader` reports decoder failures as `error.ReadFailed`. This
@@ -30,11 +42,27 @@ pub const GzipReader = struct {
         return self.decompressor.err;
     }
 
-    /// Validate the member footer and require physical end of compressed
-    /// input. Concatenated members are not yet supported; rejecting them (and
-    /// arbitrary trailing bytes) prevents a successful partial ingestion.
+    fn streamImpl(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const self: *GzipReader = @alignCast(@fieldParentPtr("interface", r));
+        const dest = limit.slice(try w.writableSliceGreedy(1));
+        if (dest.len == 0) return 0;
+        const n = self.decompressor.reader.readSliceShort(dest) catch return error.ReadFailed;
+        if (n == 0) return error.EndOfStream;
+        self.crc.update(dest[0..n]);
+        self.bytes_read +%= @truncate(n);
+        w.advance(n);
+        return n;
+    }
+
+    /// Validate the member footer (CRC32 + ISIZE) and require physical end of
+    /// compressed input. Concatenated members are not yet supported; rejecting
+    /// them (and arbitrary trailing bytes) prevents a successful partial
+    /// ingestion.
     pub fn finish(self: *GzipReader) !void {
         _ = try self.reader().discardRemaining();
+        const meta = self.decompressor.container_metadata.gzip;
+        if (self.crc.final() != meta.crc) return error.WrongGzipChecksum;
+        if (self.bytes_read != meta.count) return error.WrongGzipSize;
         _ = self.input.takeByte() catch |err| switch (err) {
             error.EndOfStream => return,
             error.ReadFailed => return error.ReadFailed,
@@ -110,4 +138,20 @@ test "gzip reader rejects concatenated members instead of dropping the second" {
 
     try std.testing.expectError(error.TrailingCompressedData, gzip.finish());
     try std.testing.expectEqual(null, gzip.failure());
+}
+
+test "gzip reader rejects corrupted CRC32 and ISIZE trailers" {
+    var bad_crc = cif_text_gzip;
+    bad_crc[bad_crc.len - 8] ^= 0xff;
+    var input_crc: std.Io.Reader = .fixed(&bad_crc);
+    var gz_crc: GzipReader = undefined;
+    gz_crc.init(&input_crc);
+    try std.testing.expectError(error.WrongGzipChecksum, gz_crc.finish());
+
+    var bad_size = cif_text_gzip;
+    bad_size[bad_size.len - 4] ^= 0xff;
+    var input_size: std.Io.Reader = .fixed(&bad_size);
+    var gz_size: GzipReader = undefined;
+    gz_size.init(&input_size);
+    try std.testing.expectError(error.WrongGzipSize, gz_size.finish());
 }
