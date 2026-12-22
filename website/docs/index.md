@@ -1,6 +1,6 @@
 # Getting started
 
-zmine loads the PDB archive into your own PostgreSQL and serves it to your lab in a browser. It renews [PDB Mine](https://doi.org/10.1093/database/baq021) and is written in Zig, as part of [ZBioKit](https://github.com/N283T/zbiokit-projects).
+zmine loads the PDB archive into your own PostgreSQL and serves it to your lab in a browser. It renews [PDB Mine](https://doi.org/10.1093/database/baq021) and is written in Zig, as part of ZBioKit.
 
 | | |
 | --- | --- |
