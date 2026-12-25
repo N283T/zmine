@@ -6,7 +6,7 @@
 /* Small print under a figure: how a picture was made, how a time was measured. */
 .figcap {
   margin: 14px 0 0;
-  font-size: 13px;
+  font-size: var(--t-xs);
   color: var(--ink-3);
 }
 
@@ -109,7 +109,7 @@
 }
 
 .use__fig {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .use__fig--paper {
@@ -117,15 +117,13 @@
 }
 
 .use h3 {
-  margin: 8px 0 0;
-  font: 600 1.25rem/1.2 var(--display);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
+  margin: 0;
+  font: 600 var(--t-h3)/1.35 var(--sans);
 }
 
 .use p {
-  margin: 10px 0 0;
-  font-size: 15px;
+  margin: 2px 0 0;
+  font-size: var(--t-body);
   color: var(--ink-2);
 }
 
@@ -135,35 +133,12 @@
   top: 14px;
 }
 
-/* On the home page a command wraps at its spaces instead of scrolling, so
-   that the whole of it is in view. */
-.home .code pre {
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  padding-top: 30px;
-  padding-right: 18px;
-}
-
 .use .code pre {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
 }
 
 .use__fig video {
   display: block;
-}
-
-.home .more {
-  display: inline-block;
-  margin-top: 18px;
-  font: 600 13px var(--display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent-ink);
-  text-decoration: none;
-}
-
-.home .more:hover {
-  text-decoration: underline;
 }
 
 .uses__note {
@@ -201,10 +176,9 @@
 }
 
 .links span {
-  font-size: 14px;
+  font-size: var(--t-sm);
   color: var(--ink-3);
 }
-
 
 /* ---------- Hero: one entry lifted out of the archive ---------- */
 
@@ -216,26 +190,18 @@
 }
 
 .hero__db {
-  aspect-ratio: 1 / 1.02;
-  max-width: 660px;
   width: 100%;
+  max-width: 680px;
   margin-inline: auto;
-  padding: 0;
-  isolation: isolate;
-}
-
-.hero__db::before {
-  inset: 4% 8% 30%;
-  z-index: 1;
 }
 
 .floor {
   position: absolute;
-  inset: 30% -40% -46% -10%;
+  inset: 22% -40% -14% -10%;
   perspective: 1000px;
   perspective-origin: 50% 0%;
-  -webkit-mask-image: radial-gradient(ellipse 58% 62% at 42% 30%, #000 42%, transparent 78%);
-  mask-image: radial-gradient(ellipse 58% 62% at 42% 30%, #000 42%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 58% 60% at 42% 46%, #000 42%, transparent 78%);
+  mask-image: radial-gradient(ellipse 58% 60% at 42% 46%, #000 42%, transparent 78%);
   pointer-events: none;
 }
 
@@ -287,7 +253,6 @@
   position: absolute;
   left: 7%;
   font: 500 9px/1 var(--mono);
-  letter-spacing: 0.08em;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -306,7 +271,6 @@
 .tile.is-hit {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-2));
-  box-shadow: 0 0 26px var(--glow);
 }
 
 .tile.is-hit img {
@@ -318,25 +282,23 @@
   color: var(--accent-ink);
 }
 
+.hero__stage {
+  position: relative;
+  aspect-ratio: 1 / 0.92;
+  isolation: isolate;
+}
+
+.hero__db .cap {
+  position: relative;
+  z-index: 3;
+}
+
 .hero__lift {
   position: absolute;
   inset: 8% 10% 27% 18%;
   z-index: 2;
   display: grid;
   place-items: center;
-}
-
-/* A shadow on the floor under the lifted entry. */
-.hero__lift::after {
-  content: "";
-  position: absolute;
-  left: 22%;
-  right: 22%;
-  bottom: -11%;
-  height: 12%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
-  filter: blur(6px);
 }
 
 /* The entry's card: it leans, and turns about its own upright axis (site.js
@@ -381,10 +343,7 @@
   padding: 5.6cqw 6.3cqw;
   border: 1px solid var(--accent);
   background:
-    radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
-    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px,
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 22px 22px,
-    var(--bg-2);
+var(--bg-2);
   -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
 }
@@ -406,7 +365,7 @@
 }
 
 .card__top b {
-  font: 700 12cqw/1 var(--display);
+  font: 600 12cqw/1 var(--display);
   color: var(--accent-ink);
 }
 
@@ -428,7 +387,7 @@
 .card__name {
   padding-top: 3.5cqw;
   border-top: 1px solid var(--line-2);
-  font: 600 max(9px, 5.6cqw)/1.2 var(--display);
+  font: 600 max(9px, 5.6cqw)/1.2 var(--sans);
   white-space: nowrap;
   color: var(--ink);
 }
@@ -437,7 +396,6 @@
   margin-top: 1.8cqw;
   font: 500 max(7px, 3.5cqw)/1 var(--mono);
   white-space: nowrap;
-  letter-spacing: 0.08em;
   color: var(--ink-3);
 }
 
@@ -453,12 +411,8 @@
   transform: translateX(-50%);
   padding: 10px 14px 11px;
   border: 1px solid var(--line-2);
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--bg) 84%, transparent);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  letter-spacing: 0.04em;
-  text-transform: none;
+  background: var(--bg);
+  font: 400 var(--t-xs)/1.5 var(--mono);
 }
 
 .hero__sql {
@@ -477,7 +431,7 @@
   display: flex;
   gap: 14px;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--t-xs);
 }
 
 .hero__hit b {
@@ -489,15 +443,6 @@
   flex: 1;
   font-style: normal;
   color: var(--ink-2);
-}
-
-/* The one at the top is behind the card, which can pass over it. */
-.hero__db .readout {
-  z-index: 3;
-}
-
-.hero__db .readout--tl {
-  z-index: 1;
 }
 
 :root[data-theme="light"] .tile {
@@ -514,29 +459,21 @@
   }
 }
 
-/* ---------- 01 · Concept: local files in, one database out ---------- */
+/* ---------- Concept: local files in, one database out ---------- */
 
 .concept__head {
   max-width: 52rem;
 }
 
 .concept__head h2 {
-  margin: 14px 0 0;
-  font: 700 clamp(1.9rem, 3.6vw, 3.2rem) / 1.02 var(--display);
-  text-transform: uppercase;
+  margin: 0;
+  font: 600 var(--t-h2) / 1.14 var(--display);
+  letter-spacing: -0.012em;
   text-wrap: balance;
 }
 
-.concept__head .hl {
-  padding: 0 0.18em;
-  background: var(--accent);
-  color: var(--on-accent);
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-
 .concept__head p {
-  margin: 18px 0 0;
+  margin: 8px 0 0;
   max-width: 40em;
   color: var(--ink-2);
 }
@@ -545,7 +482,7 @@
   display: grid;
   grid-template-columns: minmax(0, 3fr) 44px minmax(0, 6fr) 44px minmax(0, 3fr);
   align-items: stretch;
-  margin-top: clamp(36px, 5vw, 64px);
+  margin-top: 36px;
 }
 
 .flow__side,
@@ -568,31 +505,28 @@
   gap: 14px;
   align-items: center;
   padding: 14px 16px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   background: var(--bg-2);
 }
 
 .flow__list b {
   display: block;
-  font: 700 15px/1.15 var(--display);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 var(--t-body)/1.35 var(--sans);
 }
 
 .flow__list small {
   display: block;
-  margin-top: 3px;
+  margin-top: 0;
   color: var(--ink-3);
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 
 .flow__list--use {
   gap: 0;
-  padding-left: 2px;
-  border-left: 3px solid var(--accent);
 }
 
 .flow__list--use li {
+  padding-inline: 0;
   border: 0;
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -604,8 +538,9 @@
 
 /* Sprite icons in the concept flow: line style, beside each card's label. */
 .flow .zb-icon {
-  width: 26px;
-  height: 26px;
+  color: var(--ink-3);
+  width: 24px;
+  height: 24px;
 }
 
 .flow__arrow {
@@ -616,40 +551,27 @@
   position: absolute;
   top: calc(50% + 14px);
   left: 8px;
-  right: 8px;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent));
-  background-size: 200% 100%;
-  animation: flow-run 1.6s linear infinite;
+  right: 10px;
+  height: 1px;
+  background: var(--ink-3);
 }
 
 .flow__arrow i::after {
   content: "";
   position: absolute;
   right: -2px;
-  top: -5px;
-  border: 6px solid transparent;
-  border-left: 9px solid var(--accent);
+  top: -4px;
+  border: 4px solid transparent;
+  border-left: 7px solid var(--ink-3);
   border-right: 0;
-}
-
-@keyframes flow-run {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -100% 0;
-  }
 }
 
 .flow__db {
   display: flex;
   flex: 1;
   flex-direction: column;
-  border: 2px solid var(--ink);
+  border: 1px solid var(--line-2);
   background: var(--bg-2);
-  box-shadow: 10px 10px 0 color-mix(in srgb, var(--accent) 85%, transparent);
 }
 
 .flow__dbhead {
@@ -662,12 +584,13 @@
 }
 
 .flow__dbhead .zb-icon {
+  color: inherit;
   width: 30px;
   height: 30px;
 }
 
 .flow__word {
-  font: 700 30px/1 var(--display);
+  font: 600 1.625rem/1 var(--display);
   letter-spacing: -0.01em;
 }
 
@@ -686,9 +609,7 @@
 }
 
 .flow__import b {
-  font: 700 18px/1 var(--display);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 var(--t-h3)/1.35 var(--sans);
 }
 
 .flow__import .label {
@@ -706,22 +627,15 @@
 .dbt {
   display: flex;
   flex-direction: column;
-  border: 1.5px solid var(--ink-2);
+  border: 1px solid var(--line-2);
   background: var(--bg);
 }
 
 .dbt b {
   padding: 8px 10px;
-  border-bottom: 1.5px solid var(--ink-2);
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
-  font: 700 13px/1.1 var(--display);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.dbt.is-hot b {
-  background: var(--accent);
-  color: var(--on-accent);
+  border-bottom: 1px solid var(--line-2);
+  background: var(--bg-3);
+  font: 600 var(--t-sm)/1.3 var(--sans);
 }
 
 /* Rows of the table, drawn as bars. */
@@ -739,27 +653,15 @@
   margin-top: auto;
   padding: 10px;
   color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.3;
+  font-size: var(--t-xs);
+  line-height: 1.4;
 }
 
 .flow__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  margin: 0;
   padding: 0 20px 18px;
-}
-
-.flow__chips span {
-  padding: 5px 10px;
-  border: 1px solid var(--accent);
-  color: var(--accent-ink);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flow__arrow i {
-    animation: none;
-  }
+  font-size: var(--t-sm);
+  color: var(--ink-2);
 }
 
 @media (max-width: 1100px) {
@@ -791,7 +693,7 @@
     display: none;
   }
 
-  .hero__db {
+  .hero__stage {
     aspect-ratio: 1 / 1.1;
   }
 }
@@ -799,9 +701,9 @@
 /* ---------- Download page ---------- */
 
 .dl__title {
-  margin: 14px 0 0;
-  font: 700 clamp(2.3rem, 4.6vw, 4.2rem) / 1 var(--display);
-  text-transform: uppercase;
+  margin: 0;
+  font: 600 var(--t-h1) / 1.04 var(--display);
+  letter-spacing: -0.02em;
 }
 
 .dl__lede {
@@ -823,19 +725,18 @@
   align-items: flex-start;
   min-width: 0;
   padding: 22px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   background: var(--bg-2);
 }
 
 .dl h2 {
-  margin: 10px 0 0;
-  font: 600 1.5rem/1.1 var(--display);
-  text-transform: uppercase;
+  margin: 0;
+  font: 600 var(--t-h3)/1.35 var(--sans);
 }
 
 .dl p {
-  margin: 10px 0 20px;
-  font-size: 15px;
+  margin: 6px 0 20px;
+  font-size: var(--t-body);
   color: var(--ink-2);
 }
 
@@ -845,7 +746,7 @@
 
 .dl__file {
   margin-top: 14px;
-  font-size: 12px;
+  font-size: var(--t-xs);
   overflow-wrap: anywhere;
 }
 

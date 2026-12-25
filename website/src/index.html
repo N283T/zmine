@@ -10,13 +10,12 @@
   <section class="hero">
     <div class="wrap hero__grid">
       <div>
-        <span class="tag">// The PDB in PostgreSQL · Zig · v{{version}}</span>
-        <h1><span>Every entry.</span><span class="y">Your own</span><span class="o">database.</span></h1>
+        <h1>Every PDB entry, in your own database</h1>
         <p class="hero__lede">
-          Ask the whole PDB anything: in a browser, in SQL, or through Claude. The database is yours, on your own machine.
+          The whole PDB in PostgreSQL, on your own machine. Ask it anything: in a browser, in SQL, or through Claude.
         </p>
         <div class="hero__cta">
-          <a class="cut" href="{{doc:index}}">Get started <span class="arrow">→</span></a>
+          <a class="cut" href="{{doc:index}}">Get started</a>
           <a class="cut cut--ghost" href="{{root}}demo/">Try the demo</a>
         </div>
         <span class="sub label hero__cmdlabel">Fetch the archive from PDBj and load it</span>
@@ -26,6 +25,7 @@ zmine serve --schema pdb
 <!--/code-->
       </div>
       <figure class="hero__fig hero__db">
+        <div class="hero__stage">
         <div class="floor" aria-hidden="true">
           <div class="floor__plane" data-floor>
           <div class="tile" data-id="1ubq"><img src="{{root}}img/hero/1ubq.webp" width="360" height="360" alt=""><span class="tile__id">1UBQ</span><span class="tile__m">X-RAY · 1.80 Å</span></div>
@@ -100,33 +100,30 @@ zmine serve --schema pdb
           <span class="hero__sql">select pdbid, method, ls_d_res_high from exptl join refine using (pdbid)</span>
           <span class="hero__hit"><b data-hit="id">4HHB</b><i data-hit="method">X-RAY DIFFRACTION</i><b data-hit="res">1.74 Å</b></span>
         </div>
-        <i class="bk bk--tl"></i><i class="bk bk--tr"></i><i class="bk bk--bl"></i><i class="bk bk--br"></i>
-        <div class="readout readout--tl label" aria-hidden="true">pdb · <b>264,050</b> entries · <b>264</b> tables</div>
-        <figcaption class="readout readout--br label">Drawn by <a class="hero__open" href="https://n283t.github.io/zdepict/">zdepict</a></figcaption>
+        </div>
+        <figcaption class="cap"><span><b>264,050 entries</b> in 264 tables</span><span>Drawn by <a href="https://n283t.github.io/zdepict/">zdepict</a></span></figcaption>
       </figure>
     </div>
-  </section>
-
-  <div class="strip label">
     <div class="wrap">
-      <span>264,050 entries</span>
-      <span>249 categories by default</span>
-      <span>CCD and BIRD with structure search</span>
-      <span>Validation reports and SIFTS</span>
-      <span>One binary, no other runtime</span>
+      <dl class="spec">
+        <div><dt>Archive</dt><dd>264,050 entries</dd></div>
+        <div><dt>Categories</dt><dd>249 by default</dd></div>
+        <div><dt>Chemistry</dt><dd>CCD and BIRD, with structure search</dd></div>
+        <div><dt>Quality</dt><dd>Validation reports, SIFTS</dd></div>
+        <div><dt>Runs as</dt><dd>One binary, no other runtime</dd></div>
+      </dl>
     </div>
-  </div>
+  </section>
 
   <section class="sec concept" id="concept">
     <div class="wrap">
       <header class="concept__head">
-        <span class="tag">// 01 · Concept</span>
-        <h2>Local files in, <span class="hl">one database</span> out.</h2>
+        <h2>Local files in, one database out</h2>
         <p>Load it once, then work the way you like.</p>
       </header>
       <div class="flow">
         <div class="flow__side">
-          <span class="sub label">// Local files</span>
+          <span class="sub label">Local files</span>
           <ul class="flow__list">
             <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-structure"/></svg><span><b>Structures</b><small>mmCIF mirror</small></span></li>
             <li class="flow__card"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-molecule"/></svg><span><b>Compounds</b><small>CCD and BIRD</small></span></li>
@@ -136,21 +133,21 @@ zmine serve --schema pdb
         </div>
         <div class="flow__arrow" aria-hidden="true"><i></i></div>
         <div class="flow__mid">
-          <span class="sub label">// Local database</span>
+          <span class="sub label">Local database</span>
           <div class="flow__db">
-            <div class="flow__dbhead"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-database"/></svg><b class="flow__word">zmine</b><span class="label">// one relational database</span></div>
-            <div class="flow__import"><svg class="zb-icon zb-icon--accent" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-speed"/></svg><b>Fast import</b><span class="label">Zig · streaming · the archive in 16 min</span></div>
+            <div class="flow__dbhead"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-database"/></svg><b class="flow__word">zmine</b><span class="label">One relational database</span></div>
+            <div class="flow__import"><b>Fast import</b><span class="label">The whole archive in 16 minutes</span></div>
             <div class="flow__tables">
               <div class="dbt"><b>Metadata</b><i></i><i></i><i></i><small>names, methods, citations</small></div>
-              <div class="dbt is-hot"><b>Coordinates</b><i></i><i></i><i></i><small>summaries computed from atoms</small></div>
+              <div class="dbt"><b>Coordinates</b><i></i><i></i><i></i><small>summaries computed from atoms</small></div>
               <div class="dbt"><b>Linked data</b><i></i><i></i><i></i><small>compounds, sequences, quality</small></div>
             </div>
-            <div class="flow__chips label"><span>Choose what to load</span><span>Sync with wwPDB</span><span>Runs locally</span></div>
+            <p class="flow__chips">Choose what to load. Sync with wwPDB. Runs locally.</p>
           </div>
         </div>
         <div class="flow__arrow" aria-hidden="true"><i></i></div>
         <div class="flow__side flow__side--use">
-          <span class="sub label">// Use</span>
+          <span class="sub label">Use</span>
           <ul class="flow__list flow__list--use">
             <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-search"/></svg><span><b>Search</b><small>words, refinements, any item</small></span></li>
             <li class="flow__use"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-chart"/></svg><span><b>Statistics</b><small>charts and tables</small></span></li>
@@ -166,10 +163,9 @@ zmine serve --schema pdb
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 02 · Load</span>
-        <h2>You choose the tables.</h2>
+        <h2>You choose the tables</h2>
         <p>Start with the defaults. One line adds a category or drops one.</p>
-        <a class="more" href="{{doc:categories}}">Categories →</a>
+        <a class="more" href="{{doc:categories}}">Categories</a>
       </header>
       <div>
         <span class="sub label">selection.txt</span>
@@ -191,34 +187,29 @@ psql -c "select pdbid, ls_d_res_high from refine where ls_d_res_high < 0.8"
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 03 · Browser</span>
-        <h2>Search it like RCSB.</h2>
+        <h2>Search it like RCSB</h2>
         <p>The search you know, over your own copy, for the whole lab.</p>
-        <a class="more" href="{{root}}demo/">Try the demo →</a>
-        <a class="more" href="{{doc:gui}}">The browser GUI →</a>
+        <a class="more" href="{{root}}demo/">Try the demo</a>
+        <a class="more" href="{{doc:gui}}">The browser GUI</a>
       </header>
       <div class="uses">
         <article class="use">
           <a class="use__fig" href="{{doc:gui#search}}"><img src="{{root}}docs/img/gui-search.webp" width="1440" height="900" loading="lazy" alt="Search results for kinase Homo sapiens, as cards with pictures, refinements on the left."></a>
-          <span class="tag">Search</span>
           <h3>Type what you want</h3>
           <p>"kinase Homo sapiens": 10,408 entries in 10&nbsp;ms.</p>
         </article>
         <article class="use">
           <a class="use__fig" href="{{doc:gui#search}}"><img src="{{root}}docs/img/gui-stats.webp" width="1440" height="900" loading="lazy" alt="A chart of entries by release year, stacked by experimental method."></a>
-          <span class="tag">Statistics</span>
           <h3>See what a search is made of</h3>
           <p>Chart the hits, then open the chart as SQL.</p>
         </article>
         <article class="use">
           <a class="use__fig" href="{{doc:gui#compounds}}"><img src="{{root}}docs/img/gui-compound.webp" width="1440" height="900" loading="lazy" alt="The compound page of HEM: 2D and 3D pictures, formula, descriptors."></a>
-          <span class="tag">Compounds</span>
           <h3>From a substructure to its entries</h3>
           <p>Find the compound, then everything that contains it.</p>
         </article>
         <article class="use">
           <a class="use__fig" href="{{doc:gui#entries}}"><img src="{{root}}docs/img/gui-entry.webp" width="1440" height="900" loading="lazy" alt="The entry page of 4HHB."></a>
-          <span class="tag">Entries</span>
           <h3>Pages that read like RCSB's</h3>
           <p>Validation, ligands, assemblies and 3D, all from your own files.</p>
         </article>
@@ -229,10 +220,9 @@ psql -c "select pdbid, ls_d_res_high from refine where ls_d_res_high < 0.8"
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 04 · Sync</span>
-        <h2>One line a week keeps it current.</h2>
+        <h2>One line a week keeps it current</h2>
         <p>New entries come in, withdrawn ones go, and every change is on record.</p>
-        <a class="more" href="{{doc:sync}}">Keeping up to date →</a>
+        <a class="more" href="{{doc:sync}}">Keeping up to date</a>
       </header>
       <div>
 <!--code:bash-->
@@ -247,10 +237,9 @@ psql -c "select action, count(*) from zmine_sync_change where sync_id = 7 group 
   <section class="sec" id="dump">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 05 · Dump</span>
-        <h2>Or skip the loading.</h2>
+        <h2>Or skip the loading</h2>
         <p>Download the finished database, 1.9&nbsp;GiB, and restore it in about seven minutes.</p>
-        <a class="more" href="{{doc:dumps}}">Database dumps →</a>
+        <a class="more" href="{{doc:dumps}}">Database dumps</a>
       </header>
       <div>
 <!--code:bash-->
@@ -260,7 +249,7 @@ pg_restore -d zmine -j 8 --no-owner zmine-pdb-v29-20261214
 psql -d zmine -c "create extension zchem"
 pg_restore -d zmine -j 8 --no-owner zmine-chem-v29-20261214.dump
 <!--/code-->
-        <a class="more" href="{{root}}download/" style="margin-top:12px">Download the dump →</a>
+        <a class="more" href="{{root}}download/" style="margin-top:12px">Download the dump</a>
       </div>
     </div>
   </section>
@@ -268,10 +257,9 @@ pg_restore -d zmine -j 8 --no-owner zmine-chem-v29-20261214.dump
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 06 · MCP</span>
-        <h2>Ask Claude.</h2>
+        <h2>Ask Claude</h2>
         <p>Put the question in plain words. Claude searches the database and can't change it.</p>
-        <a class="more" href="{{doc:mcp}}">AI assistants →</a>
+        <a class="more" href="{{doc:mcp}}">AI assistants</a>
       </header>
       <div>
 <!--code:bash-->
@@ -285,10 +273,9 @@ claude mcp add zmine -e PGDATABASE=zmine -e PGUSER=zmine_reader \
   <section class="sec" id="install">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 07 · Build</span>
-        <h2>One binary.</h2>
+        <h2>One binary</h2>
         <p>The GUI, the pictures and the chemistry are all inside. For macOS (Apple silicon) and Linux (x86_64).</p>
-        <a class="more" href="{{doc:index}}">Getting started →</a>
+        <a class="more" href="{{doc:index}}">Getting started</a>
       </header>
       <div>
 <!--code:bash-->
